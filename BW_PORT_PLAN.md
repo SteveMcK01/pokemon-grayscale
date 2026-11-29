@@ -1,7 +1,7 @@
-# Pokémon Black & White Android Port — Master Technical Plan & Roadmap
+# Pokémon Grayscale — Master Technical Plan & Roadmap
 
 ## 1. Core Architecture & Upstream Strategy
-- **Engine & Android Base:** Fork of `Project-Holon/eidos` (`pokebw-galaxyfold8-ls`, `bw-fold` branch) — CMake + Ninja + SDL3 DS hardware simulator with Android `arm64-v8a` build support (`android/build.py`) and native mod loader (`kenon`/`morphe`).
+- **Engine & Android Base:** Native Android *Pokémon Black* & *White* port built on `Project-Holon/eidos` (`SteveMcK01/pokemon-grayscale`, `bw-fold` branch) — CMake + Ninja + SDL3 DS hardware simulator with Android `arm64-v8a` build support (`android/build.py`) and native mod loader (`kenon`/`morphe`).
 - **Decompiled C Source:** Paired with sibling fork `~/aletheia` (`Project-Holon/aletheia`, 64-bit C decompilation of *Pokémon Black* & *White*), linked via `-DALETHEIA_ROOT=../aletheia`.
 - **ROM Strategy:** Validates clean vanilla *Black 1* / *White 1* (USA/EUR) ROMs at first boot; delivers all gameplay upgrades in C and custom sprites via bundled `eidos` mod archives.
 - **Platinum Code Reuse:** Ports `gen5/` Touch Battle HUD (`Btlv`/`BtlProc`), Modern EXP Share, effectiveness badges, and ImGui Gear companion UI from `pokeplatinum-galaxyfold8-ls`.

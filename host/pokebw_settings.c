@@ -284,7 +284,7 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
         return -1;
     }
     fprintf(f,
-            "# PokeBW Fold Settings\n\n"
+            "# Pokemon Grayscale Settings\n\n"
             "[TouchControls]\n"
             "touch_visible = %d\n"
             "touch_opacity = %d\n"

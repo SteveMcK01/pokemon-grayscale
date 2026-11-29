@@ -83,6 +83,7 @@ struct EidosPlatform {
     unsigned long long pad_owns_until;  /* SDL_GetTicks: a pad is in use until
                                        then, and the keyboard waits (see
                                        PAD_OWNS_MS)                        */
+    int touch_device;               /* 1 when EIDOS_TOUCH_DEVICE=1           */
     int touch_last;                 /* ... from a touch screen (no pad, no
                                        keys): the hints show the DS's own
                                        button letters, no brand            */
@@ -1675,7 +1676,8 @@ int eidos_platform_init(EidosPlatform **out, const EidosPlatformConfig *cfg)
          * EIDOS_TOUCH_DEVICE=1 (the module is the same wasm everywhere) */
         const char *touch = getenv("EIDOS_TOUCH_DEVICE");
 
-        p->touch_last = touch != NULL && touch[0] == '1';
+        p->touch_device = touch != NULL && touch[0] == '1';
+        p->touch_last = p->touch_device;
     }
     p->tex_n[0] = p->tex_n[1] = 1;
     p->layout = cfg->layout == EIDOS_LAYOUT_SIDE_BY_SIDE
@@ -1990,7 +1992,7 @@ int eidos_platform_pump(EidosPlatform *p)
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             p->pad_last = 0;
-            p->touch_last = ev.button.which == SDL_TOUCH_MOUSEID;
+            p->touch_last = p->touch_device || ev.button.which == SDL_TOUCH_MOUSEID;
             if (ev.button.button == SDL_BUTTON_LEFT) {
                 p->m_pressed = 1;
             } else if (ev.button.button == SDL_BUTTON_RIGHT) {
@@ -2018,7 +2020,7 @@ int eidos_platform_pump(EidosPlatform *p)
             break;
         case SDL_EVENT_KEY_DOWN:
             p->pad_last = 0;
-            p->touch_last = 0;
+            p->touch_last = p->touch_device;
             if (p->text_mode && !(ev.key.mod & SDL_KMOD_ALT) &&
                 (ev.key.scancode == SDL_SCANCODE_BACKSPACE ||
                  ev.key.scancode == SDL_SCANCODE_RETURN ||

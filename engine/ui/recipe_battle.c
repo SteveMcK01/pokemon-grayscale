@@ -1721,6 +1721,187 @@ static void battle_place(EidosUiCtx *c, const Shell *s, UiBattleLayout *l, int w
             }
         }
     }
+    {
+        int pl = 0, pr = 0, pt = 0, pb = 0;
+
+        eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
+        if (pl > 0 || pr > 0 || pt > 0 || pb > 0) {
+            int left = pl + 4;
+            int right = l->w - pr - 4;
+            int mid_w = right - left;
+            int safe_bot = pb > 0 ? l->h - pb - 4 : l->h - 17 - 4;
+            int row_layout = (abs(l->cmd[0].y - l->cmd[2].y) < 4);
+            int max_foe_y;
+
+            if (l->foe_y < 6) {
+                l->foe_y = 6;
+            }
+            max_foe_y = l->foe_y + 38;
+
+            if (mid_w >= 236) {
+                /* Wide landscape (phones / Fold cover): keep interactive battle controls
+                 * inside the unobstructed center corridor [left .. right]. */
+                int cx0 = l->cmd[0].x, cx1 = l->cmd[0].x + l->cmd[0].w;
+
+                for (i = 1; i < 4; i++) {
+                    if (l->cmd[i].x < cx0) cx0 = l->cmd[i].x;
+                    if (l->cmd[i].x + l->cmd[i].w > cx1) cx1 = l->cmd[i].x + l->cmd[i].w;
+                }
+                if (row_layout) {
+                    int chip_gap = 4;
+                    int lean = 8;
+                    int msg_w = what == UI_BATTLE_MESSAGE ? mid_w : clampi(mid_w * 32 / 100, 88, l->msg.w);
+                    int chips_x0 = left + msg_w + 4;
+                    int chips_avail = right - chips_x0 - lean - 3 * chip_gap;
+                    int cw2 = chips_avail / 4;
+                    int info_dx = left - l->msg.x;
+                    int own_dx = 0;
+
+                    if (cw2 < 50 && what != UI_BATTLE_MESSAGE) {
+                        msg_w = mid_w - lean - 3 * chip_gap - 4 * 50 - 4;
+                        if (msg_w < 72) msg_w = 72;
+                        chips_x0 = left + msg_w + 4;
+                        cw2 = (right - chips_x0 - lean - 3 * chip_gap) / 4;
+                    }
+                    l->msg.x = left;
+                    l->msg.w = msg_w;
+                    l->info_x += info_dx;
+                    if (l->info_x < left + 6) l->info_x = left + 6;
+                    if (what != UI_BATTLE_MESSAGE && cw2 > 20) {
+                        int order[4] = { 0, 1, 2, 3 };
+                        int used[4] = { 0, 0, 0, 0 };
+                        int j;
+                        for (i = 0; i < 4; i++) {
+                            int slot = -1;
+                            for (j = 0; j < 4; j++) {
+                                if (!used[j] && (slot < 0 || l->cmd[j].x < l->cmd[slot].x)) {
+                                    slot = j;
+                                }
+                            }
+                            if (slot >= 0) {
+                                used[slot] = 1;
+                                order[i] = slot;
+                            }
+                        }
+                        for (i = 0; i < 4; i++) {
+                            int idx = order[i];
+                            l->cmd[idx].x = chips_x0 + i * (cw2 + chip_gap) + lean / 2;
+                            l->cmd[idx].w = cw2;
+                        }
+                        for (i = 0; i < 4; i++) {
+                            l->move[i].x = chips_x0 + i * (cw2 + chip_gap) + lean / 2;
+                            l->move[i].w = cw2;
+                        }
+                    }
+                    if (l->n_own > 0) {
+                        int ow = l->own[0].w;
+                        if (ow > mid_w) ow = mid_w;
+                        own_dx = (right - ow) - l->own[0].x;
+                        for (i = 0; i < l->n_own && i < 3; i++) {
+                            l->own[i].x = right - ow;
+                            l->own[i].w = ow;
+                        }
+                        l->own_balls_x += own_dx;
+                    }
+                } else {
+                    int g2 = l->cmd[1].x - (l->cmd[0].x + l->cmd[0].w);
+                    int old_tw = l->cmd[0].w;
+                    int grid_w = cx1 - cx0;
+                    int max_grid_w = (what == UI_BATTLE_MESSAGE) ? grid_w : mid_w * 56 / 100;
+                    int new_tw = old_tw;
+                    int new_cx0;
+                    int orig_info_on_cmd = (abs(l->info_x - cx0) <= 6);
+
+                    if (g2 < 2 || g2 > 12) g2 = 3;
+                    if (max_grid_w < 130) max_grid_w = 130;
+                    if (grid_w > max_grid_w) {
+                        new_tw = (max_grid_w - g2) / 2;
+                        if (new_tw < 60) new_tw = 60;
+                    }
+                    new_cx0 = right - (2 * new_tw + g2);
+                    for (i = 0; i < 4; i++) {
+                        int col = i % 2;
+                        l->cmd[i].x = new_cx0 + col * (new_tw + g2);
+                        l->cmd[i].w = new_tw;
+                        l->move[i].x = l->cmd[i].x;
+                        l->move[i].w = new_tw;
+                    }
+                    l->msg.x = left;
+                    if (what == UI_BATTLE_MESSAGE) {
+                        l->msg.w = mid_w;
+                    } else {
+                        int mw2 = new_cx0 - left - 6;
+                        if (mw2 < 84) {
+                            mw2 = mid_w;
+                        }
+                        l->msg.w = mw2;
+                    }
+                    if (orig_info_on_cmd) {
+                        l->info_x = new_cx0;
+                    } else {
+                        l->info_x = l->msg.x + 10;
+                    }
+                    if (l->n_own > 0) {
+                        int ow = l->own[0].w;
+                        int want_x;
+                        int own_dx;
+
+                        if (ow > mid_w) ow = mid_w;
+                        want_x = (l->own[0].x > cx0 - 20) ? (right - ow) : left;
+                        own_dx = want_x - l->own[0].x;
+                        for (i = 0; i < l->n_own && i < 3; i++) {
+                            l->own[i].x = want_x;
+                            l->own[i].w = ow;
+                        }
+                        l->own_balls_x += own_dx;
+                    }
+                }
+            } else {
+                /* Narrow / Square unfolded screen (mid_w < 236): lift interactive
+                 * battle controls vertically above the virtual gamepad zone. */
+                int bot_elem = l->msg.y + l->msg.h;
+                int dy = 0;
+                int shoulder_bot = safe_bot - 26;
+                int cmd_bot = 0;
+                int min_y = l->msg.y;
+
+                for (i = 0; i < 4; i++) {
+                    if (l->cmd[i].y + l->cmd[i].h > bot_elem) bot_elem = l->cmd[i].y + l->cmd[i].h;
+                    if (l->move[i].y + l->move[i].h > bot_elem) bot_elem = l->move[i].y + l->move[i].h;
+                    if (l->cmd[i].y + l->cmd[i].h > cmd_bot) cmd_bot = l->cmd[i].y + l->cmd[i].h;
+                    if (l->move[i].y + l->move[i].h > cmd_bot) cmd_bot = l->move[i].y + l->move[i].h;
+                    if (l->cmd[i].y < min_y) min_y = l->cmd[i].y;
+                    if (l->move[i].y < min_y) min_y = l->move[i].y;
+                }
+                for (i = 0; i < l->n_own && i < 3; i++) {
+                    if (l->own[i].y + l->own[i].h > bot_elem) bot_elem = l->own[i].y + l->own[i].h;
+                    if (l->own[i].y < min_y) min_y = l->own[i].y;
+                }
+                if (bot_elem > safe_bot) {
+                    dy = bot_elem - safe_bot;
+                }
+                if (what != UI_BATTLE_MESSAGE && cmd_bot - dy > shoulder_bot) {
+                    dy = cmd_bot - shoulder_bot;
+                }
+                if (min_y - dy < max_foe_y) {
+                    dy = min_y - max_foe_y;
+                    if (dy < 0) dy = 0;
+                }
+                if (dy > 0) {
+                    for (i = 0; i < 4; i++) {
+                        l->cmd[i].y -= dy;
+                        l->move[i].y -= dy;
+                    }
+                    l->msg.y -= dy;
+                    l->info_y -= dy;
+                    for (i = 0; i < l->n_own && i < 3; i++) {
+                        l->own[i].y -= dy;
+                    }
+                    l->own_balls_y -= dy;
+                }
+            }
+        }
+    }
 }
 
 /* A battle screen's start: what it shows, its layout, and the theme's
@@ -2466,15 +2647,34 @@ static void draw_ball_carousel(EidosUiCtx *c, const Bt *b, const UiBattleLayout 
 
     row_layout = (abs(l->cmd[0].y - l->cmd[2].y) < 4);
     if (row_layout) {
-        bw = clampi(l->msg.w - 8, 152, 188);
+        bw = clampi(l->msg.w - 8, 132, 188);
         bx = l->msg.x + 6;
         by = l->msg.y - bh - 6;
     } else {
-        bw = clampi(cmd_x1 - cmd_x0, 152, 200);
+        bw = clampi(cmd_x1 - cmd_x0, 132, 200);
         bx = cmd_x1 - bw;
         by = cmd_y0 - bh - 4;
     }
-    if (by < l->foe_y + 34) {
+    {
+        int pl = 0, pr = 0, pt = 0, pb = 0;
+
+        eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
+        if (pl > 0 || pr > 0 || pt > 0 || pb > 0) {
+            if (l->w - pl - pr >= 236) {
+                int left = pl + 4, right = l->w - pr - 4;
+                if (bw > right - left) bw = right - left;
+                if (bx < left) bx = left;
+                if (bx + bw > right) bx = right - bw;
+            }
+            if (pb > 0 && by + bh > l->h - pb - 4) {
+                by = l->h - pb - 4 - bh;
+            }
+            if (pt > 0 && by < pt + 2) {
+                by = pt + 2;
+            }
+        }
+    }
+    if (by < l->foe_y + 34 && l->foe_y + 34 < cmd_y0 - bh) {
         by = l->foe_y + 34;
     }
 
@@ -3037,7 +3237,8 @@ static void move_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
          * 80-160, y 152-192 on its screen) */
         static const char *const lab[2] = { "Rotate left", "Rotate right" };
         MonView m;
-        int bw2 = (sh.pw - g) / 2, by = info_y - 4 - 20, k;
+        int rot_w = (l.move[1].x + l.move[1].w - x0) > g ? (l.move[1].x + l.move[1].w - x0) : sh.pw;
+        int bw2 = (rot_w - g) / 2, by = info_y - 4 - 20, k;
 
         mon_view(poke, &m);
         ui_text(c, x0 + 2, by - 14 + ui_text_y(12, UI_FONT_SMALL), m.name, UI_WHITE, UI_EDGE,
@@ -3386,13 +3587,28 @@ static Modal modal_rect(const EidosUiCtx *c, int pw, int minw, int maxw, int ph,
 {
     Modal m;
     int cw = c->canvas->w, ch = c->canvas->h;
+    int pl = 0, pr = 0, pt = 0, pb = 0;
 
+    eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
     m.w = clampi(cw * pw / 100, minw, maxw);
     m.h = clampi(ch * ph / 100, minh, maxh);
-    if (m.w > cw - 8) m.w = cw - 8;
+    if (cw - pl - pr >= minw && pl + pr > 0) {
+        int avail_w = cw - pl - pr - 8;
+        if (m.w > avail_w) m.w = avail_w;
+        m.x = pl + 4 + (avail_w - m.w) / 2;
+    } else {
+        if (m.w > cw - 8) m.w = cw - 8;
+        m.x = (cw - m.w) / 2;
+    }
     if (m.h > ch - ui_bar_h(c) - 8) m.h = ch - ui_bar_h(c) - 8;
-    m.x = (cw - m.w) / 2;
     m.y = (ch - ui_bar_h(c) - m.h) / 2;
+    if (pt > 0 && m.y < pt + 2) {
+        int max_h2 = ch - ui_bar_h(c) - pt - 4;
+        if (max_h2 >= 120 && m.h > max_h2) {
+            m.h = max_h2;
+        }
+        m.y = pt + 2;
+    }
     return m;
 }
 

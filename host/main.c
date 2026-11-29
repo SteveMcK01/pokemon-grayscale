@@ -47,6 +47,7 @@
 #include "plat_save.h"
 #include "pokebw_settings.h"
 #include "setup.h"
+#include "touch_controls.h"
 #include "wasm-rt-exceptions.h"
 #include "wasm-rt-impl.h"
 
@@ -158,6 +159,17 @@ void w2c_eidos_sort_request_result(struct w2c_eidos *e, u32 status, u32 count)
 {
     (void)e;
     host_sort_request_set_result((int)status, (int)count);
+}
+
+void w2c_eidos_touch_insets(struct w2c_eidos *e, u32 out_ptr)
+{
+    int vals[4];
+
+    (void)e;
+    host_touch_get_insets(vals);
+    if (out_ptr != 0) {
+        memcpy(host_ptr(out_ptr, sizeof(vals)), vals, sizeof(vals));
+    }
 }
 
 /* The heap's lock (sdk/wasm_heap.c): one recursive mutex for the module's

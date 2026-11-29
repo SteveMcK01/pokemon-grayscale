@@ -657,18 +657,43 @@ static u32 g_menu_back_frame;       /* the frame the menu came back from an app 
 static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFieldMenuLayout *l)
 {
     int cw = c->canvas->w, ch = c->canvas->h, i, gap = 4;
+    int pl = 0, pr = 0, pt = 0, pb = 0;
     int colw = clampi(cw * 30 / 100, 118, 168), colx = cw - colw - 8;
-    int avail = ch - ui_bar_h(c) - 16, bh = n > 0 ? (avail - (n - 1) * gap) / n : 30, top;
+    int top_pad = 8;
+    int avail, bh, top;
     const UiThemeOps *t = ui_theme_active();
 
-    bh = clampi(bh, 24, 44);
-    top = 8 + (avail - (n * bh + (n - 1) * gap)) / 2;
-    if (top < 8) {
-        top = 8;
+    eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
+    if (pt > 0 && top_pad < pt + 4) {
+        top_pad = pt + 4;
+    }
+    if (pr > 0) {
+        int pw_est = clampi(cw * 30 / 100, 118, 168);
+        if (cw - pl - pr >= 250) {
+            int max_w = cw - pr - pw_est - 22;
+            if (colw > max_w && max_w >= 96) colw = max_w;
+            colx = cw - pr - colw - 6;
+        }
+    }
+    avail = ch - ui_bar_h(c) - top_pad - 8;
+    if (pb > 0 && (cw - pl - pr < 250)) {
+        int pad_avail = (ch - pb - 26) - top_pad - 4;
+        if (pad_avail >= 120 && pad_avail < avail) {
+            avail = pad_avail;
+        }
+    }
+    bh = n > 0 ? (avail - (n - 1) * gap) / n : 30;
+    bh = clampi(bh, 20, 44);
+    top = top_pad + (avail - (n * bh + (n - 1) * gap)) / 2;
+    if (top < top_pad) {
+        top = top_pad;
     }
     memset(l, 0, sizeof(*l));
     l->w = cw;
     l->h = ch - ui_bar_h(c);
+    if (pb > 0 && ch - pb - 4 < l->h) {
+        l->h = ch - pb - 4;
+    }
     l->n = n;
     for (i = 0; i < n && i < 6; i++) {
         l->slot[i] = slot_of[i];
@@ -678,11 +703,39 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
         l->btn[i].h = bh;
     }
     l->party_x = 8;
-    l->party_y = 8;
+    l->party_y = top_pad;
     l->party_w = clampi(cw * 30 / 100, 118, 168);
     l->np = np;
     if (t->field_menu_layout != NULL) {
         t->field_menu_layout(l);
+        if (pr > 0 && n > 0) {
+            int horiz = (n > 1 && abs(l->btn[0].y - l->btn[1].y) < 4);
+            if (horiz) {
+                if (cw - pl - pr >= 250) {
+                    int left = pl + 4, right = cw - pr - 4, gap2 = 4;
+                    int bw2 = (right - left - (n - 1) * gap2) / n;
+                    if (bw2 > 36) {
+                        for (i = 0; i < n; i++) {
+                            l->btn[i].x = left + i * (bw2 + gap2);
+                            l->btn[i].w = bw2;
+                        }
+                    }
+                }
+            } else if (cw - pl - pr >= 250) {
+                int max_x1 = 0;
+                for (i = 0; i < n; i++) {
+                    if (l->btn[i].x + l->btn[i].w > max_x1) {
+                        max_x1 = l->btn[i].x + l->btn[i].w;
+                    }
+                }
+                if (max_x1 > cw - pr - 4) {
+                    int shift = max_x1 - (cw - pr - 4);
+                    for (i = 0; i < n; i++) {
+                        l->btn[i].x -= shift;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -976,22 +1029,18 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
 
     /* Layout. */
-    colw = clampi(cw * 30 / 100, 118, 168);
-    colx = cw - colw - 8;
+    np = read_party(&f, party, 6);
+    menu_places(c, n, slot_of, np, &fl);
+    colw = n > 0 ? fl.btn[0].w : clampi(cw * 30 / 100, 118, 168);
+    colx = n > 0 ? fl.btn[0].x : (cw - colw - 8);
+    bh = n > 0 ? fl.btn[0].h : 30;
+    top = n > 0 ? fl.btn[0].y : 8;
     avail = ch - ui_bar_h(c) - 16;
-    bh = n > 0 ? (avail - (n - 1) * gap) / n : 30;
-    bh = clampi(bh, 24, 44);
-    top = 8 + (avail - (n * bh + (n - 1) * gap)) / 2;
-    if (top < 8) {
-        top = 8;
-    }
+    (void)avail;
     col_rect.x = colx - 10;
     col_rect.y = 0;
     col_rect.w = colw + 18;
     col_rect.h = ch - ui_bar_h(c);
-
-    np = read_party(&f, party, 6);
-    menu_places(c, n, slot_of, np, &fl);
     px = fl.party_x;
     py = fl.party_y;
     pw = fl.party_w;

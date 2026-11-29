@@ -124,10 +124,24 @@ void help_marker(const char *help)
 {
     if (help != nullptr && help[0] != '\0') {
         ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
+        ImGui::PushID(help);
+        if (ImGui::SmallButton("?")) {
+            ImGui::OpenPopup("##help_pop");
+        }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("%s", help);
         }
+        if (ImGui::BeginPopup("##help_pop")) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+            ImGui::TextUnformatted(help);
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            if (ImGui::Button("Close")) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
     }
 }
 
@@ -1812,7 +1826,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                              ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings;
 
-    if (ImGui::Begin("PokeBW Fold Settings", nullptr, flags)) {
+    if (ImGui::Begin("Pokemon Grayscale Settings", nullptr, flags)) {
         float footer_h = ImGui::GetFrameHeightWithSpacing() * 2.2f;
         if (ImGui::BeginChild("##tabs_scroll", ImVec2(0.0f, -footer_h), false)) {
             if (ImGui::BeginTabBar("##pokebw_tabs")) {

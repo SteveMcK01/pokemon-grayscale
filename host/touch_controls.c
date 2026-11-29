@@ -83,9 +83,15 @@ static TouchFinger g_fingers[MAX_FINGERS];
 static unsigned g_pad_mask = 0;
 static int g_last_down_claimed = 0;
 static int g_last_up_claimed = 0;
+static int g_hw_mouse_active = 0;
+static int g_stylus_release_frames = 0;
+static float g_stylus_last_nx = -1.0f;
+static float g_stylus_last_ny = -1.0f;
 
 static float g_win_w = 1080.0f;
 static float g_win_h = 1920.0f;
+static float g_pix_w = 1080.0f;
+static float g_pix_h = 1920.0f;
 static SDL_Rect g_safe = { 0, 0, 1080, 1920 };
 
 /* GLES3 rendering state */
@@ -98,7 +104,7 @@ static int g_vert_count = 0;
 
 static void update_window_metrics(SDL_Window *win)
 {
-    int ww = 0, wh = 0;
+    int ww = 0, wh = 0, pw = 0, ph = 0;
     SDL_Rect safe;
 
     if (win == NULL) {
@@ -107,6 +113,13 @@ static void update_window_metrics(SDL_Window *win)
     if (SDL_GetWindowSize(win, &ww, &wh) && ww > 0 && wh > 0) {
         g_win_w = (float)ww;
         g_win_h = (float)wh;
+        if (SDL_GetWindowSizeInPixels(win, &pw, &ph) && pw > 0 && ph > 0) {
+            g_pix_w = (float)pw;
+            g_pix_h = (float)ph;
+        } else {
+            g_pix_w = g_win_w;
+            g_pix_h = g_win_h;
+        }
         if (SDL_GetWindowSafeArea(win, &safe) && safe.w > 0 && safe.h > 0) {
             int x0 = safe.x < 0 ? 0 : safe.x;
             int y0 = safe.y < 0 ? 0 : safe.y;
@@ -143,7 +156,7 @@ static void compute_layout(TouchLayout *L)
     float sh = (float)g_safe.h;
     float u = sw < sh ? sw : sh;
     float sc = (float)cfg->touch_scale / 100.0f;
-    float margin = u * 0.042f;
+    float margin = u * 0.036f;
     float dpad_r;
     float btn_r;
     float face_step;
@@ -152,26 +165,35 @@ static void compute_layout(TouchLayout *L)
     float pill_hh;
     float sh_hw;
     float sh_hh;
-    float tog_hw = u * 0.068f;
-    float tog_hh = u * 0.028f;
-    float top_step = u * 0.152f;
+    float tog_hw = u * 0.060f;
+    float tog_hh = u * 0.024f;
+    float top_step = u * 0.135f;
+    float top_cy = sy + u * 0.016f + tog_hh;
+    float top_floor;
     float center_x = sx + sw * 0.5f;
-    float sys_sep;
+    float gap;
+    float l_cy, r_cy, sel_cx, sel_cy, sta_cx, sta_cy;
 
     if (sc < 0.70f) sc = 0.70f;
     if (sc > 1.40f) sc = 1.40f;
 
-    dpad_r = u * 0.160f * sc;
-    btn_r = u * 0.068f * sc;
-    face_step = btn_r * 1.98f;
-    pill_hw = u * 0.088f * sc;
-    pill_hh = u * 0.036f * sc;
-    sh_hw = u * 0.095f * sc;
-    sh_hh = u * 0.042f * sc;
-    sys_sep = u * 0.125f * sc;
+    dpad_r = u * 0.155f * sc;
+    btn_r = u * 0.066f * sc;
+    face_step = btn_r * 1.96f;
+    pill_hw = u * 0.064f * sc;
+    pill_hh = u * 0.030f * sc;
+    sh_hw = u * 0.088f * sc;
+    sh_hh = u * 0.036f * sc;
+    gap = u * 0.022f * sc;
 
     L->ww = g_win_w;
     L->wh = g_win_h;
+
+    /* Top-center Hide/Show toggle + Fast-Forward + ImGui Settings Menu pills */
+    L->toggle_btn = (RectGeom){ center_x - top_step, top_cy, tog_hw, tog_hh };
+    L->ff_btn     = (RectGeom){ center_x,            top_cy, tog_hw, tog_hh };
+    L->menu_btn   = (RectGeom){ center_x + top_step, top_cy, tog_hw, tog_hh };
+    top_floor = top_cy + tog_hh + u * 0.025f;
 
     /* D-Pad: bottom-left inside safe area */
     L->dpad.cx = sx + margin + dpad_r;
@@ -186,18 +208,31 @@ static void compute_layout(TouchLayout *L)
     L->face[2] = (CircleGeom){ face_cx, face_cy - face_step, btn_r }; /* X (top)    */
     L->face[3] = (CircleGeom){ face_cx - face_step, face_cy, btn_r }; /* Y (left)   */
 
-    /* L / R shoulders: top-left and top-right inside safe area */
-    L->l_btn = (RectGeom){ sx + margin + sh_hw, sy + margin + sh_hh, sh_hw, sh_hh };
-    L->r_btn = (RectGeom){ sx + sw - margin - sh_hw, sy + margin + sh_hh, sh_hw, sh_hh };
+    /* L / R shoulders: above D-Pad and A/B/X/Y so top HUD corners stay 100% clear */
+    l_cy = (L->dpad.cy - L->dpad.r) - u * 0.032f * sc - sh_hh;
+    r_cy = (L->face[2].cy - L->face[2].r) - u * 0.032f * sc - sh_hh;
+    if (l_cy - sh_hh < top_floor) l_cy = top_floor + sh_hh;
+    if (r_cy - sh_hh < top_floor) r_cy = top_floor + sh_hh;
+    L->l_btn = (RectGeom){ sx + margin + sh_hw, l_cy, sh_hw, sh_hh };
+    L->r_btn = (RectGeom){ sx + sw - margin - sh_hw, r_cy, sh_hw, sh_hh };
 
-    /* SELECT / START: bottom-center */
-    L->select_btn = (RectGeom){ center_x - sys_sep, sy + sh - margin - pill_hh, pill_hw, pill_hh };
-    L->start_btn  = (RectGeom){ center_x + sys_sep, sy + sh - margin - pill_hh, pill_hw, pill_hh };
-
-    /* Top-center Hide/Show toggle + Fast-Forward + ImGui Settings Menu pills */
-    L->toggle_btn = (RectGeom){ center_x - top_step, sy + margin + tog_hh, tog_hw, tog_hh };
-    L->ff_btn     = (RectGeom){ center_x,            sy + margin + tog_hh, tog_hw, tog_hh };
-    L->menu_btn   = (RectGeom){ center_x + top_step, sy + margin + tog_hh, tog_hw, tog_hh };
+    /* SEL / STA: tucked beside L / R toward center (or stacked above if narrow portrait) */
+    sel_cx = L->l_btn.cx + sh_hw + gap + pill_hw;
+    sel_cy = L->l_btn.cy;
+    if (sel_cx + pill_hw > center_x - u * 0.02f) {
+        sel_cx = L->l_btn.cx;
+        sel_cy = L->l_btn.cy - sh_hh - u * 0.018f * sc - pill_hh;
+        if (sel_cy - pill_hh < top_floor) sel_cy = top_floor + pill_hh;
+    }
+    sta_cx = L->r_btn.cx - sh_hw - gap - pill_hw;
+    sta_cy = L->r_btn.cy;
+    if (sta_cx - pill_hw < center_x + u * 0.02f) {
+        sta_cx = L->r_btn.cx;
+        sta_cy = L->r_btn.cy - sh_hh - u * 0.018f * sc - pill_hh;
+        if (sta_cy - pill_hh < top_floor) sta_cy = top_floor + pill_hh;
+    }
+    L->select_btn = (RectGeom){ sel_cx, sel_cy, pill_hw, pill_hh };
+    L->start_btn  = (RectGeom){ sta_cx, sta_cy, pill_hw, pill_hh };
 }
 
 static int hit_rect(const RectGeom *r, float x, float y, float pad)
@@ -301,17 +336,6 @@ static int stylus_finger_index(void)
     return -1;
 }
 
-static int claimed_finger_count(void)
-{
-    int i, n = 0;
-    for (i = 0; i < MAX_FINGERS; i++) {
-        if (g_fingers[i].active && g_fingers[i].role != FINGER_ROLE_STYLUS) {
-            n++;
-        }
-    }
-    return n;
-}
-
 void host_touch_on_event(const SDL_Event *ev)
 {
     TouchLayout L;
@@ -322,8 +346,19 @@ void host_touch_on_event(const SDL_Event *ev)
         return;
     }
     switch (ev->type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        if (ev->motion.which != SDL_TOUCH_MOUSEID) {
+            g_hw_mouse_active = 1;
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (ev->button.which != SDL_TOUCH_MOUSEID) {
+            g_hw_mouse_active = 1;
+        }
+        break;
     case SDL_EVENT_FINGER_DOWN: {
         SDL_Window *w = SDL_GetWindowFromID(ev->tfinger.windowID);
+        g_hw_mouse_active = 0;
         if (w != NULL) {
             update_window_metrics(w);
         }
@@ -372,17 +407,24 @@ void host_touch_on_event(const SDL_Event *ev)
         } else {
             g_fingers[slot].role = FINGER_ROLE_STYLUS;
             g_last_down_claimed = 0;
+            g_stylus_last_nx = ev->tfinger.x;
+            g_stylus_last_ny = ev->tfinger.y;
+            g_stylus_release_frames = 0;
         }
         recompute_pad_mask();
         break;
     }
     case SDL_EVENT_FINGER_MOTION:
+        g_hw_mouse_active = 0;
         for (i = 0; i < MAX_FINGERS; i++) {
             if (g_fingers[i].active && g_fingers[i].id == ev->tfinger.fingerID) {
                 g_fingers[i].nx = ev->tfinger.x;
                 g_fingers[i].ny = ev->tfinger.y;
                 if (g_fingers[i].role == FINGER_ROLE_VPAD) {
                     recompute_pad_mask();
+                } else if (g_fingers[i].role == FINGER_ROLE_STYLUS) {
+                    g_stylus_last_nx = ev->tfinger.x;
+                    g_stylus_last_ny = ev->tfinger.y;
                 }
                 break;
             }
@@ -390,9 +432,15 @@ void host_touch_on_event(const SDL_Event *ev)
         break;
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
+        g_hw_mouse_active = 0;
         for (i = 0; i < MAX_FINGERS; i++) {
             if (g_fingers[i].active && g_fingers[i].id == ev->tfinger.fingerID) {
                 g_last_up_claimed = (g_fingers[i].role != FINGER_ROLE_STYLUS);
+                if (g_fingers[i].role == FINGER_ROLE_STYLUS && ev->type == SDL_EVENT_FINGER_UP) {
+                    g_stylus_last_nx = ev->tfinger.x;
+                    g_stylus_last_ny = ev->tfinger.y;
+                    g_stylus_release_frames = 3;
+                }
                 g_fingers[i].active = 0;
                 recompute_pad_mask();
                 break;
@@ -429,7 +477,7 @@ int host_touch_should_swallow_event(const SDL_Event *ev)
             return 1;
         }
     } else if (ev->type == SDL_EVENT_MOUSE_MOTION && ev->motion.which == SDL_TOUCH_MOUSEID) {
-        if (stylus_finger_index() < 0 && claimed_finger_count() > 0) {
+        if (stylus_finger_index() < 0) {
             return 1;
         }
     }
@@ -442,15 +490,16 @@ int host_touch_override_mouse_state(Uint32 *buttons, float *x, float *y)
 
     if (host_imgui_is_open()) {
         if (buttons != NULL) *buttons = 0;
-        if (x != NULL) *x = 0.0f;
-        if (y != NULL) *y = 0.0f;
+        if (x != NULL) *x = -1.0f;
+        if (y != NULL) *y = -1.0f;
         return 1;
     }
-    if (claimed_finger_count() == 0) {
+    if (g_hw_mouse_active) {
         return 0;
     }
     stylus = stylus_finger_index();
     if (stylus >= 0) {
+        g_stylus_release_frames = 0;
         if (buttons != NULL) {
             *buttons = SDL_BUTTON_LMASK;
         }
@@ -462,16 +511,72 @@ int host_touch_override_mouse_state(Uint32 *buttons, float *x, float *y)
         }
         return 1;
     }
+    if (g_stylus_release_frames > 0 && g_stylus_last_nx >= 0.0f && g_stylus_last_ny >= 0.0f) {
+        g_stylus_release_frames--;
+        if (buttons != NULL) {
+            *buttons = 0;
+        }
+        if (x != NULL) {
+            *x = g_stylus_last_nx * g_win_w;
+        }
+        if (y != NULL) {
+            *y = g_stylus_last_ny * g_win_h;
+        }
+        return 1;
+    }
     if (buttons != NULL) {
         *buttons = 0;
     }
     if (x != NULL) {
-        *x = 0.0f;
+        *x = -1.0f;
     }
     if (y != NULL) {
-        *y = 0.0f;
+        *y = -1.0f;
     }
     return 1;
+}
+
+void host_touch_get_insets(int out4[4])
+{
+    TouchLayout L;
+    float sx_pix, sy_pix;
+    float left_x1, right_x0, top_y1, bot_y0;
+
+    if (out4 == NULL) {
+        return;
+    }
+    out4[0] = out4[1] = out4[2] = out4[3] = 0;
+    if (host_imgui_is_open() || g_win_w <= 0.0f || g_win_h <= 0.0f) {
+        return;
+    }
+    compute_layout(&L);
+    sx_pix = g_pix_w / g_win_w;
+    sy_pix = g_pix_h / g_win_h;
+
+    top_y1 = L.menu_btn.cy + L.menu_btn.hh + 4.0f;
+    if (top_y1 > 0.0f) {
+        out4[2] = (int)ceilf(top_y1 * sy_pix);
+    }
+
+    if (!host_settings_get()->touch_visible) {
+        return;
+    }
+
+    left_x1 = fmaxf(L.dpad.cx + L.dpad.r,
+                    fmaxf(L.l_btn.cx + L.l_btn.hw, L.select_btn.cx + L.select_btn.hw)) + 6.0f;
+    right_x0 = fminf(L.face[3].cx - L.face[3].r,
+                     fminf(L.r_btn.cx - L.r_btn.hw, L.start_btn.cx - L.start_btn.hw)) - 6.0f;
+    bot_y0 = fminf(L.dpad.cy - L.dpad.r, L.face[2].cy - L.face[2].r) - 6.0f;
+
+    if (left_x1 > 0.0f) {
+        out4[0] = (int)ceilf(left_x1 * sx_pix);
+    }
+    if (L.ww - right_x0 > 0.0f) {
+        out4[1] = (int)ceilf((L.ww - right_x0) * sx_pix);
+    }
+    if (L.wh - bot_y0 > 0.0f) {
+        out4[3] = (int)ceilf((L.wh - bot_y0) * sy_pix);
+    }
 }
 
 void host_touch_apply_keys(bool *keys, int numkeys)

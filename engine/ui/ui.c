@@ -34,6 +34,9 @@
 #include "textbox.h"
 #include "settings.h"
 #include "overlay.h"
+#if defined(__wasm__)
+#include "wasm_host.h"
+#endif
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -47,6 +50,9 @@ static const EidosUiRecipe *g_last;
 
 /* This frame's mouse, in canvas pixels. */
 static int g_mx = -1, g_my = -1, g_down, g_pressed, g_released, g_wheel;
+/* Virtual touch overlay insets in canvas pixels (l, r, t, b). */
+static int g_pad_l, g_pad_r, g_pad_t, g_pad_b;
+static int g_touch_dev = -1;
 /* The mouse highlights only while it is the device in use: it moved,
  * clicked or scrolled since the last key.  A key hands the highlight back
  * to the keys' cursor, so the two never show different things. */
@@ -3497,9 +3503,19 @@ static void read_mouse(const EidosUiFrame *in)
     g_down = m->down;
     g_pressed = m->pressed;
     g_released = m->released;
+    if (g_touch_dev > 0) {
+        static int prev_touch_down;
+
+        if (g_down && !prev_touch_down) {
+            g_pressed = 1;
+        } else if (!g_down && prev_touch_down && !g_released) {
+            g_released = 1;
+        }
+        prev_touch_down = g_down;
+    }
     g_wheel = m->wheel;
     g_right = m->right_pressed;
-    if (g_pressed) {
+    if (g_pressed && g_mx >= 0 && g_my >= 0) {
         g_down_x = g_mx;
         g_down_y = g_my;
     }
@@ -3528,12 +3544,33 @@ const EidosUiFrame *eidos_ui_frame_in(void)
     return g_in;
 }
 
+void eidos_ui_touch_insets(int *l, int *r, int *t, int *b)
+{
+    if (l != NULL) *l = g_pad_l;
+    if (r != NULL) *r = g_pad_r;
+    if (t != NULL) *t = g_pad_t;
+    if (b != NULL) *b = g_pad_b;
+}
+
 /* What the system covers on each side, in canvas pixels (rounded up, so
  * nothing to read or touch reaches under it). */
 static void set_safe(const EidosUiFrame *in)
 {
+    int raw[4] = { 0, 0, 0, 0 };
+
+#if defined(__wasm__)
+    bw_host_touch_insets(raw);
+#endif
+    g_pad_l = raw[0] > 0 ? (raw[0] + g_k - 1) / g_k : 0;
+    g_pad_r = raw[1] > 0 ? (raw[1] + g_k - 1) / g_k : 0;
+    g_pad_t = raw[2] > 0 ? (raw[2] + g_k - 1) / g_k : 0;
+    g_pad_b = raw[3] > 0 ? (raw[3] + g_k - 1) / g_k : 0;
+
     g_ctx.safe_l = in->safe_l > 0 ? (in->safe_l + g_k - 1) / g_k : 0;
     g_ctx.safe_t = in->safe_t > 0 ? (in->safe_t + g_k - 1) / g_k : 0;
+    if (g_pad_t > g_ctx.safe_t) {
+        g_ctx.safe_t = g_pad_t;
+    }
     g_ctx.safe_r = in->safe_r > 0 ? (in->safe_r + g_k - 1) / g_k : 0;
     g_ctx.safe_b = in->safe_b > 0 ? (in->safe_b + g_k - 1) / g_k : 0;
     g_ctx.bar_top = -1;
@@ -3576,6 +3613,10 @@ void eidos_ui_frame(const EidosUiFrame *in, EidosUiView *view,
         }
     }
     eidos_ui_mark_active();          /* settings.h: for game-side patches */
+    if (g_touch_dev < 0) {
+        const char *tv = getenv("EIDOS_TOUCH_DEVICE");
+        g_touch_dev = (tv != NULL && tv[0] == '1') ? 1 : 0;
+    }
     g_k = eidos_ui_scale(in->win_w, in->win_h);
     /* rounded up: the canvas reaches the window's right and bottom edges
      * (a bar along the bottom sits on the edge, not k - 1 pixels above it) */
@@ -3593,18 +3634,31 @@ void eidos_ui_frame(const EidosUiFrame *in, EidosUiView *view,
     if (g_keys_edge & BW_KEY_B) {
         g_b_frame = bw_input_frame_number();
     }
-    if (g_mx != g_last_mx || g_my != g_last_my) {
-        /* a move (not the first sighting of the pointer) */
-        if (g_last_mx >= 0 && g_mx >= 0) {
-            g_mouse_live = 1;
-        }
+    if (g_mx < 0 || g_my < 0) {
+        g_mouse_live = 0;
+        g_last_mx = -1;
+        g_last_my = -1;
+    } else if (g_touch_dev > 0) {
+        /* Touch-first: only highlight pointer while a direct stylus finger
+         * is actively touching; virtual pad presses and lifted fingers
+         * return cursor highlights immediately via eidos_ui_keys_lit(). */
+        g_mouse_live = (g_pressed || g_down) ? 1 : 0;
         g_last_mx = g_mx;
         g_last_my = g_my;
+    } else {
+        if (g_mx != g_last_mx || g_my != g_last_my) {
+            /* a move (not the first sighting of the pointer) */
+            if (g_last_mx >= 0 && g_mx >= 0) {
+                g_mouse_live = 1;
+            }
+            g_last_mx = g_mx;
+            g_last_my = g_my;
+        }
+        if (g_pressed || g_down || g_wheel != 0 || g_right) {
+            g_mouse_live = 1;
+        }
     }
-    if (g_pressed || g_down || g_wheel != 0 || g_right) {
-        g_mouse_live = 1;
-    }
-    if (g_keys_edge != 0) {
+    if (g_keys_edge != 0 || (g_keys_now != 0 && !g_down && !g_pressed)) {
         g_mouse_live = 0;
     }
     {

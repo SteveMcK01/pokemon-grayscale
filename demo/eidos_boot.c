@@ -1918,7 +1918,7 @@ static void boot_window_open(BootRun *run)
 
     run->window_tried = 1;
     memset(&cfg, 0, sizeof cfg);
-    cfg.title = "eidos boot";
+    cfg.title = "Pokémon Grayscale";
     eidos_settings_fill_config(&cfg);
     cfg.audio = 1;
     cfg.audio_push = 1;

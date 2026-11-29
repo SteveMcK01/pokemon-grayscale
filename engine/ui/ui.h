@@ -233,6 +233,10 @@ void eidos_ui_style_card_from(const char *bmp, int style);
  * eidos_ui_frame). */
 const EidosUiFrame *eidos_ui_frame_in(void);
 
+/* Virtual touch controller insets for the current frame, in canvas pixels
+ * (0 on desktop or when the virtual gamepad is hidden / settings open). */
+void eidos_ui_touch_insets(int *l, int *r, int *t, int *b);
+
 /* The name of the scene the last frame detected ("fallback" when none
  * matched), for logs and tests. */
 const char *eidos_ui_scene_name(void);

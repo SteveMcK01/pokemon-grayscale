@@ -502,7 +502,7 @@ static void on_fatal_signal(int sig, siginfo_t *si, void *uctx)
     g_in_crash = 1;
 
     cw_init(&w, g_crash_buf, sizeof(g_crash_buf));
-    cw_str(&w, "=== PokeBW Fold Crash Report ===\n");
+    cw_str(&w, "=== Pokemon Grayscale Crash Report ===\n");
     cw_str(&w, "Time: ");
     cw_utc_now(&w);
     cw_str(&w, "\nVersion: " POKEBW_BUILD_VERSION "\nPID: ");
@@ -643,7 +643,7 @@ void host_crash_report_trap(int trap_code, const char *trap_msg)
 #endif
 
     cw_init(&w, g_crash_buf, sizeof(g_crash_buf));
-    cw_str(&w, "=== PokeBW Fold Crash Report (wasm2c trap) ===\n");
+    cw_str(&w, "=== Pokemon Grayscale Crash Report (wasm2c trap) ===\n");
     cw_str(&w, "Time: ");
     cw_utc_now(&w);
     cw_str(&w, "\nVersion: " POKEBW_BUILD_VERSION);
@@ -733,7 +733,7 @@ static int write_diag_to(const char *dst_path, const char *crash_src)
     if (out == NULL) {
         return -1;
     }
-    fprintf(out, "=== PokeBW Fold Diagnostic Export ===\n");
+    fprintf(out, "=== Pokemon Grayscale Diagnostic Export ===\n");
     fprintf(out, "Version: %s\n", POKEBW_BUILD_VERSION);
     fprintf(out, "External log: %s\n", g_path_external[0] ? g_path_external : "(none)");
     fprintf(out, "Internal log: %s\n", g_path_internal[0] ? g_path_internal : "(none)");

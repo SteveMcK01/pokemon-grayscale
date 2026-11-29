@@ -49,7 +49,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends $APT_OPTS ninja-build
           )
 
-      - name: Checkout pokebw-galaxyfold8-ls
+      - name: Checkout pokemon-grayscale
         uses: actions/checkout@v4
 
       - name: Checkout aletheia
@@ -145,14 +145,14 @@ jobs:
               echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/eidos.keystore"
               export EIDOS_KEYSTORE="$RUNNER_TEMP/eidos.keystore"
               python3 android/build.py --module build-wasm/eidos_boot.wasm --build-dir build-android --jobs 4 --release 2>&1 | tee -a build.log
-              cp android/app/build/outputs/apk/release/*.apk dist/pokebw-fold.apk
+              cp android/app/build/outputs/apk/release/*.apk dist/pokemon-grayscale.apk
               rm -f "$EIDOS_KEYSTORE"
             else
               echo "::warning::no ANDROID_KEYSTORE secret: building debug-signed APK"
               python3 android/build.py --module build-wasm/eidos_boot.wasm --build-dir build-android --jobs 4 2>&1 | tee -a build.log
-              cp android/app/build/outputs/apk/debug/*.apk dist/pokebw-fold.apk
+              cp android/app/build/outputs/apk/debug/*.apk dist/pokemon-grayscale.apk
             fi
-            ls -lh dist/pokebw-fold.apk
+            ls -lh dist/pokemon-grayscale.apk
           )
 
       - name: Report build errors
@@ -179,14 +179,14 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: pokebw-android
-          path: dist/pokebw-fold.apk
+          name: pokemon-grayscale-android
+          path: dist/pokemon-grayscale.apk
           if-no-files-found: error
 
       - name: Upload symbols
         uses: actions/upload-artifact@v4
         with:
-          name: pokebw-android-symbols
+          name: pokemon-grayscale-android-symbols
           path: build-android/libmain.so
           if-no-files-found: warn
 
@@ -200,7 +200,7 @@ jobs:
       - name: Download APK
         uses: actions/download-artifact@v4
         with:
-          name: pokebw-android
+          name: pokemon-grayscale-android
 
       - name: Publish latest build
         env:
@@ -212,16 +212,16 @@ jobs:
             NOTES="Rolling arm64-v8a build of ${GITHUB_SHA::8} (run ${{ github.run_number }}), replaced on every push to bw-fold."
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true || true
-              gh release upload "$TAG" pokebw-fold.apk --clobber
+              gh release upload "$TAG" pokemon-grayscale.apk --clobber
               gh release edit "$TAG" \
                 --prerelease \
-                --title "PokéBW Fold Android build (latest)" \
+                --title "Pokémon Grayscale Android build (latest)" \
                 --notes "$NOTES"
             else
-              gh release create "$TAG" pokebw-fold.apk \
+              gh release create "$TAG" pokemon-grayscale.apk \
                 --prerelease \
                 --target "$GITHUB_SHA" \
-                --title "PokéBW Fold Android build (latest)" \
+                --title "Pokémon Grayscale Android build (latest)" \
                 --notes "$NOTES"
             fi
           )

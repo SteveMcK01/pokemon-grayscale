@@ -1,0 +1,1122 @@
+/*
+ * sdk/pokebw_player_pack.c -- Unified Player Sprite Pack & Live
+ * Bicycle-to-Skateboard override implementation for Pokémon Grayscale.
+ *
+ * Linked into eidos_boot only (CMakeLists.txt).
+ */
+
+#include <ctype.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "pokebw_player_pack.h"
+#include "pokebw_settings_ids.h"
+#include "port.h"
+#include "save.h"
+#include "vfs.h"
+
+#if defined(__wasm__)
+#include "wasm_host.h"
+#endif
+
+#if defined(__GNUC__) || defined(__clang__)
+#define POKEBW_PP_WEAK __attribute__((weak))
+#else
+#define POKEBW_PP_WEAK
+#endif
+
+#define BWPP_MAGIC_0 'B'
+#define BWPP_MAGIC_1 'W'
+#define BWPP_MAGIC_2 'P'
+#define BWPP_MAGIC_3 'P'
+#define BWPP_VERSION     1u
+#define BWPP_HEADER_SIZE 16u
+#define BWPP_ENTRY_SIZE  12u
+#define BWPP_MAX_FILE    (16u * 1024u * 1024u)
+
+#define PARAM_RECORD_SIZE  0x1Cu
+#define ITEM_TABLE_ADDR    0x0209EB6Cu
+#define ITEM_LAST_VANILLA  627u
+#define ITEM_BICYCLE_ID    450u
+
+#define MSG_EOS_CHAR       0xFFFFu
+#define MSG_CONTROL_CHAR   0xF000u
+
+struct PokebwPackSlot {
+    uint8_t *data;
+    uint32_t size;
+    uint16_t ow_member;
+    uint8_t  ow_tex_size;
+    uint8_t  ow_has_tex;
+};
+
+struct PokebwPackSet {
+    int loaded;
+    struct PokebwPackSlot slots[POKEBW_PP_SLOT_COUNT];
+};
+
+struct PokebwMmdlParamView {
+    uint16_t code;          /* 0x00 */
+    uint8_t  drawType;      /* 0x02 */
+    uint8_t  drawProcNo;    /* 0x03 */
+    uint8_t  shadowSize;    /* 0x04 */
+    uint8_t  footMarkType;  /* 0x05 */
+    uint8_t  reflectType;   /* 0x06 */
+    uint8_t  mdlSize;       /* 0x07 */
+    uint8_t  texSize;       /* 0x08 */
+    uint8_t  animId;        /* 0x09 */
+    uint8_t  sex;           /* 0x0A */
+    uint8_t  sizeWidth;     /* 0x0B */
+    uint8_t  sizeDepth;     /* 0x0C */
+    int8_t   offsetX;       /* 0x0D */
+    int8_t   offsetY;       /* 0x0E */
+    int8_t   offsetZ;       /* 0x0F */
+    uint8_t  resource[12];  /* 0x10 */
+};
+
+typedef char pokebw_pp_param_size_check[
+    sizeof(struct PokebwMmdlParamView) == PARAM_RECORD_SIZE ? 1 : -1];
+
+struct PokebwStrbufView {
+    uint16_t capacity;
+    uint16_t length;
+    uint32_t magic;
+    uint16_t chars[1];
+};
+
+struct PokebwMsgBankHeaderView {
+    uint16_t langCount;
+    uint16_t count;
+};
+
+struct PokebwMsgBankView {
+    const void *file;
+    void       *base;
+    uint32_t    cache[2];
+    uint32_t    origin;
+    void       *stream;
+    uint16_t    heapId;
+    uint8_t     langIndex;
+    uint8_t     resident;
+};
+
+struct PokebwVfsBackup {
+    uint8_t *data;
+    uint32_t size;
+    int      valid;
+};
+
+static const char *const k_slot_filenames[POKEBW_PP_SLOT_COUNT] = {
+    "hero_walk.btx0",
+    "hero_bike.btx0",
+    "hero_skateboard.btx0",
+    "hero_surf.btx0",
+    "hero_action_4.btx0",
+    "hero_action_5.btx0",
+    "hero_action_6.btx0",
+    "hero_action_7.btx0",
+    "hero_action_8.btx0",
+    "hero_action_9.btx0",
+    "vanilla_hero_skateboard.btx0",
+    "vanilla_heroine_skateboard.btx0",
+    "hero_battle_back.ncgr",
+    "hero_battle_back.ncbr",
+    "hero_battle_back.nclr",
+    "hero_battle_front.ncgr",
+    "hero_battle_front.ncbr",
+    "hero_battle_front.nclr",
+    "hero_title.ncgr",
+    "hero_title.nclr",
+    "skateboard_icon.ncgr",
+    "skateboard_icon.nclr",
+};
+
+static struct PokebwPackSet g_bundled;
+static struct PokebwPackSet g_user;
+
+static int      g_registered = 0;
+static uint32_t g_bundled_ow_base = 0u;
+static uint32_t g_user_ow_base = 0u;
+static char     g_user_path[1024] = "";
+
+static uint16_t g_bike_icon_ncgr = 0u;
+static uint16_t g_bike_icon_nclr = 0u;
+static int      g_bike_icon_known = 0;
+
+static struct PokebwVfsBackup g_orig_table;
+static struct PokebwVfsBackup g_orig_back[3];   /* a/0/7/3: 0, 1, 7 */
+static struct PokebwVfsBackup g_orig_front[3];  /* a/0/7/2: 0, 1, 7 */
+static struct PokebwVfsBackup g_orig_title[2];  /* a/0/3/1: 5, 4 */
+static struct PokebwVfsBackup g_orig_icon[2];   /* a/0/2/5: lo, hi */
+
+static int  g_applied_pack_mode = -1;
+static int  g_applied_skate_mode = -1;
+static char g_applied_user_path[1024] = "";
+static int  g_need_mmdl_refresh = 0;
+
+static int  g_in_alloc_string = 0;
+
+/* Weak engine/game references */
+extern const void *bw_arm9_rodata(uint32_t addr, uint32_t size) POKEBW_PP_WEAK;
+extern void        ui_assets_reset(void) POKEBW_PP_WEAK;
+extern void        ui_icons_reset(void) POKEBW_PP_WEAK;
+extern void        ui_sprites_reset(void) POKEBW_PP_WEAK;
+
+extern void *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_PP_WEAK;
+extern int   GAMESYSTEM_IsEventActive(void *gameSystem) POKEBW_PP_WEAK;
+extern void *GAMESYSTEM_GetGameComm(const void *gameSystem) POKEBW_PP_WEAK;
+extern uint32_t WIPE_SYS_EndCheck(void) POKEBW_PP_WEAK;
+extern uint32_t GAME_COMM_GetKind(const void *comm) POKEBW_PP_WEAK;
+extern uint32_t ov021_FIELDMAP_GetZoneId(void *fieldMap) POKEBW_PP_WEAK;
+extern void *ov021_FIELDMAP_GetFieldPlayer(void *fieldMap) POKEBW_PP_WEAK;
+extern void *ov021_FIELDMAP_GetMmdlSys(void *fieldMap) POKEBW_PP_WEAK;
+extern int   ov021_FIELDMAP_IsEventActive(void *fieldMap) POKEBW_PP_WEAK;
+extern void *ov021_FIELD_PLAYER_GetMmdl(void *player) POKEBW_PP_WEAK;
+extern uint32_t ov021_FIELD_PLAYER_CheckMoveBusy(void *player) POKEBW_PP_WEAK;
+extern uint16_t ov010_FLDMMDL_GetObjCode(void *mmdl) POKEBW_PP_WEAK;
+extern void     ov010_FLDMMDL_ChangeObjCode(void *mmdl, uint32_t objCode) POKEBW_PP_WEAK;
+extern void     ov010_FLDMMDL_SysWaitBlActResLoad(void *sys) POKEBW_PP_WEAK;
+
+extern void *STRBUF_Create(uint32_t capacity, uint32_t heapId) POKEBW_PP_WEAK;
+extern void  STRBUF_Delete(void *strbuf) POKEBW_PP_WEAK;
+extern uint16_t *STRBUF_GetChars(void *strbuf) POKEBW_PP_WEAK;
+extern void  STRBUF_SetChars(void *strbuf, const void *srcChars, uint32_t charCount) POKEBW_PP_WEAK;
+
+extern void *__real_MSGDATA_AllocString(void *bank, uint32_t index);
+extern void  __real_MSGDATA_ReadUnits(void *bank, uint32_t msgIndex, uint16_t *str, uint32_t maxLen);
+
+static uint16_t rd16_le(const uint8_t *p)
+{
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd32_le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr16_le(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static int parse_btx_tex_size(const uint8_t *btx, uint32_t n, uint8_t *out_tex_size)
+{
+    uint32_t blk_off, nblk, i, tex_off = 0u, info_off, num_tex, rec_off;
+    uint16_t params;
+    uint8_t s_code, t_code;
+
+    if (btx == NULL || n < 0x14u + 0x3Cu) {
+        return 0;
+    }
+    if (memcmp(btx, "TEX0", 4) == 0) {
+        tex_off = 0u;
+    } else if (memcmp(btx, "BTX0", 4) == 0) {
+        uint16_t hdr_size = rd16_le(btx + 0x0Cu);
+        nblk = rd16_le(btx + 0x0Eu);
+        if (hdr_size < 0x10u || nblk == 0u) {
+            return 0;
+        }
+        for (i = 0u; i < nblk && hdr_size + (i + 1u) * 4u <= n; i++) {
+            blk_off = rd32_le(btx + hdr_size + i * 4u);
+            if (blk_off + 4u <= n && memcmp(btx + blk_off, "TEX0", 4) == 0) {
+                tex_off = blk_off;
+                break;
+            }
+        }
+        if (tex_off == 0u) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+
+    if (tex_off + 0x3Cu > n) {
+        return 0;
+    }
+    info_off = tex_off + 0x3Cu;
+    if (info_off + 12u > n) {
+        return 0;
+    }
+    num_tex = btx[info_off + 1u];
+    rec_off = info_off + 12u + num_tex * 4u;
+    if (num_tex == 0u || rec_off + 8u > n) {
+        return 0;
+    }
+    params = rd16_le(btx + rec_off + 2u);
+    s_code = (uint8_t)((params >> 4) & 7u);
+    t_code = (uint8_t)((params >> 7) & 7u);
+    *out_tex_size = (uint8_t)(s_code * 8u + t_code);
+    return 1;
+}
+
+static uint8_t *read_raw_file(const char *path, uint32_t *out_size)
+{
+    FILE *f;
+    long sz;
+    uint8_t *buf;
+
+    if (path == NULL || path[0] == '\0') {
+        return NULL;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    sz = ftell(f);
+    if (sz <= 0 || (uint64_t)sz > BWPP_MAX_FILE) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    buf = (uint8_t *)malloc((size_t)sz);
+    if (buf == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1u, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *out_size = (uint32_t)sz;
+    return buf;
+}
+
+static void free_pack_set(struct PokebwPackSet *set)
+{
+    uint32_t i;
+    for (i = 0u; i < POKEBW_PP_SLOT_COUNT; i++) {
+        free(set->slots[i].data);
+        set->slots[i].data = NULL;
+        set->slots[i].size = 0u;
+        set->slots[i].ow_has_tex = 0u;
+        set->slots[i].ow_tex_size = 0u;
+    }
+    set->loaded = 0;
+}
+
+static int load_bwpp_file(const char *path, struct PokebwPackSet *set)
+{
+    uint32_t fsize = 0u, count, i;
+    uint8_t *raw;
+
+    raw = read_raw_file(path, &fsize);
+    if (raw == NULL) {
+        return -1;
+    }
+    if (fsize < BWPP_HEADER_SIZE ||
+        raw[0] != BWPP_MAGIC_0 || raw[1] != BWPP_MAGIC_1 ||
+        raw[2] != BWPP_MAGIC_2 || raw[3] != BWPP_MAGIC_3 ||
+        rd16_le(raw + 4u) != BWPP_VERSION) {
+        free(raw);
+        return -1;
+    }
+    count = rd16_le(raw + 6u);
+    if (BWPP_HEADER_SIZE + count * BWPP_ENTRY_SIZE > fsize) {
+        free(raw);
+        return -1;
+    }
+
+    for (i = 0u; i < count; i++) {
+        const uint8_t *ent = raw + BWPP_HEADER_SIZE + i * BWPP_ENTRY_SIZE;
+        uint16_t slot = rd16_le(ent + 0u);
+        uint32_t doff = rd32_le(ent + 4u);
+        uint32_t dsz = rd32_le(ent + 8u);
+        uint8_t *copy;
+
+        if (slot >= POKEBW_PP_SLOT_COUNT || dsz == 0u ||
+            (uint64_t)doff + (uint64_t)dsz > fsize) {
+            continue;
+        }
+        copy = (uint8_t *)malloc(dsz);
+        if (copy == NULL) {
+            continue;
+        }
+        memcpy(copy, raw + doff, dsz);
+        free(set->slots[slot].data);
+        set->slots[slot].data = copy;
+        set->slots[slot].size = dsz;
+        if (slot < POKEBW_PP_OW_SLOTS) {
+            set->slots[slot].ow_has_tex = (uint8_t)parse_btx_tex_size(
+                copy, dsz, &set->slots[slot].ow_tex_size);
+        }
+        set->loaded = 1;
+    }
+
+    free(raw);
+    return set->loaded ? 0 : -1;
+}
+
+static int load_pack_from_dir_or_file(const char *path, struct PokebwPackSet *set)
+{
+    uint32_t i;
+    char child[1200];
+
+    free_pack_set(set);
+    if (path == NULL || path[0] == '\0') {
+        return -1;
+    }
+
+    /* Direct .bwpp file */
+    if (load_bwpp_file(path, set) == 0) {
+        return 0;
+    }
+
+    /* <dir>/pack.bwpp */
+    snprintf(child, sizeof(child), "%s/pack.bwpp", path);
+    if (load_bwpp_file(child, set) == 0) {
+        return 0;
+    }
+
+    /* Loose slot files inside <dir>/ */
+    for (i = 0u; i < POKEBW_PP_SLOT_COUNT; i++) {
+        uint32_t dsz = 0u;
+        uint8_t *copy;
+        snprintf(child, sizeof(child), "%s/%s", path, k_slot_filenames[i]);
+        copy = read_raw_file(child, &dsz);
+        if (copy == NULL) {
+            continue;
+        }
+        set->slots[i].data = copy;
+        set->slots[i].size = dsz;
+        if (i < POKEBW_PP_OW_SLOTS) {
+            set->slots[i].ow_has_tex = (uint8_t)parse_btx_tex_size(
+                copy, dsz, &set->slots[i].ow_tex_size);
+        }
+        set->loaded = 1;
+    }
+    return set->loaded ? 0 : -1;
+}
+
+static void find_and_load_bundled_bwpp(void)
+{
+    const char *env = getenv("BW_PLAYER_SPRITE_PACK");
+    char cand[1024];
+
+    if (env != NULL && env[0] != '\0' && load_bwpp_file(env, &g_bundled) == 0) {
+        return;
+    }
+#if defined(__wasm__)
+    if (bw_host_os_path(BW_HOST_PATH_APP_HOME, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
+        char p[1100];
+        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
+        if (load_bwpp_file(p, &g_bundled) == 0) {
+            return;
+        }
+    }
+    if (bw_host_os_path(BW_HOST_PATH_SAVE_DIR, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
+        char p[1100];
+        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
+        if (load_bwpp_file(p, &g_bundled) == 0) {
+            return;
+        }
+    }
+#endif
+    (void)cand;
+    {
+        const char *root = bw_data_root();
+        if (root != NULL && root[0] != '\0') {
+            char p[1100];
+            snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", root);
+            if (load_bwpp_file(p, &g_bundled) == 0) {
+                return;
+            }
+            snprintf(p, sizeof(p), "%s/../pokebw_player_sprites.bwpp", root);
+            if (load_bwpp_file(p, &g_bundled) == 0) {
+                return;
+            }
+        }
+    }
+}
+
+static void backup_arc_member(const char *arc_path, uint32_t member, struct PokebwVfsBackup *out)
+{
+    BwArcFile arc;
+    long n;
+    uint8_t *buf;
+
+    if (out == NULL || out->valid) {
+        return;
+    }
+    if (bw_arc_open(&arc, arc_path) != 0) {
+        return;
+    }
+    n = (member < arc.count) ? bw_arc_member_size(&arc, member) : -1;
+    if (n > 0) {
+        buf = (uint8_t *)malloc((size_t)n);
+        if (buf != NULL && bw_arc_read_member(&arc, member, buf, (uint32_t)n) == n) {
+            out->data = buf;
+            out->size = (uint32_t)n;
+            out->valid = 1;
+        } else {
+            free(buf);
+        }
+    }
+    bw_arc_close(&arc);
+}
+
+static void push_ow_set_to_vfs(struct PokebwPackSet *set, uint32_t base_member)
+{
+    uint32_t i;
+    int any = 0;
+
+    for (i = 0u; i < POKEBW_PP_OW_SLOTS; i++) {
+        set->slots[i].ow_member = (uint16_t)(base_member + i);
+        if (set->slots[i].data != NULL && set->slots[i].size > 0u) {
+            if (bw_vfs_mem_set("", "a/0/4/9", base_member + i,
+                               set->slots[i].data, set->slots[i].size) == 0) {
+                any = 1;
+            }
+        }
+    }
+    if (any) {
+        bw_vfs_flush_path("a/0/4/9");
+    }
+}
+
+static const struct PokebwPackSlot *pick_slot(int pack_mode, uint32_t slot)
+{
+    if (slot >= POKEBW_PP_SLOT_COUNT) {
+        return NULL;
+    }
+    if (pack_mode >= 2 && g_user.slots[slot].data != NULL && g_user.slots[slot].size > 0u) {
+        return &g_user.slots[slot];
+    }
+    if (pack_mode >= 1 && g_bundled.slots[slot].data != NULL && g_bundled.slots[slot].size > 0u) {
+        return &g_bundled.slots[slot];
+    }
+    return NULL;
+}
+
+static const struct PokebwPackSlot *pick_ow_slot_for_objcode(
+    uint32_t objCode, int pack_mode, int skate_mode)
+{
+    const struct PokebwPackSlot *s = NULL;
+
+    switch (objCode) {
+    case 1u: /* Male Walk / Run */
+        if (pack_mode > 0) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_WALK);
+        }
+        break;
+    case 2u: /* Male Cycle / Skateboard */
+        if (pack_mode > 0 && skate_mode) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_SKATEBOARD);
+            if (s == NULL && g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE].data != NULL) {
+                s = &g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE];
+            }
+            if (s == NULL) {
+                s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BIKE);
+            }
+        } else if (pack_mode > 0) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BIKE);
+        } else if (skate_mode) {
+            if (g_user.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE].data != NULL) {
+                s = &g_user.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE];
+            } else if (g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE].data != NULL) {
+                s = &g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HERO_SKATE];
+            }
+        }
+        break;
+    case 5u: /* Female Cycle / Skateboard */
+        if (skate_mode) {
+            if (pack_mode >= 2 && g_user.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
+                s = &g_user.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE];
+            } else if (g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
+                s = &g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE];
+            }
+        }
+        break;
+    case 3u:    /* Male Surf / Dive */
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_SURF);
+        break;
+    case 0x88u: /* Hero action 4 */
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION4);
+        break;
+    case 0x8Au: /* Hero fishing (action 5) */
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION5);
+        break;
+    case 0x8Cu:
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION6);
+        break;
+    case 0x9Eu:
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION7);
+        break;
+    case 0xA0u:
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION8);
+        break;
+    case 0x9Cu:
+        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION9);
+        break;
+    default:
+        break;
+    }
+    return s;
+}
+
+static void apply_vfs_member(
+    const char *arc, uint32_t member,
+    const struct PokebwPackSlot *override_slot,
+    const struct PokebwVfsBackup *backup)
+{
+    if (override_slot != NULL && override_slot->data != NULL && override_slot->size > 0u) {
+        (void)bw_vfs_mem_set("", arc, member, override_slot->data, override_slot->size);
+    } else if (backup != NULL && backup->valid && backup->data != NULL) {
+        (void)bw_vfs_mem_set("", arc, member, backup->data, backup->size);
+    }
+}
+
+static void apply_non_ow_vfs(int pack_mode, int skate_mode)
+{
+    static const uint16_t k_player_codes[10] = {
+        1u, 2u, 3u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Eu, 0xA0u, 0x9Cu
+    };
+    const struct PokebwPackSlot *icon_ncgr = NULL;
+    const struct PokebwPackSlot *icon_nclr = NULL;
+
+    /* Battle Back (a/0/7/3: members 0, 1, 7) */
+    apply_vfs_member("a/0/7/3", 0u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCGR), &g_orig_back[0]);
+    apply_vfs_member("a/0/7/3", 1u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCBR), &g_orig_back[1]);
+    apply_vfs_member("a/0/7/3", 7u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCLR), &g_orig_back[2]);
+    bw_vfs_flush_path("a/0/7/3");
+
+    /* Battle Front / Trainer Card (a/0/7/2: members 0, 1, 7) */
+    apply_vfs_member("a/0/7/2", 0u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR), &g_orig_front[0]);
+    apply_vfs_member("a/0/7/2", 1u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCBR), &g_orig_front[1]);
+    apply_vfs_member("a/0/7/2", 7u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR), &g_orig_front[2]);
+    bw_vfs_flush_path("a/0/7/2");
+
+    /* Title / X-Menu small sprite (a/0/3/1: members 5 NCGR, 4 NCLR) */
+    apply_vfs_member("a/0/3/1", 5u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCGR), &g_orig_title[0]);
+    apply_vfs_member("a/0/3/1", 4u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCLR), &g_orig_title[1]);
+    bw_vfs_flush_path("a/0/3/1");
+
+    /* Bag Bicycle -> Skateboard Icon (a/0/2/5) */
+    if (g_bike_icon_known) {
+        if (skate_mode) {
+            icon_ncgr = pick_slot(pack_mode > 0 ? pack_mode : 1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR);
+            icon_nclr = pick_slot(pack_mode > 0 ? pack_mode : 1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR);
+        }
+        apply_vfs_member("a/0/2/5", g_bike_icon_ncgr, icon_ncgr, &g_orig_icon[0]);
+        apply_vfs_member("a/0/2/5", g_bike_icon_nclr, icon_nclr, &g_orig_icon[1]);
+        bw_vfs_flush_path("a/0/2/5");
+    }
+
+    /* Update a/0/4/8 player rows so One-Screen world & newly opened maps match. */
+    if (g_orig_table.valid && g_orig_table.data != NULL && g_orig_table.size > 4u) {
+        uint8_t *patched = (uint8_t *)malloc(g_orig_table.size);
+        if (patched != NULL) {
+            uint32_t rows = (g_orig_table.size - 4u) / PARAM_RECORD_SIZE;
+            size_t k;
+            memcpy(patched, g_orig_table.data, g_orig_table.size);
+            for (k = 0u; k < sizeof(k_player_codes) / sizeof(k_player_codes[0]); k++) {
+                uint32_t code = k_player_codes[k];
+                const struct PokebwPackSlot *s = pick_ow_slot_for_objcode(code, pack_mode, skate_mode);
+                if (s != NULL && code < rows) {
+                    struct PokebwMmdlParamView *row =
+                        (struct PokebwMmdlParamView *)(patched + 4u + code * PARAM_RECORD_SIZE);
+                    wr16_le(row->resource, s->ow_member);
+                    if (s->ow_has_tex) {
+                        row->texSize = s->ow_tex_size;
+                    }
+                }
+            }
+            (void)bw_vfs_mem_set("", "a/0/4/8", 0u, patched, g_orig_table.size);
+            bw_vfs_flush_path("a/0/4/8");
+            free(patched);
+        }
+    }
+
+    if (ui_assets_reset != NULL) {
+        ui_assets_reset();
+    } else {
+        if (ui_icons_reset != NULL) ui_icons_reset();
+        if (ui_sprites_reset != NULL) ui_sprites_reset();
+    }
+}
+
+int pokebw_player_pack_register(void)
+{
+    BwArcFile arc_spr;
+    char user_path[1024];
+
+    if (g_registered) {
+        return 0;
+    }
+    g_registered = 1;
+
+    memset(&g_bundled, 0, sizeof(g_bundled));
+    memset(&g_user, 0, sizeof(g_user));
+    user_path[0] = '\0';
+
+    if (bw_arc_open(&arc_spr, "a/0/4/9") == 0) {
+        g_bundled_ow_base = arc_spr.count;
+        bw_arc_close(&arc_spr);
+    } else {
+        g_bundled_ow_base = 800u;
+    }
+    g_user_ow_base = g_bundled_ow_base + POKEBW_PP_OW_SLOTS;
+
+    /* Back up vanilla assets so toggling back to Vanilla/Bicycle is lossless */
+    backup_arc_member("a/0/4/8", 0u, &g_orig_table);
+    backup_arc_member("a/0/7/3", 0u, &g_orig_back[0]);
+    backup_arc_member("a/0/7/3", 1u, &g_orig_back[1]);
+    backup_arc_member("a/0/7/3", 7u, &g_orig_back[2]);
+    backup_arc_member("a/0/7/2", 0u, &g_orig_front[0]);
+    backup_arc_member("a/0/7/2", 1u, &g_orig_front[1]);
+    backup_arc_member("a/0/7/2", 7u, &g_orig_front[2]);
+    backup_arc_member("a/0/3/1", 5u, &g_orig_title[0]);
+    backup_arc_member("a/0/3/1", 4u, &g_orig_title[1]);
+
+    if (bw_arm9_rodata != NULL) {
+        const uint8_t *tab = (const uint8_t *)bw_arm9_rodata(
+            ITEM_TABLE_ADDR, ITEM_LAST_VANILLA * 4u);
+        if (tab != NULL) {
+            g_bike_icon_ncgr = rd16_le(tab + ITEM_BICYCLE_ID * 4u);
+            g_bike_icon_nclr = rd16_le(tab + ITEM_BICYCLE_ID * 4u + 2u);
+            g_bike_icon_known = 1;
+            backup_arc_member("a/0/2/5", g_bike_icon_ncgr, &g_orig_icon[0]);
+            backup_arc_member("a/0/2/5", g_bike_icon_nclr, &g_orig_icon[1]);
+        }
+    }
+
+    /* Load optional bundled pack (if present) and active user pack (if selected) */
+    find_and_load_bundled_bwpp();
+    if (g_bundled.loaded) {
+        push_ow_set_to_vfs(&g_bundled, g_bundled_ow_base);
+    }
+
+    g_applied_pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    g_applied_skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
+#if defined(__wasm__)
+    (void)bw_host_player_pack_path(user_path, (unsigned)sizeof(user_path));
+#endif
+    if (g_applied_pack_mode >= 2 && user_path[0] != '\0') {
+        snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
+        snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s", user_path);
+        if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {
+            push_ow_set_to_vfs(&g_user, g_user_ow_base);
+        }
+    }
+    apply_non_ow_vfs(g_applied_pack_mode, g_applied_skate_mode);
+    return 0;
+}
+
+void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out)
+{
+    struct PokebwMmdlParamView *p = (struct PokebwMmdlParamView *)out;
+    int pack_mode;
+    int skate_mode;
+    const struct PokebwPackSlot *s;
+
+    if (!g_registered || p == NULL) {
+        return;
+    }
+    pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
+    s = pick_ow_slot_for_objcode(objCode, pack_mode, skate_mode);
+    if (s == NULL) {
+        return;
+    }
+    wr16_le(p->resource, s->ow_member);
+    if (s->ow_has_tex) {
+        p->texSize = s->ow_tex_size;
+    }
+}
+
+void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
+{
+    int pack_mode;
+    int skate_mode;
+    char user_path[1024];
+
+    if (!g_registered) {
+        return;
+    }
+    pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
+    user_path[0] = '\0';
+#if defined(__wasm__)
+    (void)bw_host_player_pack_path(user_path, (unsigned)sizeof(user_path));
+#endif
+
+    if (pack_mode != g_applied_pack_mode ||
+        skate_mode != g_applied_skate_mode ||
+        (pack_mode >= 2 && strcmp(user_path, g_applied_user_path) != 0)) {
+        if (pack_mode >= 2 && user_path[0] != '\0' &&
+            strcmp(user_path, g_user_path) != 0) {
+            snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
+            if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {
+                push_ow_set_to_vfs(&g_user, g_user_ow_base);
+            }
+        }
+        g_applied_pack_mode = pack_mode;
+        g_applied_skate_mode = skate_mode;
+        snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s", user_path);
+        apply_non_ow_vfs(pack_mode, skate_mode);
+        g_need_mmdl_refresh = 1;
+    }
+
+    if (g_need_mmdl_refresh && gameSystem != NULL && fieldMap != NULL &&
+        ov021_FIELDMAP_GetFieldPlayer != NULL && ov021_FIELD_PLAYER_GetMmdl != NULL &&
+        ov010_FLDMMDL_GetObjCode != NULL && ov010_FLDMMDL_ChangeObjCode != NULL) {
+        void *comm = (GAMESYSTEM_GetGameComm != NULL) ? GAMESYSTEM_GetGameComm(gameSystem) : NULL;
+        void *player = ov021_FIELDMAP_GetFieldPlayer(fieldMap);
+
+        if ((comm == NULL || GAME_COMM_GetKind == NULL || GAME_COMM_GetKind(comm) == 0u) &&
+            (GAMESYSTEM_IsEventActive == NULL || !GAMESYSTEM_IsEventActive(gameSystem)) &&
+            (ov021_FIELDMAP_IsEventActive == NULL || !ov021_FIELDMAP_IsEventActive(fieldMap)) &&
+            (WIPE_SYS_EndCheck == NULL || WIPE_SYS_EndCheck() != 0u) &&
+            player != NULL &&
+            (ov021_FIELD_PLAYER_CheckMoveBusy == NULL || ov021_FIELD_PLAYER_CheckMoveBusy(player) == 0u)) {
+            void *mmdl = ov021_FIELD_PLAYER_GetMmdl(player);
+            void *mmdlSys = (ov021_FIELDMAP_GetMmdlSys != NULL) ? ov021_FIELDMAP_GetMmdlSys(fieldMap) : NULL;
+            if (mmdl != NULL) {
+                uint16_t cur = ov010_FLDMMDL_GetObjCode(mmdl);
+                uint16_t tmp = (cur == 1u) ? 4u : 1u;
+                ov010_FLDMMDL_ChangeObjCode(mmdl, tmp);
+                ov010_FLDMMDL_ChangeObjCode(mmdl, cur);
+                if (mmdlSys != NULL && ov010_FLDMMDL_SysWaitBlActResLoad != NULL) {
+                    ov010_FLDMMDL_SysWaitBlActResLoad(mmdlSys);
+                }
+                g_need_mmdl_refresh = 0;
+            }
+        }
+    }
+}
+
+void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_slots)
+{
+    uint32_t i, bc = 0u, uc = 0u;
+    for (i = 0u; i < POKEBW_PP_SLOT_COUNT; i++) {
+        if (g_bundled.slots[i].data != NULL) bc++;
+        if (g_user.slots[i].data != NULL) uc++;
+    }
+    if (out_bundled_slots != NULL) *out_bundled_slots = bc;
+    if (out_user_slots != NULL) *out_user_slots = uc;
+}
+
+/* ------------------------------------------------------------------ */
+/* Live "Bicycle" / "Bike" / "Cycling" -> "Skateboard" text engine    */
+/* ------------------------------------------------------------------ */
+
+struct TextWordRule {
+    const char *src;
+    size_t      src_len;
+    const char *dst;
+    size_t      dst_len;
+};
+
+static const struct TextWordRule k_word_rules[] = {
+    { "BICYCLES", 8u, "SKATEBOARDS", 11u },
+    { "Bicycles", 8u, "Skateboards", 11u },
+    { "bicycles", 8u, "skateboards", 11u },
+    { "BICYCLE",  7u, "SKATEBOARD",  10u },
+    { "Bicycle",  7u, "Skateboard",  10u },
+    { "bicycle",  7u, "skateboard",  10u },
+    { "BIKES",    5u, "SKATEBOARDS", 11u },
+    { "Bikes",    5u, "Skateboards", 11u },
+    { "bikes",    5u, "skateboards", 11u },
+    { "BIKE",     4u, "SKATEBOARD",  10u },
+    { "Bike",     4u, "Skateboard",  10u },
+    { "bike",     4u, "skateboard",  10u },
+    { "CYCLING",  7u, "SKATING",      7u },
+    { "Cycling",  7u, "Skating",      7u },
+    { "cycling",  7u, "skating",      7u },
+    { "CYCLIST",  7u, "SKATER",       6u },
+    { "Cyclist",  7u, "Skater",       6u },
+    { "cyclist",  7u, "skater",       6u },
+};
+
+static int is_ascii_word_char(uint32_t ch)
+{
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+}
+
+static int match_rule_u16(const uint16_t *u, uint32_t pos, uint32_t len, const struct TextWordRule *r)
+{
+    uint32_t i;
+
+    if (pos + (uint32_t)r->src_len > len) {
+        return 0;
+    }
+    if (pos > 0u && is_ascii_word_char(u[pos - 1u])) {
+        return 0;
+    }
+    if (pos + (uint32_t)r->src_len < len && is_ascii_word_char(u[pos + (uint32_t)r->src_len])) {
+        return 0;
+    }
+    for (i = 0u; i < (uint32_t)r->src_len; i++) {
+        if (u[pos + i] != (uint16_t)(unsigned char)r->src[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static uint32_t transform_u16_buf(const uint16_t *in, uint32_t in_len, uint16_t *out, uint32_t out_cap)
+{
+    uint32_t i = 0u, o = 0u;
+
+    while (i < in_len && in[i] != MSG_EOS_CHAR) {
+        if (in[i] == MSG_CONTROL_CHAR) {
+            uint32_t tag_words = (i + 2u < in_len) ? (3u + (uint32_t)in[i + 2u]) : 1u;
+            uint32_t k;
+            if (i + tag_words > in_len) {
+                tag_words = in_len - i;
+            }
+            for (k = 0u; k < tag_words; k++) {
+                if (out != NULL && o + 1u < out_cap) {
+                    out[o] = in[i + k];
+                }
+                o++;
+            }
+            i += tag_words;
+            continue;
+        }
+
+        size_t r;
+        int matched = 0;
+        for (r = 0u; r < sizeof(k_word_rules) / sizeof(k_word_rules[0]); r++) {
+            if (match_rule_u16(in, i, in_len, &k_word_rules[r])) {
+                size_t k;
+                for (k = 0u; k < k_word_rules[r].dst_len; k++) {
+                    if (out != NULL && o + 1u < out_cap) {
+                        out[o] = (uint16_t)(unsigned char)k_word_rules[r].dst[k];
+                    }
+                    o++;
+                }
+                i += (uint32_t)k_word_rules[r].src_len;
+                matched = 1;
+                break;
+            }
+        }
+        if (!matched) {
+            if (out != NULL && o + 1u < out_cap) {
+                out[o] = in[i];
+            }
+            o++;
+            i++;
+        }
+    }
+    if (out != NULL && out_cap > 0u) {
+        uint32_t term = (o < out_cap) ? o : (out_cap - 1u);
+        out[term] = MSG_EOS_CHAR;
+        return term;
+    }
+    return o;
+}
+
+static int u16_needs_patch(const uint16_t *u, uint32_t max_scan)
+{
+    uint32_t i = 0u;
+    uint32_t len = 0u;
+
+    while (len < max_scan && u[len] != MSG_EOS_CHAR) {
+        len++;
+    }
+    while (i < len) {
+        size_t r;
+        if (u[i] == MSG_CONTROL_CHAR) {
+            uint32_t tag_words = (i + 2u < len) ? (3u + (uint32_t)u[i + 2u]) : 1u;
+            i += tag_words;
+            continue;
+        }
+        for (r = 0u; r < sizeof(k_word_rules) / sizeof(k_word_rules[0]); r++) {
+            if (match_rule_u16(u, i, len, &k_word_rules[r])) {
+                return 1;
+            }
+        }
+        i++;
+    }
+    return 0;
+}
+
+void pokebw_skateboard_patch_units(uint16_t *units, uint32_t maxLen)
+{
+    uint32_t len = 0u;
+    uint16_t stack_buf[512];
+    uint16_t *tmp = stack_buf;
+    uint32_t out_len;
+
+    if (units == NULL || maxLen <= 1u || !bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE)) {
+        return;
+    }
+    if (!u16_needs_patch(units, maxLen)) {
+        return;
+    }
+    while (len < maxLen && units[len] != MSG_EOS_CHAR) {
+        len++;
+    }
+    if (maxLen > (uint32_t)(sizeof(stack_buf) / sizeof(stack_buf[0]))) {
+        tmp = (uint16_t *)malloc((size_t)maxLen * sizeof(uint16_t));
+        if (tmp == NULL) {
+            return;
+        }
+    }
+    out_len = transform_u16_buf(units, len, tmp, maxLen);
+    memcpy(units, tmp, (size_t)(out_len + 1u) * sizeof(uint16_t));
+    if (tmp != stack_buf) {
+        free(tmp);
+    }
+}
+
+void pokebw_skateboard_patch_strbuf(void *strbuf)
+{
+    struct PokebwStrbufView *sb = (struct PokebwStrbufView *)strbuf;
+    uint16_t stack_buf[512];
+    uint16_t *tmp = stack_buf;
+    uint32_t len, out_len;
+
+    if (g_in_alloc_string || sb == NULL || sb->capacity <= 1u ||
+        !bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE)) {
+        return;
+    }
+    len = sb->length;
+    if (len >= sb->capacity) {
+        len = sb->capacity - 1u;
+    }
+    if (!u16_needs_patch(sb->chars, len)) {
+        return;
+    }
+    if (sb->capacity > (uint32_t)(sizeof(stack_buf) / sizeof(stack_buf[0]))) {
+        tmp = (uint16_t *)malloc((size_t)sb->capacity * sizeof(uint16_t));
+        if (tmp == NULL) {
+            return;
+        }
+    }
+    out_len = transform_u16_buf(sb->chars, len, tmp, sb->capacity);
+    memcpy(sb->chars, tmp, (size_t)(out_len + 1u) * sizeof(uint16_t));
+    sb->length = (uint16_t)out_len;
+    if (tmp != stack_buf) {
+        free(tmp);
+    }
+}
+
+void pokebw_skateboard_patch_utf8(char *buf, size_t cap)
+{
+    size_t len, i = 0u, o = 0u;
+    char stack_buf[1024];
+    char *tmp = stack_buf;
+    int any = 0;
+
+    if (buf == NULL || cap <= 1u || !bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE)) {
+        return;
+    }
+    len = strlen(buf);
+    if (len == 0u) {
+        return;
+    }
+    /* Quick pre-scan */
+    for (i = 0u; i < len; i++) {
+        if (buf[i] == 'B' || buf[i] == 'b' || buf[i] == 'C' || buf[i] == 'c') {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) {
+        return;
+    }
+    if (cap > sizeof(stack_buf)) {
+        tmp = (char *)malloc(cap);
+        if (tmp == NULL) {
+            return;
+        }
+    }
+
+    i = 0u;
+    while (i < len && o + 1u < cap) {
+        size_t r;
+        int matched = 0;
+        for (r = 0u; r < sizeof(k_word_rules) / sizeof(k_word_rules[0]); r++) {
+            const struct TextWordRule *rule = &k_word_rules[r];
+            if (i + rule->src_len <= len &&
+                (i == 0u || !is_ascii_word_char((unsigned char)buf[i - 1u])) &&
+                (i + rule->src_len == len || !is_ascii_word_char((unsigned char)buf[i + rule->src_len])) &&
+                memcmp(buf + i, rule->src, rule->src_len) == 0) {
+                size_t k;
+                for (k = 0u; k < rule->dst_len && o + 1u < cap; k++) {
+                    tmp[o++] = rule->dst[k];
+                }
+                i += rule->src_len;
+                matched = 1;
+                break;
+            }
+        }
+        if (!matched) {
+            tmp[o++] = buf[i++];
+        }
+    }
+    tmp[o] = '\0';
+    memcpy(buf, tmp, o + 1u);
+    if (tmp != stack_buf) {
+        free(tmp);
+    }
+}
+
+void *__wrap_MSGDATA_AllocString(void *bank, uint32_t index)
+{
+    void *orig;
+    struct PokebwStrbufView *sb;
+    uint32_t len, need;
+    uint16_t *patched;
+    void *bigger;
+    uint32_t heap_id = 4u;
+
+    g_in_alloc_string = 1;
+    orig = __real_MSGDATA_AllocString(bank, index);
+    g_in_alloc_string = 0;
+
+    if (orig == NULL || !bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE) ||
+        STRBUF_Create == NULL || STRBUF_Delete == NULL || STRBUF_SetChars == NULL) {
+        return orig;
+    }
+    sb = (struct PokebwStrbufView *)orig;
+    len = sb->length;
+    if (len >= sb->capacity) {
+        len = sb->capacity - 1u;
+    }
+    if (!u16_needs_patch(sb->chars, len)) {
+        return orig;
+    }
+    need = transform_u16_buf(sb->chars, len, NULL, 0u);
+    if (sizeof(void *) == 4u && bank != NULL) {
+        const struct PokebwMsgBankView *bv = (const struct PokebwMsgBankView *)bank;
+        if (bv->heapId < 0x200u) {
+            heap_id = bv->heapId;
+        }
+    }
+    bigger = STRBUF_Create(need + 16u, heap_id);
+    if (bigger == NULL) {
+        pokebw_skateboard_patch_strbuf(orig);
+        return orig;
+    }
+    patched = (uint16_t *)malloc((size_t)(need + 2u) * sizeof(uint16_t));
+    if (patched == NULL) {
+        STRBUF_Delete(bigger);
+        pokebw_skateboard_patch_strbuf(orig);
+        return orig;
+    }
+    (void)transform_u16_buf(sb->chars, len, patched, need + 2u);
+    STRBUF_SetChars(bigger, patched, need + 1u);
+    free(patched);
+    STRBUF_Delete(orig);
+    return bigger;
+}
+
+void __wrap_MSGDATA_ReadUnits(void *bank, uint32_t msgIndex, uint16_t *str, uint32_t maxLen)
+{
+    __real_MSGDATA_ReadUnits(bank, msgIndex, str, maxLen);
+    pokebw_skateboard_patch_units(str, maxLen);
+}

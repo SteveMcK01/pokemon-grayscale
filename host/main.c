@@ -334,6 +334,26 @@ u32 w2c_eidos_save_dir_poll(struct w2c_eidos *e, u32 out, u32 n)
     return 1;
 }
 
+u32 w2c_eidos_player_pack_path(struct w2c_eidos *e, u32 out, u32 n)
+{
+    char buf[1024];
+    size_t len;
+    int kind;
+
+    (void)e;
+    buf[0] = '\0';
+    kind = host_player_pack_active_path(buf, (unsigned)sizeof buf);
+    len = strlen(buf);
+    if (out != 0 && n > 0) {
+        if (len >= n) {
+            len = n - 1;
+        }
+        memcpy(host_ptr(out, n), buf, len);
+        ((char *)host_ptr(out, n))[len] = '\0';
+    }
+    return (u32)kind;
+}
+
 void w2c_eidos_gear_push(struct w2c_eidos *e, u32 data, u32 size)
 {
     (void)e;

@@ -48,6 +48,9 @@
 #include "choice_list.h"
 #include "overlay.h"
 #include "plat_thread.h"
+#include "pokebw_settings_ids.h"
+
+extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
 #include "port.h"
 #include "settings.h"
 #include "g2d.h"
@@ -589,10 +592,16 @@ static TextSlot g_text[24];
 
 static const char *game_text(int arc, int member, u32 idx, const char *name)
 {
+    static int g_last_skate = -1;
+    int skate = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
     int i;
     TextSlot *s;
     static int next;
 
+    if (g_last_skate != skate) {
+        g_last_skate = skate;
+        memset(g_text, 0, sizeof g_text);
+    }
     for (i = 0; i < 24; i++) {
         s = &g_text[i];
         if (s->ok && s->arc == arc && s->member == member && s->idx == idx &&
@@ -607,6 +616,9 @@ static const char *game_text(int arc, int member, u32 idx, const char *name)
     s->idx = idx;
     snprintf(s->name, sizeof s->name, "%s", name != NULL ? name : "");
     bank_text(arc, member, idx, name, s->text, (int)sizeof s->text);
+    if (pokebw_skateboard_patch_utf8 != NULL) {
+        pokebw_skateboard_patch_utf8(s->text, sizeof s->text);
+    }
     s->ok = s->text[0] != '\0';
     if (!s->ok) {
         /* not readable: do not cache, the caller shows its fallback */

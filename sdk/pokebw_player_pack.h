@@ -1,0 +1,74 @@
+/*
+ * sdk/pokebw_player_pack.h -- Unified Custom Player Sprite Pack &
+ * Bicycle-to-Skateboard override engine for Pokémon Grayscale.
+ *
+ * Supports:
+ *   - Bundled `.bwpp` sprite packs (`pokebw_player_sprites.bwpp`)
+ *   - User-supplied packs in `<save_dir>/player_sprites/<name>` (.bwpp or loose files)
+ *   - Live switching between Vanilla / Custom Boy / User Packs and Bicycle / Skateboard
+ *   - Live `"Bicycle"` / `"Bike"` / `"Cycling"` -> `"Skateboard"` / `"Skating"` text replacement
+ *   - 100% vanilla save compatibility (MMDL objCodes in saves are never altered)
+ */
+
+#ifndef POKEBW_PLAYER_PACK_H
+#define POKEBW_PLAYER_PACK_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+    /* Overworld BTX0 slots (injected into a/0/4/9) */
+    POKEBW_PP_SLOT_HERO_WALK              = 0,  /* objCode 1 */
+    POKEBW_PP_SLOT_HERO_BIKE              = 1,  /* objCode 2 (when Bicycle mode) */
+    POKEBW_PP_SLOT_HERO_SKATEBOARD        = 2,  /* objCode 2 (when Skateboard mode) */
+    POKEBW_PP_SLOT_HERO_SURF              = 3,  /* objCode 3 (Surf / Dive) */
+    POKEBW_PP_SLOT_HERO_ACTION4           = 4,  /* objCode 0x88 (Save / item-get pose) */
+    POKEBW_PP_SLOT_HERO_ACTION5           = 5,  /* objCode 0x8A (Fishing pose) */
+    POKEBW_PP_SLOT_HERO_ACTION6           = 6,  /* objCode 0x8C */
+    POKEBW_PP_SLOT_HERO_ACTION7           = 7,  /* objCode 0x9E */
+    POKEBW_PP_SLOT_HERO_ACTION8           = 8,  /* objCode 0xA0 */
+    POKEBW_PP_SLOT_HERO_ACTION9           = 9,  /* objCode 0x9C */
+    POKEBW_PP_SLOT_VANILLA_HERO_SKATE     = 10, /* objCode 2 (Vanilla boy + Skateboard) */
+    POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE  = 11, /* objCode 5 (Vanilla girl + Skateboard) */
+    POKEBW_PP_OW_SLOTS                    = 12,
+
+    /* Battle Back (a/0/7/3 block 0: members 0, 1, 7) */
+    POKEBW_PP_SLOT_HERO_BACK_NCGR         = 12,
+    POKEBW_PP_SLOT_HERO_BACK_NCBR         = 13,
+    POKEBW_PP_SLOT_HERO_BACK_NCLR         = 14,
+
+    /* Battle Front / Trainer Card (a/0/7/2 block 0: members 0, 1, 7) */
+    POKEBW_PP_SLOT_HERO_FRONT_NCGR        = 15,
+    POKEBW_PP_SLOT_HERO_FRONT_NCBR        = 16,
+    POKEBW_PP_SLOT_HERO_FRONT_NCLR        = 17,
+
+    /* Title / Menu walking sheet (a/0/3/1: member 5 NCGR, member 4 NCLR) */
+    POKEBW_PP_SLOT_HERO_TITLE_NCGR        = 18,
+    POKEBW_PP_SLOT_HERO_TITLE_NCLR        = 19,
+
+    /* Bag Bicycle item icon (a/0/2/5: item 450 lo/hi) */
+    POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR   = 20,
+    POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR   = 21,
+
+    POKEBW_PP_SLOT_COUNT                  = 22,
+};
+
+int  pokebw_player_pack_register(void);
+void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out);
+void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap);
+void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_slots);
+
+/* Live Skateboard text replacement helpers (safe across all scenes). */
+void pokebw_skateboard_patch_strbuf(void *strbuf);
+void pokebw_skateboard_patch_units(uint16_t *units, uint32_t maxLen);
+void pokebw_skateboard_patch_utf8(char *buf, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* POKEBW_PLAYER_PACK_H */

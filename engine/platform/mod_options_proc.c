@@ -1292,6 +1292,7 @@ void eidos_mod_handoff_install_confirm(void)
  * through this function (CMakeLists.txt, --wrap).
  */
 #ifdef EIDOS_WRAP_MSGDATA
+extern void pokebw_skateboard_patch_strbuf(void *dest) __attribute__((weak));
 extern void __real_MSGDATA_ReadString(void *, u32, void *) __attribute__((weak));
 void __wrap_MSGDATA_ReadString(void *bank, u32 id, void *dest)
 {
@@ -1309,6 +1310,9 @@ void __wrap_MSGDATA_ReadString(void *bank, u32 id, void *dest)
         return;
     }
     __real_MSGDATA_ReadString(bank, id, dest);
+    if (pokebw_skateboard_patch_strbuf != NULL && dest != NULL) {
+        pokebw_skateboard_patch_strbuf(dest);
+    }
 }
 #endif
 

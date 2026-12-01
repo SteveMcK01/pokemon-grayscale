@@ -36,7 +36,9 @@ typedef struct {
     int portable_pc;
     int following_pokemon;
     int overworld_wilds;
-    int overworld_wild_density; /* 1..6 */
+    int overworld_wild_density;    /* 1..6 */
+    int skateboard_mode;           /* 0 Bicycle, 1 Skateboard */
+    char player_sprite_pack[64];   /* ""/"vanilla", "custom", or user pack folder name */
 
     /* QoL */
     int hard_level_cap;
@@ -96,6 +98,14 @@ const char *host_save_dir_status(void);
 void host_save_dir_set_status(const char *msg);
 void host_pick_save_dir_begin(void);
 void host_pick_save_dir_pump(void);
+
+/* Custom Player Sprite Pack discovery (<effective_save_dir>/player_sprites/). */
+void        host_player_packs_refresh(void);
+int         host_player_packs_count(void);
+const char *host_player_packs_name(int index);
+const char *host_player_packs_dir(void);
+int         host_player_pack_active_path(char *out, unsigned n);
+void        host_player_pack_set(const char *name);
 
 /* Phase 2.3: Live Gear telemetry cache & Save Backup Slots. */
 typedef struct {

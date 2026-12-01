@@ -72,7 +72,8 @@ public class EidosActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         installCrashHandler();
         super.onCreate(savedInstanceState);
-        extractBundledSpritePack();
+        extractBundledAsset("pokebw_ow_sprites.bwsp");
+        extractBundledAsset("pokebw_player_sprites.bwpp");
     }
 
     private void installCrashHandler() {
@@ -120,8 +121,7 @@ public class EidosActivity extends SDLActivity {
         });
     }
 
-    private void extractBundledSpritePack() {
-        final String name = "pokebw_ow_sprites.bwsp";
+    private void extractBundledAsset(String name) {
         File dst = new File(getFilesDir(), name);
         File stampFile = new File(getFilesDir(), name + ".stamp");
         String expectedStamp = null;

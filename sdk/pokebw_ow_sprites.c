@@ -109,6 +109,7 @@ static int g_registered = 0;
 static uint16_t g_base_objcode[POKEBW_OW_SPECIES_MAX + 1u][2];
 
 extern void *G3D_SYSTEM_GetResourceFile(void *res) POKEBW_OW_WEAK;
+extern void  pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out) POKEBW_OW_WEAK;
 extern void  __real_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, void *out);
 extern void  __real_ov021_FLDMMDL_BLACT_AddRes(
     void *cont, void *resHandle, uint16_t code, uint32_t mdlSize, uint8_t texSize, uint32_t flags);
@@ -929,6 +930,9 @@ void __wrap_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, vo
         }
     }
     __real_ov010_FLDMMDL_LoadObjCodeParam(sys, objCode, out);
+    if (pokebw_player_pack_patch_objcode_param != NULL) {
+        pokebw_player_pack_patch_objcode_param(objCode, out);
+    }
 }
 
 void __wrap_ov021_FLDMMDL_BLACT_AddRes(

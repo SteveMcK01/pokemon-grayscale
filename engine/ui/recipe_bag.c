@@ -29,6 +29,9 @@
 #include "ui_lang.h"
 #include "input.h"
 #include "overlay.h"
+#include "pokebw_settings_ids.h"
+
+extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
 
 /* ------------------------------------------------------------------ */
 /* The game                                                            */
@@ -257,8 +260,14 @@ static void caches_clear(void)
 
 static const char *item_name(const void *work, u32 id)
 {
+    static int g_last_skate = -1;
+    int skate = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
     BagStr s;
 
+    if (g_last_skate != skate) {
+        g_last_skate = skate;
+        caches_clear();
+    }
     if (id == 0 || id >= ITEM_ID_MAX) {
         return "";
     }
@@ -268,6 +277,9 @@ static const char *item_name(const void *work, u32 id)
             bagstr_init(&s);
             FILE_UTIL_ReadString(&s, id, rd16(work, W_HEAP));
             units_to_utf8(s.chars, g_name[id], (int)sizeof g_name[id]);
+            if (pokebw_skateboard_patch_utf8 != NULL) {
+                pokebw_skateboard_patch_utf8(g_name[id], sizeof g_name[id]);
+            }
         }
         g_name_ok[id] = 1;
     }
@@ -308,8 +320,14 @@ static const char *row_name(const void *work, u32 id)
 
 static const char *item_desc(const void *work, u32 id)
 {
+    static int g_last_skate_desc = -1;
+    int skate = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
     BagStr s;
 
+    if (g_last_skate_desc != skate) {
+        g_last_skate_desc = skate;
+        caches_clear();
+    }
     if (id == 0 || id >= ITEM_ID_MAX) {
         return "";
     }
@@ -319,6 +337,9 @@ static const char *item_desc(const void *work, u32 id)
             bagstr_init(&s);
             FILE_UTIL_ReadStringAlt(&s, id, rd16(work, W_HEAP));
             units_to_utf8(s.chars, g_desc[id], (int)sizeof g_desc[id]);
+            if (pokebw_skateboard_patch_utf8 != NULL) {
+                pokebw_skateboard_patch_utf8(g_desc[id], sizeof g_desc[id]);
+            }
         }
         g_desc_ok[id] = 1;
     }

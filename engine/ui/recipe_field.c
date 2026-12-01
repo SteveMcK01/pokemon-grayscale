@@ -38,6 +38,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
 #include <string.h>
 #include <math.h>
 #include <time.h>
@@ -273,6 +275,9 @@ static void msg_text(u32 member, u32 index, char *out, int n)
     }
     units[i < 96 ? i : 95] = 0xFFFFu;
     units_to_utf8(units, 95, out, n);
+    if (pokebw_skateboard_patch_utf8 != NULL && n > 0) {
+        pokebw_skateboard_patch_utf8(out, (size_t)n);
+    }
 }
 
 /* ------------------------------------------------------------------ */

@@ -1967,6 +1967,60 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     }
                     ImGui::Unindent();
                     ImGui::Separator();
+                    ImGui::TextDisabled("Player Appearance & Vehicle:");
+                    ImGui::Spacing();
+                    {
+                        const char *labels[35];
+                        const char *values[35];
+                        int count = 0;
+                        int cur_idx = 0;
+                        int ucnt = host_player_packs_count();
+
+                        labels[count] = "Vanilla (Default)";
+                        values[count] = "vanilla";
+                        count++;
+                        labels[count] = "Custom (Built-in Boy)";
+                        values[count] = "custom";
+                        if (std::strcmp(cfg->player_sprite_pack, "custom") == 0) {
+                            cur_idx = count;
+                        }
+                        count++;
+
+                        for (int i = 0; i < ucnt && count < 34; i++) {
+                            const char *nm = host_player_packs_name(i);
+                            if (nm[0] == '\0') {
+                                continue;
+                            }
+                            labels[count] = nm;
+                            values[count] = nm;
+                            if (std::strcmp(cfg->player_sprite_pack, nm) == 0) {
+                                cur_idx = count;
+                            }
+                            count++;
+                        }
+                        if (cfg->player_sprite_pack[0] != '\0' &&
+                            std::strcmp(cfg->player_sprite_pack, "vanilla") != 0 &&
+                            std::strcmp(cfg->player_sprite_pack, "custom") != 0 &&
+                            cur_idx == 0 && count < 35) {
+                            labels[count] = cfg->player_sprite_pack;
+                            values[count] = cfg->player_sprite_pack;
+                            cur_idx = count;
+                            count++;
+                        }
+
+                        if (ImGui::Combo("Player Sprite Pack", &cur_idx, labels, count)) {
+                            host_player_pack_set(values[cur_idx]);
+                        }
+                        help_marker("Swap between the Vanilla protagonist and Custom Boy sprite pack, or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
+                        if (ImGui::SmallButton("Rescan Player Packs")) {
+                            host_player_packs_refresh();
+                        }
+                        ImGui::TextDisabled("User folder: %s", host_player_packs_dir());
+                    }
+                    setting_checkbox("Skateboard Mode (Replaces Bicycle)",
+                                     "Replaces Bicycle overworld sprites, Bag icon, and in-game 'Bicycle'/'Bike' text with Skateboard (takes effect live on the overworld).",
+                                     &cfg->skateboard_mode);
+                    ImGui::Separator();
                     setting_checkbox("Portable PC Box Access",
                                      "Open Unova PC Boxes anywhere on the overworld (blocked during battles, cutscenes, or restricted areas).",
                                      &cfg->portable_pc);

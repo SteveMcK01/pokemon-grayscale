@@ -14,6 +14,8 @@
 #include <time.h>
 #if defined(_WIN32)
 #include <direct.h>
+#else
+#include <dirent.h>
 #endif
 
 static PokebwSettings g_settings;
@@ -36,6 +38,11 @@ static int g_sort_req_target = 0;
 static unsigned long long g_sort_req_ms = 0;
 static char g_sort_status[160] = "";
 static char g_default_save_dir[1024] = "";
+static char g_profile_dir[1024] = "";
+static char g_player_packs_dir[1088] = "saves/player_sprites";
+static char g_user_packs[32][64];
+static int  g_user_pack_count = 0;
+static int  g_user_packs_scanned = 0;
 static int g_save_dir_dirty = 0;
 static char g_save_dir_status[160] = "";
 static PokebwGearSnapshot g_gear_snap;
@@ -127,6 +134,10 @@ static void parse_ini_line(const char *section, const char *key, const char *val
         else if (strcmp(key, "following_pokemon") == 0) g_settings.following_pokemon = parse_bool(val);
         else if (strcmp(key, "overworld_wilds") == 0) g_settings.overworld_wilds = parse_bool(val);
         else if (strcmp(key, "overworld_wild_density") == 0) g_settings.overworld_wild_density = clamp_int(atoi(val), 1, 6);
+        else if (strcmp(key, "skateboard_mode") == 0) g_settings.skateboard_mode = parse_bool(val);
+        else if (strcmp(key, "player_sprite_pack") == 0) {
+            snprintf(g_settings.player_sprite_pack, sizeof(g_settings.player_sprite_pack), "%s", val);
+        }
     } else if (strcmp(section, "QoL") == 0) {
         if (strcmp(key, "hard_level_cap") == 0) g_settings.hard_level_cap = parse_bool(val);
         else if (strcmp(key, "no_random_encounters") == 0) g_settings.no_random_encounters = parse_bool(val);
@@ -199,6 +210,11 @@ void host_settings_init(const char *profile_dir)
     init_eidos_opt_defaults();
     if (profile_dir != NULL && profile_dir[0] != '\0') {
         size_t len = strlen(profile_dir);
+        snprintf(g_profile_dir, sizeof(g_profile_dir), "%s", profile_dir);
+        while (len > 1 && (g_profile_dir[len - 1] == '/' || g_profile_dir[len - 1] == '\\')) {
+            g_profile_dir[--len] = '\0';
+        }
+        len = strlen(profile_dir);
         if (profile_dir[len - 1] == '/' || profile_dir[len - 1] == '\\') {
             snprintf(g_settings_path, sizeof(g_settings_path), "%spokebw_settings.ini", profile_dir);
             snprintf(g_default_save_dir, sizeof(g_default_save_dir), "%ssaves", profile_dir);
@@ -207,6 +223,7 @@ void host_settings_init(const char *profile_dir)
             snprintf(g_default_save_dir, sizeof(g_default_save_dir), "%s/saves", profile_dir);
         }
     } else {
+        g_profile_dir[0] = '\0';
         snprintf(g_settings_path, sizeof(g_settings_path), "pokebw_settings.ini");
         snprintf(g_default_save_dir, sizeof(g_default_save_dir), "saves");
     }
@@ -257,6 +274,24 @@ int host_settings_get_by_id(int id)
     case POKEBW_SET_SHINY_ODDS:           return clamp_int(s->shiny_odds, 0, 4);
     case POKEBW_SET_REPEL_PROMPT:         return s->repel_prompt;
     case POKEBW_SET_BALL_CAROUSEL:        return s->ball_carousel;
+    case POKEBW_SET_SKATEBOARD_MODE:      return s->skateboard_mode ? 1 : 0;
+    case POKEBW_SET_PLAYER_SPRITE_PACK: {
+        if (s->player_sprite_pack[0] == '\0' || strcmp(s->player_sprite_pack, "vanilla") == 0) {
+            return 0;
+        }
+        if (strcmp(s->player_sprite_pack, "custom") == 0) {
+            return 1;
+        }
+        if (!g_user_packs_scanned) {
+            host_player_packs_refresh();
+        }
+        for (int i = 0; i < g_user_pack_count; i++) {
+            if (strcmp(g_user_packs[i], s->player_sprite_pack) == 0) {
+                return 2 + i;
+            }
+        }
+        return 2;
+    }
     default:                              return 0;
     }
 }
@@ -310,7 +345,9 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             "portable_pc = %d\n"
             "following_pokemon = %d\n"
             "overworld_wilds = %d\n"
-            "overworld_wild_density = %d\n\n"
+            "overworld_wild_density = %d\n"
+            "skateboard_mode = %d\n"
+            "player_sprite_pack = %s\n\n"
             "[QoL]\n"
             "hard_level_cap = %d\n"
             "no_random_encounters = %d\n"
@@ -342,6 +379,8 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             s->following_pokemon ? 1 : 0,
             s->overworld_wilds ? 1 : 0,
             clamp_int(s->overworld_wild_density, 1, 6),
+            s->skateboard_mode ? 1 : 0,
+            s->player_sprite_pack[0] ? s->player_sprite_pack : "vanilla",
             s->hard_level_cap ? 1 : 0,
             s->no_random_encounters ? 1 : 0,
             s->always_bite_fishing ? 1 : 0,
@@ -991,4 +1030,123 @@ void host_map_update(const PokebwMapSnapshot *snap)
 const PokebwMapSnapshot *host_map_get(void)
 {
     return &g_map_snap;
+}
+
+static int cmp_pack_name(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+const char *host_player_packs_dir(void)
+{
+    const char *eff = host_settings_effective_save_dir();
+    size_t len = strlen(eff);
+    if (len > 0 && (eff[len - 1] == '/' || eff[len - 1] == '\\')) {
+        snprintf(g_player_packs_dir, sizeof(g_player_packs_dir), "%splayer_sprites", eff);
+    } else {
+        snprintf(g_player_packs_dir, sizeof(g_player_packs_dir), "%s/player_sprites", eff);
+    }
+    return g_player_packs_dir;
+}
+
+void host_player_packs_refresh(void)
+{
+    const char *dir = host_player_packs_dir();
+    g_user_pack_count = 0;
+    g_user_packs_scanned = 1;
+    make_dir_if_needed(host_settings_effective_save_dir());
+    make_dir_if_needed(dir);
+
+#if !defined(_WIN32)
+    DIR *dp = opendir(dir);
+    if (dp != NULL) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL && g_user_pack_count < 32) {
+            const char *name = de->d_name;
+            char full[1200];
+            struct stat st;
+            size_t nlen;
+            int is_bwpp = 0;
+
+            if (name[0] == '.') {
+                continue;
+            }
+            if (strcmp(name, "vanilla") == 0 || strcmp(name, "custom") == 0) {
+                continue;
+            }
+            snprintf(full, sizeof(full), "%s/%s", dir, name);
+            if (stat(full, &st) != 0) {
+                continue;
+            }
+            nlen = strlen(name);
+            if (nlen > 5 && strcmp(name + nlen - 5, ".bwpp") == 0 && S_ISREG(st.st_mode)) {
+                is_bwpp = 1;
+            }
+            if (!S_ISDIR(st.st_mode) && !is_bwpp) {
+                continue;
+            }
+            snprintf(g_user_packs[g_user_pack_count], sizeof(g_user_packs[0]), "%s", name);
+            g_user_pack_count++;
+        }
+        closedir(dp);
+    }
+#endif
+    if (g_user_pack_count > 1) {
+        qsort(g_user_packs, (size_t)g_user_pack_count, sizeof(g_user_packs[0]), cmp_pack_name);
+    }
+}
+
+int host_player_packs_count(void)
+{
+    if (!g_user_packs_scanned) {
+        host_player_packs_refresh();
+    }
+    return g_user_pack_count;
+}
+
+const char *host_player_packs_name(int index)
+{
+    if (!g_user_packs_scanned) {
+        host_player_packs_refresh();
+    }
+    if (index < 0 || index >= g_user_pack_count) {
+        return "";
+    }
+    return g_user_packs[index];
+}
+
+int host_player_pack_active_path(char *out, unsigned n)
+{
+    const PokebwSettings *s = host_settings_get();
+    if (out != NULL && n > 0) {
+        out[0] = '\0';
+    }
+    if (s->player_sprite_pack[0] == '\0' || strcmp(s->player_sprite_pack, "vanilla") == 0) {
+        return 0;
+    }
+    if (strcmp(s->player_sprite_pack, "custom") == 0) {
+        if (out != NULL && n > 0) {
+            if (g_profile_dir[0] != '\0') {
+                snprintf(out, n, "%s/pokebw_player_sprites.bwpp", g_profile_dir);
+            } else {
+                snprintf(out, n, "pokebw_player_sprites.bwpp");
+            }
+        }
+        return 1;
+    }
+    if (out != NULL && n > 0) {
+        snprintf(out, n, "%s/%s", host_player_packs_dir(), s->player_sprite_pack);
+    }
+    return 2;
+}
+
+void host_player_pack_set(const char *name)
+{
+    PokebwSettings *s = host_settings_get();
+    if (name == NULL || name[0] == '\0' || strcmp(name, "vanilla") == 0) {
+        s->player_sprite_pack[0] = '\0';
+    } else {
+        snprintf(s->player_sprite_pack, sizeof(s->player_sprite_pack), "%s", name);
+    }
+    (void)host_settings_save();
 }

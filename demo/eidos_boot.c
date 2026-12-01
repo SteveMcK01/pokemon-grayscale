@@ -86,6 +86,7 @@
 #include "mod_menu.h"
 #include "avatar.h"              /* the other players' figures, each in its look */
 extern int pokebw_ow_sprites_register(void) __attribute__((weak));
+extern int pokebw_player_pack_register(void) __attribute__((weak));
 #include "mod_net.h"
 #include "save.h"
 #include "mod_title.h"
@@ -3116,6 +3117,9 @@ static int boot_run_start(EidosFrameHooks *hooks, int own_thread)
     (void)avatar_field_register();
     if (pokebw_ow_sprites_register != NULL) {
         (void)pokebw_ow_sprites_register();
+    }
+    if (pokebw_player_pack_register != NULL) {
+        (void)pokebw_player_pack_register();
     }
     /* The content limits the mods raise, and the game's per-id tables
      * extended to match (sdk/limits.h): the mod list is final and the

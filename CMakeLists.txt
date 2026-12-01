@@ -3461,6 +3461,17 @@ if(NOT _eidos_ovls STREQUAL "")
             "-Wl,--wrap=ov093_BTLV_CORE_PollActionMenu")
     endif()
 
+    # PokeBW Fold: Unified Player Sprite Pack & Bicycle-to-Skateboard Mode
+    if(NOT MSVC AND NOT APPLE AND EIDOS_BOOT AND
+       (_eidos_ovls STREQUAL "ALL" OR
+        (";${_eidos_ovls};" MATCHES ";10;" AND ";${_eidos_ovls};" MATCHES ";21;")))
+        target_sources(eidos_boot PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_player_pack.c)
+        target_link_options(eidos_boot PRIVATE
+            "-Wl,--wrap=MSGDATA_AllocString"
+            "-Wl,--wrap=MSGDATA_ReadUnits")
+    endif()
+
     # test_ovlink_title: every overlay of the set loaded from the extract in
     # turn, its tables checked against the player's files.  Without the
     # boot only: with it the overlays' ARM9 callees are the boot's, and

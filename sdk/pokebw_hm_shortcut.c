@@ -163,6 +163,31 @@ extern void     ov021_FIELD_EVENT_CHECK_StopSoundAfterEvent(void *gameSystem, vo
 extern void    *ov021_EVENT_FIELDMAP_CONTROL_StartFadeOut(void *gameSystem, void *fieldMap, int effect, int skipWait) POKEBW_HMS_WEAK;
 extern void    *ov021_EVENT_FIELDMAP_CONTROL_StartFadeIn(void *gameSystem, void *fieldMap, int effect, int skipWait, int restoreBg, uint8_t seasonShown, uint8_t seasonTarget) POKEBW_HMS_WEAK;
 
+static PokebwGearFieldMove g_cached_hm[POKEBW_GEAR_FIELD_MOVES];
+static int g_cached_hm_valid = 0;
+static unsigned g_ui_hm_req = 0u;
+static unsigned g_ui_hm_ttl = 0u;
+
+static const struct PokebwFieldSkillEntry *find_entry_by_skill(int skillIndex);
+
+int pokebw_hm_shortcut_get_cached(PokebwGearFieldMove out[POKEBW_GEAR_FIELD_MOVES])
+{
+    if (!g_cached_hm_valid || out == NULL) {
+        return 0;
+    }
+    memcpy(out, g_cached_hm, sizeof(g_cached_hm));
+    return 1;
+}
+
+void pokebw_hm_shortcut_request_use(int skillIndex)
+{
+    if (find_entry_by_skill(skillIndex) == NULL) {
+        return;
+    }
+    g_ui_hm_req = (unsigned)(skillIndex + 1);
+    g_ui_hm_ttl = 90u;
+}
+
 static unsigned poll_hm_request(void)
 {
 #if defined(__wasm__)
@@ -306,6 +331,8 @@ void pokebw_hm_shortcut_fill(
             }
         }
     }
+    memcpy(g_cached_hm, out, sizeof(g_cached_hm));
+    g_cached_hm_valid = 1;
 }
 
 static int hm_guardrails_ok(void *gameSystem, void *fieldMap, void **outGd)
@@ -532,6 +559,7 @@ static int pokebw_hm_fly_event_main(void *event, int *seq, void *workPtr)
 void *pokebw_hm_shortcut_try_run(void *gameSystem, void *fieldMap, int is_rail)
 {
     unsigned req = poll_hm_request();
+    int from_ui = 0;
     const struct PokebwFieldSkillEntry *entry;
     void *gd = NULL;
     uint16_t heapId;
@@ -541,32 +569,60 @@ void *pokebw_hm_shortcut_try_run(void *gameSystem, void *fieldMap, int is_rail)
     void *ev = NULL;
     int skillIndex;
 
+    if (req == 0u && g_ui_hm_req != 0u) {
+        req = g_ui_hm_req;
+        from_ui = 1;
+    }
     if (req == 0u) {
         return NULL;
     }
     skillIndex = (int)(req - 1u);
     entry = find_entry_by_skill(skillIndex);
     if (entry == NULL || !hm_guardrails_ok(gameSystem, fieldMap, &gd)) {
-        report_hm_result(-1);
+        if (from_ui) {
+            if (entry == NULL) {
+                g_ui_hm_req = 0u;
+                g_ui_hm_ttl = 0u;
+            } else {
+                if (g_ui_hm_ttl > 0u) {
+                    g_ui_hm_ttl--;
+                }
+                if (g_ui_hm_ttl == 0u) {
+                    g_ui_hm_req = 0u;
+                }
+            }
+        } else {
+            report_hm_result(-1);
+        }
         return NULL;
+    }
+    if (from_ui) {
+        g_ui_hm_req = 0u;
+        g_ui_hm_ttl = 0u;
     }
 
     heapId = (ov021_FIELDMAP_GetHeapId != NULL) ? ov021_FIELDMAP_GetHeapId(fieldMap) : 4u;
     slot = find_party_user_for_move(gd, entry->moveId, entry->itemId, heapId);
     if (slot >= 6u) {
-        report_hm_result(-1);
+        if (!from_ui) {
+            report_hm_result(-1);
+        }
         return NULL;
     }
 
     memset(&info, 0, sizeof(info));
     ov010_MOVE_POKEMON_InitSkillInfo(fieldMap, &info);
     if (ov010_MOVE_POKEMON_IsSkillBlocked(skillIndex, &info) != 0) {
-        report_hm_result(-1);
+        if (!from_ui) {
+            report_hm_result(-1);
+        }
         return NULL;
     }
 
     if (skillIndex == 4 && !fly_apis_ready()) {
-        report_hm_result(-1);
+        if (!from_ui) {
+            report_hm_result(-1);
+        }
         return NULL;
     }
 
@@ -608,6 +664,8 @@ void *pokebw_hm_shortcut_try_run(void *gameSystem, void *fieldMap, int is_rail)
         ev = ov010_MOVE_POKEMON_CreateSkillEvent(skillIndex, &target, &info);
     }
 
-    report_hm_result(ev != NULL ? 1 : -1);
+    if (!from_ui) {
+        report_hm_result(ev != NULL ? 1 : -1);
+    }
     return ev;
 }

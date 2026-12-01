@@ -51,9 +51,9 @@ typedef struct UiBattleLayout {
  */
 typedef struct UiFieldMenuLayout {
     int w, h;                   /* the canvas, the hint bar's top           */
-    int n;                      /* the buttons shown (up to 7 incl. PC)     */
-    int slot[7];                /* each button's slot (0..5 game, 7 PC Box) */
-    EidosUiRect btn[7];
+    int n;                      /* the buttons shown (up to 8 w/ PC, HM/TM) */
+    int slot[8];                /* each button's slot (0..5 game, 7 PC, 8 HM) */
+    EidosUiRect btn[8];
     int party_x, party_y, party_w;   /* the party: its header, then a row every 32 */
     int np;
 } UiFieldMenuLayout;

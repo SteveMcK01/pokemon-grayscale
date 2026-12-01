@@ -17,6 +17,12 @@ void pokebw_hm_shortcut_fill(
     void *gameSystem, void *fieldMap,
     PokebwGearFieldMove out[POKEBW_GEAR_FIELD_MOVES]);
 
+/* Return the most recently cached live availability from overworld ticks (1 if valid). */
+int pokebw_hm_shortcut_get_cached(PokebwGearFieldMove out[POKEBW_GEAR_FIELD_MOVES]);
+
+/* Request executing a field skill from in-game UI (e.g. X-Menu HM/TM modal). */
+void pokebw_hm_shortcut_request_use(int skillIndex);
+
 /* Poll host quick-use requests and launch the matching Gen 5 field-skill event
  * (or TownMap Fly picker for Fly) when overworld guardrails pass. */
 void *pokebw_hm_shortcut_try_run(void *gameSystem, void *fieldMap, int is_rail);

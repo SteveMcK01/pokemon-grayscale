@@ -53,9 +53,12 @@
 #include "textbox.h"
 #include "item_show.h"
 #include "ui_lang.h"
+#include "pokebw_gear_state.h"
 #include "pokebw_settings_ids.h"
 
 extern void pokebw_portable_pc_request_open(int mode) __attribute__((weak));
+extern int  pokebw_hm_shortcut_get_cached(PokebwGearFieldMove out[POKEBW_GEAR_FIELD_MOVES]) __attribute__((weak));
+extern void pokebw_hm_shortcut_request_use(int skillIndex) __attribute__((weak));
 #include "overlay.h"
 
 #define WEAK __attribute__((weak))
@@ -380,7 +383,7 @@ typedef struct MenuIcon {
     int lit;                        /* taken while its button was lit       */
 } MenuIcon;
 
-static MenuIcon g_icons[8];         /* by button id (1..6 game, 7 PC Box)    */
+static MenuIcon g_icons[9];         /* by button id (1..6 game, 7 PC Box, 8 HM/TM) */
 
 static void init_pc_icon(MenuIcon *ic)
 {
@@ -419,6 +422,44 @@ static void init_pc_icon(MenuIcon *ic)
                 p[0] = 0x7Eu; p[1] = 0x8Cu; p[2] = 0xA2u; p[3] = 0xFFu;
             } else if (y == 17 && x >= 6 && x <= 15) {
                 p[0] = 0x20u; p[1] = 0x28u; p[2] = 0x36u; p[3] = 0xFFu;
+            }
+        }
+    }
+    ic->ok = 1;
+}
+
+static void init_hm_icon(MenuIcon *ic)
+{
+    int x, y;
+    const int w = 20, h = 20;
+    const int cx2 = 19, cy2 = 19; /* 2*9.5 so disc is centered inside 20x20 */
+
+    if (ic->ok) {
+        return;
+    }
+    ic->w = w;
+    ic->h = h;
+    memset(ic->px, 0, sizeof(ic->px));
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            int dx = x * 2 - cx2;
+            int dy = y * 2 - cy2;
+            int r2 = dx * dx + dy * dy;
+            u8 *p = ic->px + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+
+            if (r2 > 361) { /* outside radius ~9.5 */
+                continue;
+            } else if (r2 <= 16) { /* inner center hole <= 2 px */
+                continue;
+            } else if (r2 <= 42) { /* inner metallic hub */
+                p[0] = 0xD8u; p[1] = 0xE2u; p[2] = 0xECu; p[3] = 0xFFu;
+            } else if (r2 >= 285) { /* outer dark outline */
+                p[0] = 0x16u; p[1] = 0x24u; p[2] = 0x32u; p[3] = 0xFFu;
+            } else if ((dx + dy >= -6 && dx + dy <= -1) || (dx + dy >= 10 && dx + dy <= 14)) {
+                /* bright cyan-white iridescence stripe across the disc */
+                p[0] = 0xA8u; p[1] = 0xFAu; p[2] = 0xFFu; p[3] = 0xFFu;
+            } else {
+                p[0] = 0x28u; p[1] = 0xA6u; p[2] = 0xD4u; p[3] = 0xFFu;
             }
         }
     }
@@ -695,7 +736,9 @@ static int g_menu_shown;            /* its panels are on show                */
 static u32 g_menu_last_frame;       /* the last frame it ran                 */
 static int g_menu_closing;          /* closing to the field (not to an app)  */
 static int g_scrim;
-static int g_menu_pc_sel;           /* virtual cursor on PC BOX (slot 7)     */
+static int g_menu_virt_sel;         /* virtual cursor: 7=PC BOX, 8=HM/TM     */
+static int g_menu_hm_open;          /* 1 while HM/TM quick-use modal is open */
+static int g_menu_hm_cur;           /* focused card 0..7 in HM/TM modal      */
 static u32 g_menu_back_frame;       /* the frame the menu came back from an app */
 #define MENU_BACK_HOLD 20u                 /* the world's dimming behind it, 0..90  */
 
@@ -703,7 +746,7 @@ static u32 g_menu_back_frame;       /* the frame the menu came back from an app 
  * at the right, as menu_run lays them), then the theme's changes. */
 static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFieldMenuLayout *l)
 {
-    int cw = c->canvas->w, ch = c->canvas->h, i, gap = 4;
+    int cw = c->canvas->w, ch = c->canvas->h, i, gap = n > 6 ? 3 : 4;
     int pl = 0, pr = 0, pt = 0, pb = 0;
     int row_b = eidos_ui_touch_bottom_row();
     int colw = clampi(cw * 30 / 100, 118, 168), colx = cw - colw - 8;
@@ -732,7 +775,7 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
         }
     }
     bh = n > 0 ? (avail - (n - 1) * gap) / n : 30;
-    bh = clampi(bh, 20, 44);
+    bh = clampi(bh, 19, 44);
     top = top_pad + (avail - (n * bh + (n - 1) * gap)) / 2;
     if (top < top_pad) {
         top = top_pad;
@@ -744,7 +787,7 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
         l->h = ch - bot_clr - 4;
     }
     l->n = n;
-    for (i = 0; i < n && i < 7; i++) {
+    for (i = 0; i < n && i < 8; i++) {
         l->slot[i] = slot_of[i];
         l->btn[i].x = colx;
         l->btn[i].y = top + i * (bh + gap);
@@ -788,16 +831,237 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
     }
 }
 
+static int hm_index_by_skill(u8 skill)
+{
+    switch (skill) {
+    case 0:  return 0; /* Cut */
+    case 4:  return 1; /* Fly */
+    case 1:  return 2; /* Surf */
+    case 3:  return 3; /* Strength */
+    case 2:  return 4; /* Waterfall */
+    case 10: return 5; /* Dive */
+    case 5:  return 6; /* Flash */
+    case 7:  return 7; /* Dig */
+    default: return 0;
+    }
+}
+
+static void draw_hm_modal(EidosUiCtx *c, const EidosUiFrame *in, int np, const PartyLine party[6], int *out_click_slot)
+{
+    static const char *const k_names[POKEBW_GEAR_FIELD_MOVES] = {
+        "Cut", "Fly", "Surf", "Strength", "Waterfall", "Dive", "Flash", "Dig"
+    };
+    static const char *const k_tags[POKEBW_GEAR_FIELD_MOVES] = {
+        "HM01", "HM02", "HM03", "HM04", "HM05", "HM06", "TM70", "TM28"
+    };
+    static const char *const k_hints[] = { "A", "Use", "B", "Back" };
+    PokebwGearFieldMove raw[POKEBW_GEAR_FIELD_MOVES];
+    int ord[POKEBW_GEAR_FIELD_MOVES];
+    int have = 0, ready_cnt = 0, i, k;
+    int cw = c->canvas->w, ch = c->canvas->h;
+    int pl = 0, pr = 0, pt = 0, pb = 0, row_b = eidos_ui_touch_bottom_row();
+    int mw, mh, mx, my, bot_clr, card_w, card_h = 26, gx0, gy0, col_gap = 6, row_gap = 4;
+    int hov = -1, trigger = -1, close_req = 0;
+    u32 keys = eidos_ui_keys_pressed();
+    char cnt_buf[24];
+    EidosUiRect panel_r, back_r, whole;
+
+    eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT | BW_KEY_A | BW_KEY_B | BW_KEY_X);
+    memset(raw, 0, sizeof(raw));
+    if (pokebw_hm_shortcut_get_cached != NULL) {
+        have = pokebw_hm_shortcut_get_cached(raw);
+    }
+    if (!have) {
+        static const u8 k_def_skills[POKEBW_GEAR_FIELD_MOVES] = { 0, 4, 1, 3, 2, 10, 5, 7 };
+        for (i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+            raw[i].skill_index = k_def_skills[i];
+            raw[i].party_slot = 0xFFu;
+            raw[i].usable = 0u;
+            raw[i].blocked_code = 5u;
+        }
+    }
+
+    /* Sort: usable right now -> knows/compatible on party -> no party user */
+    k = 0;
+    for (i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+        if (raw[i].usable) {
+            ord[k++] = i;
+            ready_cnt++;
+        }
+    }
+    for (i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+        if (!raw[i].usable && raw[i].party_slot < 6u) {
+            ord[k++] = i;
+        }
+    }
+    for (i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+        if (!raw[i].usable && raw[i].party_slot >= 6u) {
+            ord[k++] = i;
+        }
+    }
+
+    eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
+    if (cw - pl - pr >= 240 && pl + pr > 0) {
+        mw = clampi(cw - pl - pr - 12, 224, 304);
+        mx = pl + 4 + (cw - pl - pr - 8 - mw) / 2;
+    } else {
+        mw = clampi(cw - 16, 220, 304);
+        mx = (cw - mw) / 2;
+    }
+    mh = 26 + 4 * card_h + 3 * row_gap + 28; /* 168 px */
+    bot_clr = (cw - pl - pr < 250) ? (pb > row_b ? pb : row_b) : row_b;
+    if (ui_bar_h(c) > bot_clr) {
+        bot_clr = ui_bar_h(c);
+    }
+    {
+        int top_lim = pt > 0 ? pt + 4 : 6;
+        int avail_h = ch - bot_clr - 4 - top_lim;
+        if (mh > avail_h && avail_h >= 120) {
+            mh = avail_h;
+        }
+        my = top_lim + (avail_h - mh) / 2;
+        if (my < top_lim) my = top_lim;
+    }
+
+    if (g_menu_hm_cur < 0 || g_menu_hm_cur >= POKEBW_GEAR_FIELD_MOVES) {
+        g_menu_hm_cur = 0;
+    }
+    if (keys & BW_KEY_LEFT) {
+        if ((g_menu_hm_cur & 1) != 0) {
+            g_menu_hm_cur--;
+            eidos_ui_sound(0x548);
+        }
+    } else if (keys & BW_KEY_RIGHT) {
+        if ((g_menu_hm_cur & 1) == 0 && g_menu_hm_cur + 1 < POKEBW_GEAR_FIELD_MOVES) {
+            g_menu_hm_cur++;
+            eidos_ui_sound(0x548);
+        }
+    } else if (keys & BW_KEY_UP) {
+        if (g_menu_hm_cur >= 2) {
+            g_menu_hm_cur -= 2;
+            eidos_ui_sound(0x548);
+        }
+    } else if (keys & BW_KEY_DOWN) {
+        if (g_menu_hm_cur + 2 < POKEBW_GEAR_FIELD_MOVES) {
+            g_menu_hm_cur += 2;
+            eidos_ui_sound(0x548);
+        }
+    }
+
+    ui_fill(c, 0, 0, cw, ch, UI_INK, 145);
+    panel_r = (EidosUiRect){ mx, my, mw, mh };
+    ui_panel(c, mx, my, mw, mh, UI_CUT_TL | UI_CUT_BR, 7, UI_BODY2, UI_CYAN, 248);
+
+    snprintf(cnt_buf, sizeof(cnt_buf), "%d READY", ready_cnt);
+    ui_header(c, mx + 6, my + 4, mw - 12, "FIELD MOVES", "HM/TM", cnt_buf, UI_CYAN);
+
+    gx0 = mx + 8;
+    gy0 = my + 28;
+    card_w = (mw - 16 - col_gap) / 2;
+
+    for (i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+        int col = i & 1;
+        int row = i >> 1;
+        int rx = gx0 + col * (card_w + col_gap);
+        int ry = gy0 + row * (card_h + row_gap);
+        const PokebwGearFieldMove *m = &raw[ord[i]];
+        int idx = hm_index_by_skill(m->skill_index);
+        EidosUiRect cr = { rx, ry, card_w, card_h };
+        int st = eidos_ui_hit(cr);
+        int sel;
+        u32 bg, edge;
+        char sub[28];
+
+        if (st & EIDOS_UI_HOVER) {
+            hov = i;
+            g_menu_hm_cur = i;
+        }
+        if (st & EIDOS_UI_CLICK) {
+            g_menu_hm_cur = i;
+            trigger = i;
+        }
+        sel = (hov >= 0) ? (hov == i) : (eidos_ui_keys_lit() && g_menu_hm_cur == i);
+        bg = m->usable ? (sel ? 0x184858u : 0x103240u) : (sel ? UI_BODY2 : UI_BODY);
+        edge = m->usable ? (sel ? UI_CYAN : 0x2EA8C8u) : (sel ? UI_WHITE : UI_EDGE);
+        ui_panel(c, rx, ry, card_w, card_h, UI_CUT_TL | UI_CUT_BR, 4, bg, edge, m->usable ? 245 : 210);
+        if (m->usable) {
+            ui_fill(c, rx + 2, ry + 4, 3, card_h - 8, UI_CYAN, 255);
+        }
+
+        ui_text(c, rx + 7, ry + 2, k_names[idx], m->usable ? UI_WHITE : UI_LIGHT, UI_EDGE, UI_FONT_SMALL, 1);
+        {
+            int tw = ui_text_w(k_tags[idx], UI_FONT_SMALL);
+            ui_text(c, rx + card_w - tw - 6, ry + 2, k_tags[idx],
+                    m->usable ? UI_CYAN : UI_EDGE2, UI_EDGE, UI_FONT_SMALL, 1);
+        }
+        if (m->usable) {
+            if (m->party_slot < (u8)np && party[m->party_slot].name[0] != '\0') {
+                snprintf(sub, sizeof(sub), "%s", party[m->party_slot].name);
+            } else {
+                snprintf(sub, sizeof(sub), "Use now");
+            }
+            ui_text(c, rx + 7, ry + 13, sub, 0x7CF2E6u, UI_EDGE, UI_FONT_SMALL, 1);
+        } else if (m->party_slot < 6u) {
+            ui_text(c, rx + 7, ry + 13, "Can't use here", UI_EDGE2, UI_EDGE, UI_FONT_SMALL, 1);
+        } else {
+            ui_text(c, rx + 7, ry + 13, "No party user", UI_EDGE2, UI_EDGE, UI_FONT_SMALL, 1);
+        }
+    }
+
+    /* Footer hint + BACK button */
+    {
+        int fy = gy0 + 4 * card_h + 3 * row_gap + 4;
+        int tx = mx + mw - 8;
+        int bst;
+
+        back_r = (EidosUiRect){ mx + mw - 8 - 54, fy, 54, 18 };
+        bst = small_button(c, &tx, fy, "Back", 18, "B");
+        (void)back_r;
+        if (bst & EIDOS_UI_CLICK) {
+            close_req = 1;
+        }
+        (void)k_hints;
+        ui_text(c, mx + 8, fy + 4, "Select an HM/TM to use", UI_LIGHT, UI_EDGE, UI_FONT_SMALL, 1);
+    }
+
+    if ((keys & (BW_KEY_B | BW_KEY_X)) || right_click(in)) {
+        close_req = 1;
+    }
+    whole = (EidosUiRect){ 0, 0, cw, ch };
+    if (!close_req && trigger < 0 && (eidos_ui_hit(whole) & EIDOS_UI_CLICK) && !(eidos_ui_hit(panel_r) & EIDOS_UI_CLICK)) {
+        close_req = 1;
+    }
+    if ((keys & BW_KEY_A) && trigger < 0 && !close_req) {
+        trigger = g_menu_hm_cur;
+    }
+
+    if (close_req) {
+        g_menu_hm_open = 0;
+        eidos_ui_sound(0x549); /* cancel SFX */
+    } else if (trigger >= 0 && trigger < POKEBW_GEAR_FIELD_MOVES) {
+        const PokebwGearFieldMove *m = &raw[ord[trigger]];
+        if (m->usable && pokebw_hm_shortcut_request_use != NULL) {
+            eidos_ui_sound(0x547);
+            pokebw_hm_shortcut_request_use((int)m->skill_index);
+            g_menu_hm_open = 0;
+            g_menu_virt_sel = 0;
+            *out_click_slot = 6; /* close X-Menu; RunGrid/RunRail launches skill next frame */
+        } else {
+            eidos_ui_sound(0x54B); /* blocked buzz */
+        }
+    }
+}
+
 static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 {
     FieldNow f;
     int cw = c->canvas->w, ch = c->canvas->h;
     u8 *menu;
     int layout, ready, i, n = 0, sel = -1, hover_any = 0;
-    int slot_of[7], btn_of[7];
-    char label[7][40];
+    int slot_of[8], btn_of[8];
+    char label[8][40];
     PartyLine party[6];
-    int np, has_pc = 0;
+    int np, has_virt_sel = 0;
     int colw, colx, bh, gap = 4, avail, top;
     int px, py, pw;
     int click_slot = -1, click_party = -1, in_panel = 0, hint = -1;
@@ -848,7 +1112,8 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         }
         if (st >= 4) {
             g_menu_shown = 0;
-            g_menu_pc_sel = 0;
+            g_menu_virt_sel = 0;
+            g_menu_hm_open = 0;
             if (g_menu_closing) {
                 /* back to the field: the menu fades out at once, the
                  * dimming with it; the next opening eases in again */
@@ -902,17 +1167,29 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             n++;
         }
     }
-    if (n < 7 && np > 0 && eidos_ui_try_state() == 0 &&
+    if (n < 8 && np > 0 && eidos_ui_try_state() == 0 &&
         pokebw_portable_pc_request_open != NULL &&
         bw_pokebw_setting(POKEBW_SET_PORTABLE_PC) != 0) {
         slot_of[n] = 7;
         btn_of[n] = 7;
         n++;
-        has_pc = 1;
         init_pc_icon(&g_icons[7]);
     }
-    if (!has_pc) {
-        g_menu_pc_sel = 0;
+    if (n < 8 && np > 0 && eidos_ui_try_state() == 0 &&
+        pokebw_hm_shortcut_get_cached != NULL &&
+        pokebw_hm_shortcut_request_use != NULL) {
+        slot_of[n] = 8;
+        btn_of[n] = 8;
+        n++;
+        init_hm_icon(&g_icons[8]);
+    }
+    for (i = 0; i < n; i++) {
+        if (slot_of[i] >= 6 && slot_of[i] == g_menu_virt_sel) {
+            has_virt_sel = 1;
+        }
+    }
+    if (!has_virt_sel) {
+        g_menu_virt_sel = 0;
     }
     /* The menu opens on the entry used last (the first one, POKEMON, when
      * there is none yet), its cursor shown. */
@@ -920,7 +1197,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         int want = slot_of[0];
 
         g_menu_primed = 1;
-        g_menu_pc_sel = 0;
+        g_menu_virt_sel = 0;
         for (i = 0; i < n; i++) {
             if (slot_of[i] == g_menu_last_slot) {
                 want = g_menu_last_slot;
@@ -933,27 +1210,27 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
     /* the cursor's slot from cursorCol / cursorRow, which a move (the
      * game's or ours) sets at once; selectedItem follows a frame later */
-    if (g_menu_pc_sel) {
-        sel = 7;
+    if (g_menu_virt_sel != 0) {
+        sel = g_menu_virt_sel;
     } else if (rd32(menu + 0x2C) != 0 && menu[0x1E] + 2 * menu[0x1F] < 6) {
         sel = menu[0x1E] + 2 * menu[0x1F];
         if (g_menu_primed) {
             g_menu_last_slot = sel;
         }
     }
-    /* When PC BOX is focused, intercept A so it triggers Portable PC rather than the underlying slot. */
-    if (ready && g_menu_pc_sel) {
+    /* When PC BOX or HM/TM is focused, intercept A so it triggers our action rather than the underlying slot. */
+    if (ready && !g_menu_hm_open && g_menu_virt_sel != 0) {
         u32 ka = eidos_ui_keys_pressed();
         eidos_ui_take_keys(BW_KEY_A);
         if (ka & BW_KEY_A) {
-            click_slot = 7;
+            click_slot = g_menu_virt_sel;
         }
     }
     /* The keys follow the column the buttons are drawn in: up and down go
      * to the previous and next button in it (the game's own cursor, moved
      * the way FIELD_MENU_MoveCursor moves it, with its sound), left and
      * right do nothing. */
-    if (ready && n > 0 && theme->field_menu_layout != NULL) {
+    if (ready && !g_menu_hm_open && n > 0 && theme->field_menu_layout != NULL) {
         /* a theme's places: the nearest button in the arrow's direction */
         u32 k = eidos_ui_keys_pressed();
         int dx = (k & BW_KEY_RIGHT) ? 1 : (k & BW_KEY_LEFT) ? -1 : 0;
@@ -961,7 +1238,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
         eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT);
         if (dx != 0 || dy != 0) {
-            int at = g_menu_pc_sel ? 7 : (menu[0x1E] + 2 * menu[0x1F]), pos = -1, best = -1, cost = 0;
+            int at = g_menu_virt_sel != 0 ? g_menu_virt_sel : (menu[0x1E] + 2 * menu[0x1F]), pos = -1, best = -1, cost = 0;
 
             menu_places(c, n, slot_of, 0, &fl);
             for (i = 0; i < n; i++) {
@@ -988,12 +1265,12 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 }
             }
             if (best >= 0) {
-                if (slot_of[best] == 7) {
-                    g_menu_pc_sel = 1;
+                if (slot_of[best] >= 6) {
+                    g_menu_virt_sel = slot_of[best];
                     eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
-                    sel = 7;
+                    sel = slot_of[best];
                 } else {
-                    g_menu_pc_sel = 0;
+                    g_menu_virt_sel = 0;
                     menu[0x1E] = (u8)(slot_of[best] & 1);
                     menu[0x1F] = (u8)(slot_of[best] >> 1);
                     wr32(menu + 0x24, 1);                  /* cursorDirty      */
@@ -1003,7 +1280,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 }
             }
         }
-    } else if (ready && n > 0) {
+    } else if (ready && !g_menu_hm_open && n > 0) {
         u32 k = eidos_ui_keys_pressed();
 
         eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT);
@@ -1012,7 +1289,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
             /* from the game's cursor slot, shown or not (the first key
              * moves at once instead of only showing the cursor) */
-            int at = g_menu_pc_sel ? 7 : (menu[0x1E] + 2 * menu[0x1F]);
+            int at = g_menu_virt_sel != 0 ? g_menu_virt_sel : (menu[0x1E] + 2 * menu[0x1F]);
 
             for (i = 0; i < n; i++) {
                 if (slot_of[i] == at) {
@@ -1021,15 +1298,15 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
             to = pos < 0 ? 0 : pos + ((k & BW_KEY_UP) ? -1 : 1);
             if (to >= 0 && to < n && to != pos) {
-                if (slot_of[to] == 7) {
-                    g_menu_pc_sel = 1;
+                if (slot_of[to] >= 6) {
+                    g_menu_virt_sel = slot_of[to];
                     eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
-                    sel = 7;
+                    sel = slot_of[to];
                 } else {
                     /* FieldMenu.cursorCol / cursorRow: slot = col + 2 * row
                      * (FIELD_MENU_GetSlotIndex); FIELD_MENU_UpdateSelection
                      * picks selectedItem from them on the game's next frame */
-                    g_menu_pc_sel = 0;
+                    g_menu_virt_sel = 0;
                     menu[0x1E] = (u8)(slot_of[to] & 1);
                     menu[0x1F] = (u8)(slot_of[to] >> 1);
                     wr32(menu + 0x24, 1);                  /* cursorDirty      */
@@ -1048,6 +1325,8 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         label[i][0] = '\0';
         if (btn_of[i] == 7) {
             snprintf(label[i], 40, "PC BOX");
+        } else if (btn_of[i] == 8) {
+            snprintf(label[i], 40, "HM/TM");
         } else if (btn_of[i] == 4) {
             u8 *ms = rdp(menu + 0x18);
 
@@ -1130,6 +1409,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     colw = n > 0 ? fl.btn[0].w : clampi(cw * 30 / 100, 118, 168);
     colx = n > 0 ? fl.btn[0].x : (cw - colw - 8);
     bh = n > 0 ? fl.btn[0].h : 30;
+    gap = n > 6 ? 3 : 4;
     top = n > 0 ? fl.btn[0].y : 8;
     avail = ch - ui_bar_h(c) - 16;
     (void)avail;
@@ -1173,7 +1453,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     for (i = 0; i < np; i++) {
         const PartyLine *l = &party[i];
         EidosUiRect r;
-        int st;
+        int st = 0;
         const UiImage *ic = l->egg ? ui_mon_icon(l->species == 490 ? 651 : 650, 0, 0)
                                     : ui_mon_icon((u16)l->species, (u8)l->form, 0);
 
@@ -1181,9 +1461,11 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         r.y = py + 24 + i * 32;
         r.w = pw;
         r.h = 30;
-        st = eidos_ui_hit(r);
-        if (st & EIDOS_UI_CLICK) {
-            click_party = i;
+        if (!g_menu_hm_open) {
+            st = eidos_ui_hit(r);
+            if (st & EIDOS_UI_CLICK) {
+                click_party = i;
+            }
         }
         ui_party_row(c, px, r.y, pw, i, l->egg ? "Egg" : l->name,
                      l->egg ? 2 : l->gender, l->egg ? 0 : l->level,
@@ -1193,7 +1475,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
     /* The buttons.  While the mouse is over one, it alone is lit (the
      * keys' cursor shows again with the next key). */
-    for (i = 0; i < n; i++) {
+    for (i = 0; !g_menu_hm_open && i < n; i++) {
         EidosUiRect r = { colx - 8, top + i * (bh + gap), colw + 8, bh };
 
         if (theme->field_menu_layout != NULL) {
@@ -1205,7 +1487,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
     for (i = 0; i < n; i++) {
         EidosUiRect r;
-        int st, state, bx = colx, by = top + i * (bh + gap);
+        int st = 0, state, bx = colx, by = top + i * (bh + gap);
 
         state = slot_of[i] == sel && !hover_any ? 2 : 0;
         r.x = bx - 8;
@@ -1215,24 +1497,26 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         if (theme->field_menu_layout != NULL) {
             r = fl.btn[i];
         }
-        st = eidos_ui_hit(r);
-        if (st & EIDOS_UI_HOVER) {
-            state = 2;
-            if (slot_of[i] == 7) {
-                g_menu_pc_sel = 1;
-            } else if (ready) {
-                g_menu_pc_sel = 0;
-                if (slot_of[i] != menu[0x1E] + 2 * menu[0x1F]) {
-                    /* the game's cursor follows the mouse, so a key goes on
-                     * from the button the mouse was on */
-                    menu[0x1E] = (u8)(slot_of[i] & 1);
-                    menu[0x1F] = (u8)(slot_of[i] >> 1);
-                    wr32(menu + 0x24, 1);              /* cursorDirty      */
+        if (!g_menu_hm_open) {
+            st = eidos_ui_hit(r);
+            if (st & EIDOS_UI_HOVER) {
+                state = 2;
+                if (slot_of[i] >= 6) {
+                    g_menu_virt_sel = slot_of[i];
+                } else if (ready) {
+                    g_menu_virt_sel = 0;
+                    if (slot_of[i] != menu[0x1E] + 2 * menu[0x1F]) {
+                        /* the game's cursor follows the mouse, so a key goes on
+                         * from the button the mouse was on */
+                        menu[0x1E] = (u8)(slot_of[i] & 1);
+                        menu[0x1F] = (u8)(slot_of[i] >> 1);
+                        wr32(menu + 0x24, 1);              /* cursorDirty      */
+                    }
                 }
             }
-        }
-        if (st & EIDOS_UI_CLICK) {
-            click_slot = slot_of[i];
+            if (st & EIDOS_UI_CLICK) {
+                click_slot = slot_of[i];
+            }
         }
         if (state == 2) {
             bx -= 8;
@@ -1253,96 +1537,106 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         }
     }
 
-    hint = hint_bar(c, ch - ui_bar_h(c), cw, hints, 3);
-    {
-        /* Title screen: what the DS's soft reset does (L + R + START +
-         * SELECT), which a touch screen has no keys for.  A second click
-         * within three seconds confirms: unsaved progress is lost. */
-        static u32 armed_at;
-        int armed = armed_at != 0u && in->frame - armed_at < 180u;
-        int bh, top = ui_bottom_bar(c, ch - ui_bar_h(c), 17, &bh);
-        int tx = cw - 4 - c->safe_r;
-        /* in the bar's middle, as its keys are (taller on a phone) */
-        /* (not in the style chooser's preview: its own keys stand there, START goes back) */
-        int st = eidos_ui_try_state() != 0 ? 0
-                 : small_button(c, &tx, top + (bh - 17) / 2,
-                                armed ? "Sure? Unsaved progress is lost" : "Title screen", 17, NULL);
+    if (g_menu_hm_open) {
+        draw_hm_modal(c, in, np, party, &click_slot);
+    } else {
+        hint = hint_bar(c, ch - ui_bar_h(c), cw, hints, 3);
+        {
+            /* Title screen: what the DS's soft reset does (L + R + START +
+             * SELECT), which a touch screen has no keys for.  A second click
+             * within three seconds confirms: unsaved progress is lost. */
+            static u32 armed_at;
+            int armed = armed_at != 0u && in->frame - armed_at < 180u;
+            int bh2, top2 = ui_bottom_bar(c, ch - ui_bar_h(c), 17, &bh2);
+            int tx = cw - 4 - c->safe_r;
+            /* in the bar's middle, as its keys are (taller on a phone) */
+            /* (not in the style chooser's preview: its own keys stand there, START goes back) */
+            int st = eidos_ui_try_state() != 0 ? 0
+                     : small_button(c, &tx, top2 + (bh2 - 17) / 2,
+                                    armed ? "Sure? Unsaved progress is lost" : "Title screen", 17, NULL);
 
-        if (st & EIDOS_UI_CLICK) {
-            if (armed) {
-                armed_at = 0;
-                if (bw_mod_restart != NULL) {
-                    /* the reset belongs to the game's thread (a phone runs
-                     * the game on its own thread, not the interface's) */
-                    eidos_ui_game_call(title_restart, NULL);
+            if (st & EIDOS_UI_CLICK) {
+                if (armed) {
+                    armed_at = 0;
+                    if (bw_mod_restart != NULL) {
+                        /* the reset belongs to the game's thread (a phone runs
+                         * the game on its own thread, not the interface's) */
+                        eidos_ui_game_call(title_restart, NULL);
+                    }
+                } else {
+                    armed_at = in->frame != 0u ? in->frame : 1u;
                 }
-            } else {
-                armed_at = in->frame != 0u ? in->frame : 1u;
-            }
-            hint = -2;                      /* not a click on the menu      */
-        }
-    }
-
-    /* What a click does. */
-    in_panel = 0;
-    {
-        EidosUiRect whole;
-
-        whole.x = 0;
-        whole.y = 0;
-        whole.w = cw;
-        whole.h = ch;
-        if (eidos_ui_hit(whole) & EIDOS_UI_CLICK) {
-            EidosUiRect hb;
-
-            hb.x = 0;
-            hb.y = ch - ui_bar_h(c);
-            hb.w = cw;
-            hb.h = 17;
-            in_panel = (eidos_ui_hit(col_rect) & EIDOS_UI_CLICK) != 0 ||
-                       (eidos_ui_hit(party_rect) & EIDOS_UI_CLICK) != 0 ||
-                       (eidos_ui_hit(hb) & EIDOS_UI_CLICK) != 0;
-            if (!in_panel && click_slot < 0 && click_party < 0 && hint < 0) {
-                click_slot = 6;                     /* outside: back        */
+                hint = -2;                      /* not a click on the menu      */
             }
         }
-    }
-    if (hint == 0) {
-        click_slot = 6;
-    } else if (hint == 1 && sel >= 0) {
-        click_slot = sel;
-    }
-    if (click_party >= 0) {
-        /* open the party list on that Pokemon: the POKEMON button, then
-         * the party recipe picks the row (eidos_ui_take_intent) */
-        for (i = 0; i < n; i++) {
-            if (btn_of[i] == 1) {
-                click_slot = slot_of[i];
-            }
-        }
-        eidos_ui_set_intent(EIDOS_UI_INTENT_PARTY_PICK, click_party, 240);
-    }
-    if (right_click(in)) {
-        click_slot = 6;
-    }
-    if (ready) {
-        /* the style chooser's preview goes on to the party or the Bag (ui.c);
-         * the ask is taken when the menu can act on it */
-        int want = eidos_ui_try_menu_want();
 
-        for (i = 0; want > 0 && i < n; i++) {
-            if (btn_of[i] == want) {
-                click_slot = slot_of[i];
+        /* What a click does. */
+        in_panel = 0;
+        {
+            EidosUiRect whole;
+
+            whole.x = 0;
+            whole.y = 0;
+            whole.w = cw;
+            whole.h = ch;
+            if (eidos_ui_hit(whole) & EIDOS_UI_CLICK) {
+                EidosUiRect hb;
+
+                hb.x = 0;
+                hb.y = ch - ui_bar_h(c);
+                hb.w = cw;
+                hb.h = 17;
+                in_panel = (eidos_ui_hit(col_rect) & EIDOS_UI_CLICK) != 0 ||
+                           (eidos_ui_hit(party_rect) & EIDOS_UI_CLICK) != 0 ||
+                           (eidos_ui_hit(hb) & EIDOS_UI_CLICK) != 0;
+                if (!in_panel && click_slot < 0 && click_party < 0 && hint < 0) {
+                    click_slot = 6;                     /* outside: back        */
+                }
             }
         }
-    }
-    if (click_slot == 7 && ready) {
-        eidos_ui_sound(0x547);
-        if (pokebw_portable_pc_request_open != NULL) {
-            pokebw_portable_pc_request_open(2); /* Organize Boxes */
+        if (hint == 0) {
+            click_slot = 6;
+        } else if (hint == 1 && sel >= 0) {
+            click_slot = sel;
         }
-        g_menu_pc_sel = 0;
-        click_slot = 6; /* close X-Menu; RunGrid/RunRail opens BoxApp next frame */
+        if (click_party >= 0) {
+            /* open the party list on that Pokemon: the POKEMON button, then
+             * the party recipe picks the row (eidos_ui_take_intent) */
+            for (i = 0; i < n; i++) {
+                if (btn_of[i] == 1) {
+                    click_slot = slot_of[i];
+                }
+            }
+            eidos_ui_set_intent(EIDOS_UI_INTENT_PARTY_PICK, click_party, 240);
+        }
+        if (right_click(in)) {
+            click_slot = 6;
+        }
+        if (ready) {
+            /* the style chooser's preview goes on to the party or the Bag (ui.c);
+             * the ask is taken when the menu can act on it */
+            int want = eidos_ui_try_menu_want();
+
+            for (i = 0; want > 0 && i < n; i++) {
+                if (btn_of[i] == want) {
+                    click_slot = slot_of[i];
+                }
+            }
+        }
+        if (click_slot == 8 && ready) {
+            eidos_ui_sound(0x547);
+            g_menu_hm_open = 1;
+            g_menu_hm_cur = 0;
+            click_slot = -1;
+        }
+        if (click_slot == 7 && ready) {
+            eidos_ui_sound(0x547);
+            if (pokebw_portable_pc_request_open != NULL) {
+                pokebw_portable_pc_request_open(2); /* Organize Boxes */
+            }
+            g_menu_virt_sel = 0;
+            click_slot = 6; /* close X-Menu; RunGrid/RunRail opens BoxApp next frame */
+        }
     }
     if (click_slot >= 0 && click_slot <= 6 && ready) {
         eidos_ui_tap(k_slot_cx[click_slot], k_slot_cy[click_slot], 3);
@@ -1356,7 +1650,9 @@ static void menu_reset(void)
     g_menu_primed = 0;
     g_menu_shown = 0;
     g_menu_closing = 0;
-    g_menu_pc_sel = 0;
+    g_menu_virt_sel = 0;
+    g_menu_hm_open = 0;
+    g_menu_hm_cur = 0;
     g_scrim = 0;
 }
 

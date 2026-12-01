@@ -65,6 +65,7 @@ static void apply_control_defaults(PokebwSettings *s)
     s->pip_enabled   = 1;
     s->pip_collapsed = 0;
     s->pip_screen    = 0;
+    s->pip_scale     = 100;
 }
 
 static void apply_all_defaults(PokebwSettings *s)
@@ -124,6 +125,7 @@ static void parse_ini_line(const char *section, const char *key, const char *val
         else if (strcmp(key, "pip_enabled") == 0) g_settings.pip_enabled = parse_bool(val);
         else if (strcmp(key, "pip_collapsed") == 0) g_settings.pip_collapsed = parse_bool(val);
         else if (strcmp(key, "pip_screen") == 0) g_settings.pip_screen = clamp_int(atoi(val), 0, 2);
+        else if (strcmp(key, "pip_scale") == 0) g_settings.pip_scale = clamp_int(atoi(val), 60, 150);
     } else if (strcmp(section, "Gameplay") == 0) {
         if (strcmp(key, "trade_evo_fix") == 0) g_settings.trade_evo_fix = parse_bool(val);
         else if (strcmp(key, "modern_exp_share") == 0) g_settings.modern_exp_share = parse_bool(val);
@@ -335,7 +337,8 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             "fold_pip_mode = %d\n"
             "pip_enabled = %d\n"
             "pip_collapsed = %d\n"
-            "pip_screen = %d\n\n"
+            "pip_screen = %d\n"
+            "pip_scale = %d\n\n"
             "[Gameplay]\n"
             "trade_evo_fix = %d\n"
             "modern_exp_share = %d\n"
@@ -370,6 +373,7 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             s->pip_enabled ? 1 : 0,
             s->pip_collapsed ? 1 : 0,
             clamp_int(s->pip_screen, 0, 2),
+            clamp_int(s->pip_scale, 60, 150),
             s->trade_evo_fix ? 1 : 0,
             s->modern_exp_share ? 1 : 0,
             s->hm_freedom ? 1 : 0,

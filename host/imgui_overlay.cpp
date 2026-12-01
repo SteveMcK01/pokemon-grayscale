@@ -1887,6 +1887,18 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     setting_checkbox("Show Top-Left PiP HUD",
                                      "Hideable top-left PiP window cycling Route Tracker, Live Mini-Map, and Day Care Tracker.",
                                      &cfg->pip_enabled);
+                    ImGui::Indent();
+                    if (cfg->pip_enabled == 0) {
+                        ImGui::BeginDisabled();
+                    }
+                    if (ImGui::SliderInt("PiP Window Size (%)", &cfg->pip_scale, 60, 150)) {
+                        host_settings_save();
+                    }
+                    help_marker("Scale the expanded top-left PiP HUD between 60% and 150%.");
+                    if (cfg->pip_enabled == 0) {
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::Unindent();
                     ImGui::Spacing();
                     if (ImGui::Button("Reset Controls")) {
                         host_settings_reset_controls();
@@ -2419,7 +2431,8 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     static const char *const k_short_titles[3] = { "Route", "Map", "DayCare" };
     static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
 
-    ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + 8.0f);
+    float top_offset = std::clamp(static_cast<float>(safe.h) * 0.095f, 52.0f, 88.0f);
+    ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + top_offset);
     ImGui::SetNextWindowPos(anchor, ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.80f);
 
@@ -2465,10 +2478,13 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     }
 
     bool landscape = safe.w > safe.h;
-    float pip_w = std::clamp(static_cast<float>(safe.w) * (landscape ? 0.34f : 0.60f), 235.0f, 440.0f);
-    pip_w = std::min(pip_w, std::max(180.0f, static_cast<float>(safe.w) - 16.0f));
-    float pip_h = std::clamp(static_cast<float>(safe.h) * (landscape ? 0.50f : 0.34f), 195.0f, 380.0f);
-    pip_h = std::min(pip_h, std::max(165.0f, static_cast<float>(safe.h) * 0.52f));
+    float scale = static_cast<float>(std::clamp(cfg->pip_scale, 60, 150)) / 100.0f;
+    float base_w = std::clamp(static_cast<float>(safe.w) * (landscape ? 0.34f : 0.60f), 235.0f, 440.0f);
+    float base_h = std::clamp(static_cast<float>(safe.h) * (landscape ? 0.50f : 0.34f), 195.0f, 380.0f);
+    float pip_w = std::clamp(base_w * scale, 180.0f, std::max(180.0f, static_cast<float>(safe.w) - 16.0f));
+    float max_h = std::max(150.0f, (static_cast<float>(safe.h) - top_offset) * 0.64f);
+    float pip_h = std::clamp(base_h * scale, 140.0f, max_h);
+    float pip_font_mul = std::clamp(0.78f * (0.72f + 0.28f * scale), 0.62f, 1.02f);
     ImGui::SetNextWindowSize(ImVec2(pip_w, pip_h), ImGuiCond_Always);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
@@ -2480,7 +2496,7 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
                              ImGuiWindowFlags_NoScrollbar |
                              ImGuiWindowFlags_NoScrollWithMouse;
 
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.78f);
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * pip_font_mul);
     if (ImGui::Begin("##pokebw_pip_hud", nullptr, flags)) {
         ImVec2 wp = ImGui::GetWindowPos();
         ImVec2 ws = ImGui::GetWindowSize();

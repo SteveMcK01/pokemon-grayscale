@@ -113,6 +113,7 @@ typedef struct {
     uint8_t                 egg_alt_flag;        /* 1=Nidoran M/F, 2=Volbeat/Illumise */
     uint8_t                 egg_cycles;          /* base hatch cycles of previewed egg */
     uint16_t                egg_species;
+    uint16_t                egg_check_steps;     /* steps until next egg check (0 if N/A) */
     uint16_t                egg_moves[4];
     char                    egg_species_name[24];
     char                    egg_move_names[4][24];

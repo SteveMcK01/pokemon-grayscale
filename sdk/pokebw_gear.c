@@ -404,7 +404,7 @@ void pokebw_gear_on_field_tick(void *gameSystem, void *fieldMap)
             hm_slots_sig = (hm_slots_sig * 17u) ^ ((uint32_t)cur_hm[k].party_slot + ((uint32_t)cur_hm[k].blocked_code << 4));
         }
     }
-    egg_sig = pokebw_daycare_egg_step_signature(gd, party);
+    egg_sig = pokebw_daycare_egg_step_signature(gd, fieldMap, party);
 
     g_frame_counter++;
     if (!g_force_refresh && !g_enc_dirty && zone_id == g_last_zone &&

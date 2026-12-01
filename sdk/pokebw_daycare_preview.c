@@ -240,7 +240,7 @@ static int party_has_hatch_boost(void *party)
     return 0;
 }
 
-uint32_t pokebw_daycare_egg_step_signature(void *gd, void *party)
+uint32_t pokebw_daycare_egg_step_signature(void *gd, void *fieldMap, void *party)
 {
     uint32_t sig = 0u;
     uint32_t n = 0u, i;
@@ -249,6 +249,13 @@ uint32_t pokebw_daycare_egg_step_signature(void *gd, void *party)
         return 0u;
     }
     sig ^= read_egg_step_counter(gd) * 13u;
+
+    if (fieldMap != NULL && bw_overlay_is_loaded(21) && ov021_FIELDMAP_GetSodateya != NULL) {
+        const void *sodateya = ov021_FIELDMAP_GetSodateya(fieldMap);
+        if (sodateya != NULL) {
+            sig ^= ((uint32_t)((const uint16_t *)sodateya)[6] << 12);
+        }
+    }
 
     if (party != NULL && POKEPARTY_GetCount != NULL &&
         POKEPARTY_GetMember != NULL && POKE_TOOL_GetPartyValue != NULL) {
@@ -592,6 +599,10 @@ void pokebw_daycare_fill_preview(void *gd, void *fieldMap, PokebwGearDaycare *ou
         out->compat_score = compat > 0 ? (uint8_t)compat : 0u;
         out->masuda_active = (out->parents[0].language != out->parents[1].language) ? 1u : 0u;
         if (out->compat_score > 0u) {
+            if (out->egg_ready == 0u && sodateya != NULL) {
+                uint16_t cur = ((const uint16_t *)sodateya)[6];
+                out->egg_check_steps = (cur > 255u) ? 1u : (uint16_t)(((255u - cur) / 16u) + 2u);
+            }
             compute_offspring_preview(fieldMap, mons[0], mons[1], out);
         }
     }

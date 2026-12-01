@@ -10,7 +10,7 @@
 
 #include "pokebw_gear_state.h"
 
-uint32_t pokebw_daycare_egg_step_signature(void *gd, void *party);
+uint32_t pokebw_daycare_egg_step_signature(void *gd, void *fieldMap, void *party);
 void     pokebw_daycare_fill_party_eggs(void *gd, void *party, PokebwGearSnapshot *snap);
 void     pokebw_daycare_fill_preview(void *gd, void *fieldMap, PokebwGearDaycare *out);
 

@@ -32,6 +32,25 @@ ImGuiStyle g_base_style;
 Uint64 g_last_ns = 0;
 float g_fps = 60.0f;
 
+SDL_FRect g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
+float g_last_ww = 0.0f;
+float g_last_wh = 0.0f;
+int g_pip_finger_active = 0;
+SDL_FingerID g_pip_finger_id = 0;
+int g_pip_mouse_active = 0;
+
+bool point_in_pip_rect(float x, float y)
+{
+    if (g_pip_rect.w <= 0.0f || g_pip_rect.h <= 0.0f) {
+        return false;
+    }
+    const float slop = 4.0f;
+    return x >= (g_pip_rect.x - slop) &&
+           x <= (g_pip_rect.x + g_pip_rect.w + slop) &&
+           y >= (g_pip_rect.y - slop) &&
+           y <= (g_pip_rect.y + g_pip_rect.h + slop);
+}
+
 void apply_theme(ImGuiStyle &s)
 {
     ImGui::StyleColorsDark(&s);
@@ -200,11 +219,15 @@ bool eidos_slider(const char *label, const char *help, int opt_id, int min_v, in
     return changed;
 }
 
-void draw_fps_badge(const SDL_Rect &safe)
+void draw_fps_badge(const SDL_Rect &safe, bool top_right)
 {
-    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(safe.x + 12),
-                                   static_cast<float>(safe.y + 12)),
-                            ImGuiCond_Always);
+    ImVec2 pos = top_right
+                     ? ImVec2(static_cast<float>(safe.x + safe.w - 12),
+                              static_cast<float>(safe.y + 12))
+                     : ImVec2(static_cast<float>(safe.x + 12),
+                              static_cast<float>(safe.y + 12));
+    ImVec2 pivot = top_right ? ImVec2(1.0f, 0.0f) : ImVec2(0.0f, 0.0f);
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
                              ImGuiWindowFlags_NoInputs |
@@ -499,6 +522,164 @@ static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves
         }
         ImGui::EndTable();
     }
+}
+
+static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
+                            float canvas_w, float canvas_h, float zoom,
+                            bool show_warps, bool show_collected,
+                            int selected_item_idx)
+{
+    ImGui::InvisibleButton(id, ImVec2(canvas_w, canvas_h));
+    ImVec2 p0 = ImGui::GetItemRectMin();
+    ImVec2 p1 = ImGui::GetItemRectMax();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, p1, IM_COL32(16, 18, 24, 255), 6.0f);
+
+    if (amap == nullptr || amap->valid == 0u) {
+        dl->AddRect(p0, p1, IM_COL32(75, 85, 105, 255), 6.0f, 0, 1.2f);
+        return;
+    }
+
+    ImVec2 center((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+    float tile_px = 7.0f * zoom;
+
+    dl->PushClipRect(p0, p1, true);
+
+    static const ImU32 k_tile_cols[8] = {
+        IM_COL32(18, 20, 26, 255),   /* VOID */
+        IM_COL32(50, 54, 66, 255),   /* BLOCKED */
+        IM_COL32(94, 102, 114, 255), /* WALKABLE */
+        IM_COL32(58, 134, 68, 255),  /* GRASS */
+        IM_COL32(34, 92, 46, 255),   /* DARK_GRASS */
+        IM_COL32(46, 108, 188, 255), /* WATER */
+        IM_COL32(168, 152, 112, 255),/* SAND_SNOW */
+        IM_COL32(128, 112, 82, 255)  /* LEDGE */
+    };
+
+    for (int tz = 0; tz < (int)amap->grid_h; tz++) {
+        int world_z = (int)amap->origin_z + tz;
+        float y0 = center.y + (static_cast<float>(world_z - (int)amap->player_gz) - 0.5f) * tile_px;
+        float y1 = y0 + tile_px;
+        if (y1 < p0.y || y0 > p1.y) {
+            continue;
+        }
+        for (int tx = 0; tx < (int)amap->grid_w; tx++) {
+            uint8_t t = amap->tiles[tz * POKEBW_MAP_MAX_W + tx];
+            if (t == POKEBW_TILE_VOID) {
+                continue;
+            }
+            int world_x = (int)amap->origin_x + tx;
+            float x0 = center.x + (static_cast<float>(world_x - (int)amap->player_gx) - 0.5f) * tile_px;
+            float x1 = x0 + tile_px;
+            if (x1 < p0.x || x0 > p1.x) {
+                continue;
+            }
+            ImU32 col = k_tile_cols[t < 8u ? t : 0];
+            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1 + 0.5f, y1 + 0.5f), col);
+        }
+    }
+
+    /* Warps / Exits */
+    if (show_warps) {
+        for (int w = 0; w < (int)amap->warp_count && w < POKEBW_MAP_MAX_WARPS; w++) {
+            const PokebwMapWarp &wp = amap->warps[w];
+            float wx0 = center.x + (static_cast<float>((int)wp.gx - (int)amap->player_gx) - 0.5f) * tile_px;
+            float wy0 = center.y + (static_cast<float>((int)wp.gz - (int)amap->player_gz) - 0.5f) * tile_px;
+            float wx1 = wx0 + static_cast<float>(std::max<int>(1, (int)wp.size_x)) * tile_px;
+            float wy1 = wy0 + static_cast<float>(std::max<int>(1, (int)wp.size_z)) * tile_px;
+            dl->AddRectFilled(ImVec2(wx0, wy0), ImVec2(wx1, wy1), IM_COL32(55, 210, 235, 95));
+            dl->AddRect(ImVec2(wx0, wy0), ImVec2(wx1, wy1), IM_COL32(110, 235, 255, 220), 0.0f, 0, 1.5f);
+        }
+    }
+
+    /* Guide line to selected item */
+    if (selected_item_idx >= 0 && selected_item_idx < (int)amap->item_count) {
+        const PokebwMapItem &sel = amap->items[selected_item_idx];
+        float sx = center.x + static_cast<float>((int)sel.gx - (int)amap->player_gx) * tile_px;
+        float sy = center.y + static_cast<float>((int)sel.gz - (int)amap->player_gz) * tile_px;
+        dl->AddLine(center, ImVec2(sx, sy), IM_COL32(120, 245, 255, 190), 2.0f);
+    }
+
+    /* Item Balls & Hidden Dowsing Items */
+    for (int i = 0; i < (int)amap->item_count && i < POKEBW_MAP_MAX_ITEMS; i++) {
+        const PokebwMapItem &it = amap->items[i];
+        if (it.collected != 0u && !show_collected) {
+            continue;
+        }
+        float ix = center.x + static_cast<float>((int)it.gx - (int)amap->player_gx) * tile_px;
+        float iy = center.y + static_cast<float>((int)it.gz - (int)amap->player_gz) * tile_px;
+        bool in_view = (ix >= p0.x + 4.0f && ix <= p1.x - 4.0f &&
+                        iy >= p0.y + 4.0f && iy <= p1.y - 4.0f);
+
+        if (!in_view) {
+            if (it.collected == 0u) {
+                float dx = ix - center.x;
+                float dy = iy - center.y;
+                float half_w = (p1.x - p0.x) * 0.5f - 8.0f;
+                float half_h = (p1.y - p0.y) * 0.5f - 8.0f;
+                float scale = std::min(dx != 0.0f ? half_w / std::fabs(dx) : 1e6f,
+                                       dy != 0.0f ? half_h / std::fabs(dy) : 1e6f);
+                if (scale < 1.0f) {
+                    float ex = center.x + dx * scale;
+                    float ey = center.y + dy * scale;
+                    float len = std::sqrt(dx * dx + dy * dy);
+                    float ux = (len > 0.01f) ? (dx / len) : 0.0f;
+                    float uy = (len > 0.01f) ? (dy / len) : -1.0f;
+                    ImVec2 tip(ex + ux * 6.0f, ey + uy * 6.0f);
+                    ImVec2 b1(ex - ux * 5.0f - uy * 4.5f, ey - uy * 5.0f + ux * 4.5f);
+                    ImVec2 b2(ex - ux * 5.0f + uy * 4.5f, ey - uy * 5.0f - ux * 4.5f);
+                    ImU32 arrow_col = (it.kind == POKEBW_ITEM_BALL)
+                                          ? IM_COL32(255, 85, 75, 240)
+                                          : IM_COL32(255, 220, 60, 240);
+                    dl->AddTriangleFilled(tip, b1, b2, arrow_col);
+                }
+            }
+            continue;
+        }
+
+        if (it.collected != 0u) {
+            dl->AddCircleFilled(ImVec2(ix, iy), 4.0f, IM_COL32(150, 155, 165, 130));
+            dl->AddCircle(ImVec2(ix, iy), 4.5f, IM_COL32(95, 100, 110, 170), 0, 1.2f);
+        } else if (it.kind == POKEBW_ITEM_BALL) {
+            float r = std::clamp(tile_px * 0.52f, 4.2f, 9.0f);
+            dl->PathArcTo(ImVec2(ix, iy), r, -3.1415926f, 0.0f, 12);
+            dl->PathFillConvex(IM_COL32(235, 55, 50, 255));
+            dl->PathArcTo(ImVec2(ix, iy), r, 0.0f, 3.1415926f, 12);
+            dl->PathFillConvex(IM_COL32(245, 245, 245, 255));
+            dl->AddCircle(ImVec2(ix, iy), r, IM_COL32(20, 20, 24, 255), 0, 1.4f);
+            dl->AddLine(ImVec2(ix - r, iy), ImVec2(ix + r, iy), IM_COL32(20, 20, 24, 255), 1.4f);
+            dl->AddCircleFilled(ImVec2(ix, iy), r * 0.30f, IM_COL32(255, 255, 255, 255));
+        } else {
+            float r = std::clamp(tile_px * 0.56f, 4.5f, 9.5f);
+            ImVec2 top(ix, iy - r), right(ix + r, iy), bot(ix, iy + r), left(ix - r, iy);
+            dl->AddQuadFilled(top, right, bot, left, IM_COL32(255, 214, 48, 255));
+            dl->AddQuad(top, right, bot, left, IM_COL32(30, 24, 8, 255), 1.4f);
+            if (it.kind == POKEBW_ITEM_HIDDEN_DAILY) {
+                dl->AddCircle(ImVec2(ix, iy), r + 2.5f, IM_COL32(205, 120, 255, 230), 0, 1.6f);
+            }
+        }
+
+        if (i == selected_item_idx) {
+            dl->AddCircle(ImVec2(ix, iy), 11.5f, IM_COL32(110, 245, 255, 255), 0, 2.2f);
+        }
+    }
+
+    /* Player chevron facing player_dir (0=N, 1=S, 2=W, 3=E) */
+    {
+        static const float k_dir_dx[4] = { 0.0f, 0.0f, -1.0f, 1.0f };
+        static const float k_dir_dy[4] = { -1.0f, 1.0f, 0.0f, 0.0f };
+        int d = amap->player_dir < 4u ? (int)amap->player_dir : 1;
+        float ux = k_dir_dx[d], uy = k_dir_dy[d];
+        float pr = std::clamp(tile_px * 0.65f, 4.8f, 7.0f);
+        ImVec2 tip(center.x + ux * (pr + 1.8f), center.y + uy * (pr + 1.8f));
+        ImVec2 b1(center.x - ux * pr - uy * pr * 0.8f, center.y - uy * pr + ux * pr * 0.8f);
+        ImVec2 b2(center.x - ux * pr + uy * pr * 0.8f, center.y - uy * pr - ux * pr * 0.8f);
+        dl->AddTriangleFilled(tip, b1, b2, IM_COL32(255, 255, 255, 255));
+        dl->AddTriangle(tip, b1, b2, IM_COL32(15, 22, 34, 255), 1.5f);
+    }
+
+    dl->PopClipRect();
+    dl->AddRect(p0, p1, IM_COL32(75, 85, 105, 255), 6.0f, 0, 1.2f);
 }
 
 void draw_gear_tab(void)
@@ -949,151 +1130,8 @@ void draw_gear_tab(void)
                 float canvas_w = std::max(220.0f, avail_w);
                 float canvas_h = std::clamp(canvas_w * 0.72f, 210.0f, 320.0f);
 
-                ImGui::InvisibleButton("##area_map_canvas", ImVec2(canvas_w, canvas_h));
-                ImVec2 p0 = ImGui::GetItemRectMin();
-                ImVec2 p1 = ImGui::GetItemRectMax();
-                ImVec2 center((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-                float tile_px = 7.0f * s_map_zoom;
-
-                ImDrawList *dl = ImGui::GetWindowDrawList();
-                dl->AddRectFilled(p0, p1, IM_COL32(16, 18, 24, 255), 6.0f);
-                dl->PushClipRect(p0, p1, true);
-
-                static const ImU32 k_tile_cols[8] = {
-                    IM_COL32(18, 20, 26, 255),   /* VOID */
-                    IM_COL32(50, 54, 66, 255),   /* BLOCKED */
-                    IM_COL32(94, 102, 114, 255), /* WALKABLE */
-                    IM_COL32(58, 134, 68, 255),  /* GRASS */
-                    IM_COL32(34, 92, 46, 255),   /* DARK_GRASS */
-                    IM_COL32(46, 108, 188, 255), /* WATER */
-                    IM_COL32(168, 152, 112, 255),/* SAND_SNOW */
-                    IM_COL32(128, 112, 82, 255)  /* LEDGE */
-                };
-
-                for (int tz = 0; tz < (int)amap->grid_h; tz++) {
-                    int world_z = (int)amap->origin_z + tz;
-                    float y0 = center.y + (static_cast<float>(world_z - (int)amap->player_gz) - 0.5f) * tile_px;
-                    float y1 = y0 + tile_px;
-                    if (y1 < p0.y || y0 > p1.y) {
-                        continue;
-                    }
-                    for (int tx = 0; tx < (int)amap->grid_w; tx++) {
-                        uint8_t t = amap->tiles[tz * POKEBW_MAP_MAX_W + tx];
-                        if (t == POKEBW_TILE_VOID) {
-                            continue;
-                        }
-                        int world_x = (int)amap->origin_x + tx;
-                        float x0 = center.x + (static_cast<float>(world_x - (int)amap->player_gx) - 0.5f) * tile_px;
-                        float x1 = x0 + tile_px;
-                        if (x1 < p0.x || x0 > p1.x) {
-                            continue;
-                        }
-                        ImU32 col = k_tile_cols[t < 8u ? t : 0];
-                        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1 + 0.5f, y1 + 0.5f), col);
-                    }
-                }
-
-                /* Warps / Exits */
-                if (s_show_warps) {
-                    for (int w = 0; w < (int)amap->warp_count && w < POKEBW_MAP_MAX_WARPS; w++) {
-                        const PokebwMapWarp &wp = amap->warps[w];
-                        float wx0 = center.x + (static_cast<float>((int)wp.gx - (int)amap->player_gx) - 0.5f) * tile_px;
-                        float wy0 = center.y + (static_cast<float>((int)wp.gz - (int)amap->player_gz) - 0.5f) * tile_px;
-                        float wx1 = wx0 + static_cast<float>(std::max<int>(1, (int)wp.size_x)) * tile_px;
-                        float wy1 = wy0 + static_cast<float>(std::max<int>(1, (int)wp.size_z)) * tile_px;
-                        dl->AddRectFilled(ImVec2(wx0, wy0), ImVec2(wx1, wy1), IM_COL32(55, 210, 235, 95));
-                        dl->AddRect(ImVec2(wx0, wy0), ImVec2(wx1, wy1), IM_COL32(110, 235, 255, 220), 0.0f, 0, 1.5f);
-                    }
-                }
-
-                /* Guide line to selected item */
-                if (s_selected_item_idx >= 0 && s_selected_item_idx < (int)amap->item_count) {
-                    const PokebwMapItem &sel = amap->items[s_selected_item_idx];
-                    float sx = center.x + static_cast<float>((int)sel.gx - (int)amap->player_gx) * tile_px;
-                    float sy = center.y + static_cast<float>((int)sel.gz - (int)amap->player_gz) * tile_px;
-                    dl->AddLine(center, ImVec2(sx, sy), IM_COL32(120, 245, 255, 190), 2.0f);
-                }
-
-                /* Item Balls & Hidden Dowsing Items */
-                for (int i = 0; i < (int)amap->item_count && i < POKEBW_MAP_MAX_ITEMS; i++) {
-                    const PokebwMapItem &it = amap->items[i];
-                    if (it.collected != 0u && !s_show_collected) {
-                        continue;
-                    }
-                    float ix = center.x + static_cast<float>((int)it.gx - (int)amap->player_gx) * tile_px;
-                    float iy = center.y + static_cast<float>((int)it.gz - (int)amap->player_gz) * tile_px;
-                    bool in_view = (ix >= p0.x + 4.0f && ix <= p1.x - 4.0f &&
-                                    iy >= p0.y + 4.0f && iy <= p1.y - 4.0f);
-
-                    if (!in_view) {
-                        if (it.collected == 0u) {
-                            float dx = ix - center.x;
-                            float dy = iy - center.y;
-                            float half_w = (p1.x - p0.x) * 0.5f - 8.0f;
-                            float half_h = (p1.y - p0.y) * 0.5f - 8.0f;
-                            float scale = std::min(dx != 0.0f ? half_w / std::fabs(dx) : 1e6f,
-                                                   dy != 0.0f ? half_h / std::fabs(dy) : 1e6f);
-                            if (scale < 1.0f) {
-                                float ex = center.x + dx * scale;
-                                float ey = center.y + dy * scale;
-                                float len = std::sqrt(dx * dx + dy * dy);
-                                float ux = (len > 0.01f) ? (dx / len) : 0.0f;
-                                float uy = (len > 0.01f) ? (dy / len) : -1.0f;
-                                ImVec2 tip(ex + ux * 6.0f, ey + uy * 6.0f);
-                                ImVec2 b1(ex - ux * 5.0f - uy * 4.5f, ey - uy * 5.0f + ux * 4.5f);
-                                ImVec2 b2(ex - ux * 5.0f + uy * 4.5f, ey - uy * 5.0f - ux * 4.5f);
-                                ImU32 arrow_col = (it.kind == POKEBW_ITEM_BALL)
-                                                      ? IM_COL32(255, 85, 75, 240)
-                                                      : IM_COL32(255, 220, 60, 240);
-                                dl->AddTriangleFilled(tip, b1, b2, arrow_col);
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (it.collected != 0u) {
-                        dl->AddCircleFilled(ImVec2(ix, iy), 4.0f, IM_COL32(150, 155, 165, 130));
-                        dl->AddCircle(ImVec2(ix, iy), 4.5f, IM_COL32(95, 100, 110, 170), 0, 1.2f);
-                    } else if (it.kind == POKEBW_ITEM_BALL) {
-                        float r = std::clamp(tile_px * 0.52f, 5.5f, 9.0f);
-                        dl->PathArcTo(ImVec2(ix, iy), r, -3.1415926f, 0.0f, 12);
-                        dl->PathFillConvex(IM_COL32(235, 55, 50, 255));
-                        dl->PathArcTo(ImVec2(ix, iy), r, 0.0f, 3.1415926f, 12);
-                        dl->PathFillConvex(IM_COL32(245, 245, 245, 255));
-                        dl->AddCircle(ImVec2(ix, iy), r, IM_COL32(20, 20, 24, 255), 0, 1.5f);
-                        dl->AddLine(ImVec2(ix - r, iy), ImVec2(ix + r, iy), IM_COL32(20, 20, 24, 255), 1.6f);
-                        dl->AddCircleFilled(ImVec2(ix, iy), r * 0.30f, IM_COL32(255, 255, 255, 255));
-                    } else {
-                        float r = std::clamp(tile_px * 0.56f, 6.0f, 9.5f);
-                        ImVec2 top(ix, iy - r), right(ix + r, iy), bot(ix, iy + r), left(ix - r, iy);
-                        dl->AddQuadFilled(top, right, bot, left, IM_COL32(255, 214, 48, 255));
-                        dl->AddQuad(top, right, bot, left, IM_COL32(30, 24, 8, 255), 1.5f);
-                        if (it.kind == POKEBW_ITEM_HIDDEN_DAILY) {
-                            dl->AddCircle(ImVec2(ix, iy), r + 3.0f, IM_COL32(205, 120, 255, 230), 0, 1.8f);
-                        }
-                    }
-
-                    if (i == s_selected_item_idx) {
-                        dl->AddCircle(ImVec2(ix, iy), 11.5f, IM_COL32(110, 245, 255, 255), 0, 2.2f);
-                    }
-                }
-
-                /* Player chevron facing player_dir (0=N, 1=S, 2=W, 3=E) */
-                {
-                    static const float k_dir_dx[4] = { 0.0f, 0.0f, -1.0f, 1.0f };
-                    static const float k_dir_dy[4] = { -1.0f, 1.0f, 0.0f, 0.0f };
-                    int d = amap->player_dir < 4u ? (int)amap->player_dir : 1;
-                    float ux = k_dir_dx[d], uy = k_dir_dy[d];
-                    float pr = 6.5f;
-                    ImVec2 tip(center.x + ux * (pr + 2.0f), center.y + uy * (pr + 2.0f));
-                    ImVec2 b1(center.x - ux * pr - uy * pr * 0.8f, center.y - uy * pr + ux * pr * 0.8f);
-                    ImVec2 b2(center.x - ux * pr + uy * pr * 0.8f, center.y - uy * pr - ux * pr * 0.8f);
-                    dl->AddTriangleFilled(tip, b1, b2, IM_COL32(255, 255, 255, 255));
-                    dl->AddTriangle(tip, b1, b2, IM_COL32(15, 22, 34, 255), 1.6f);
-                }
-
-                dl->PopClipRect();
-                dl->AddRect(p0, p1, IM_COL32(75, 85, 105, 255), 6.0f, 0, 1.2f);
+                draw_map_canvas("##area_map_canvas", amap, canvas_w, canvas_h, s_map_zoom,
+                                s_show_warps, s_show_collected, s_selected_item_idx);
 
                 /* Legend */
                 ImGui::TextDisabled("Legend: White=You  RedBall=Item Ball  Gold=Hidden  Purple=Daily  Cyan=Exit");
@@ -1846,6 +1884,9 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     }
                     ImGui::Separator();
                     setting_checkbox("Show FPS Counter", nullptr, &cfg->show_fps);
+                    setting_checkbox("Show Top-Left PiP HUD",
+                                     "Hideable top-left PiP window cycling Route Tracker, Live Mini-Map, and Day Care Tracker.",
+                                     &cfg->pip_enabled);
                     ImGui::Spacing();
                     if (ImGui::Button("Reset Controls")) {
                         host_settings_reset_controls();
@@ -2090,6 +2131,351 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
     ImGui::End();
 }
 
+void draw_pip_route_screen(const PokebwGearSnapshot *gear)
+{
+    static const char *const k_season_names[4] = { "Spring", "Summer", "Autumn", "Winter" };
+    static const ImVec4 k_season_cols[4] = {
+        ImVec4(0.45f, 0.88f, 0.52f, 1.0f),
+        ImVec4(0.96f, 0.78f, 0.26f, 1.0f),
+        ImVec4(0.92f, 0.50f, 0.24f, 1.0f),
+        ImVec4(0.55f, 0.82f, 0.98f, 1.0f)
+    };
+    static const char *const k_hab_short[POKEBW_GEAR_HABITATS] = {
+        "Grass", "DkGrs", "Phenom", "Surf", "RipSrf", "Fish", "RipFsh"
+    };
+    static const ImVec4 k_hab_cols[POKEBW_GEAR_HABITATS] = {
+        ImVec4(0.45f, 0.86f, 0.45f, 1.0f),
+        ImVec4(0.32f, 0.68f, 0.36f, 1.0f),
+        ImVec4(0.96f, 0.72f, 0.28f, 1.0f),
+        ImVec4(0.42f, 0.74f, 0.98f, 1.0f),
+        ImVec4(0.52f, 0.88f, 1.00f, 1.0f),
+        ImVec4(0.68f, 0.80f, 0.96f, 1.0f),
+        ImVec4(0.84f, 0.66f, 0.98f, 1.0f)
+    };
+
+    if (gear == nullptr || gear->valid == 0u) {
+        ImGui::TextDisabled("Enter overworld to track route.");
+        return;
+    }
+
+    int season = static_cast<int>(gear->season & 3u);
+    ImGui::Text("%s", gear->zone_name);
+    ImGui::SameLine();
+    ImGui::TextColored(k_season_cols[season], "[%s]", k_season_names[season]);
+
+    if (gear->has_encounters == 0u) {
+        ImGui::TextDisabled("No wild encounters in this area.");
+        return;
+    }
+
+    if (ImGui::BeginTable("##pip_route_tbl", 4,
+                          ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_SizingFixedFit |
+                              ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, 0.0f))) {
+        ImGui::TableSetupColumn("Dex", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Pokemon", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Method", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("%", ImGuiTableColumnFlags_WidthFixed);
+
+        for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
+            const PokebwGearHabitat &hab = gear->habitats[h];
+            for (int e = 0; e < (int)hab.count && e < POKEBW_GEAR_MAX_ENC; e++) {
+                const PokebwGearEncEntry &en = hab.entries[e];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (en.dex_state == 2u) {
+                    ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.45f, 1.0f), "[C]");
+                } else if (en.dex_state == 1u) {
+                    ImGui::TextColored(ImVec4(0.96f, 0.78f, 0.24f, 1.0f), "[S]");
+                } else {
+                    ImGui::TextColored(ImVec4(0.42f, 0.86f, 0.98f, 1.0f), "[N]");
+                }
+                ImGui::TableNextColumn();
+                ImGui::Text("%s", en.name);
+                ImGui::TableNextColumn();
+                ImGui::TextColored(k_hab_cols[h], "%s", k_hab_short[h]);
+                ImGui::TableNextColumn();
+                ImGui::Text("%u%%", (unsigned)en.chance_pct);
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
+void draw_pip_minimap_screen(const PokebwGearSnapshot *gear)
+{
+    static uint64_t s_pip_map_poll_ms = 0ull;
+    static uint16_t s_pip_map_zone = 0xFFFFu;
+    static float s_pip_map_zoom = 1.0f;
+
+    if (gear == nullptr || gear->valid == 0u) {
+        ImGui::TextDisabled("Enter overworld for live mini-map.");
+        return;
+    }
+
+    uint64_t now_ms = SDL_GetTicks();
+    const PokebwMapSnapshot *amap = host_map_get();
+
+    if (amap->valid == 0u || amap->zone_id != gear->zone_id ||
+        s_pip_map_zone != gear->zone_id) {
+        if (s_pip_map_zone != gear->zone_id || (now_ms - s_pip_map_poll_ms >= 200ull)) {
+            s_pip_map_zone = static_cast<uint16_t>(gear->zone_id);
+            s_pip_map_poll_ms = now_ms;
+            host_map_request_submit(1, now_ms);
+        }
+    } else if (now_ms - s_pip_map_poll_ms >= 250ull) {
+        s_pip_map_poll_ms = now_ms;
+        host_map_request_submit(0, now_ms);
+    }
+
+    if (amap->valid == 0u) {
+        ImGui::TextDisabled("Scanning map terrain & items...");
+        return;
+    }
+
+    ImGui::Text("%s", amap->zone_name);
+    if (amap->uncollected_balls == 0u && amap->uncollected_hidden == 0u) {
+        ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f),
+                           "All items found (%u)", (unsigned)amap->item_count);
+    } else {
+        ImGui::TextColored(ImVec4(0.98f, 0.42f, 0.36f, 1.0f),
+                           "%u Ball%s", (unsigned)amap->uncollected_balls,
+                           amap->uncollected_balls == 1u ? "" : "s");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f),
+                           "%u Hid", (unsigned)amap->uncollected_hidden);
+    }
+    {
+        float btn_w = ImGui::CalcTextSize("- +").x + ImGui::GetStyle().FramePadding.x * 4.0f + 12.0f;
+        float right_x = ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x - btn_w;
+        if (right_x > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 4.0f) {
+            ImGui::SameLine(right_x);
+        } else {
+            ImGui::SameLine();
+        }
+        if (ImGui::SmallButton("-##pip_z")) {
+            s_pip_map_zoom = std::max(0.6f, s_pip_map_zoom - 0.2f);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+##pip_z")) {
+            s_pip_map_zoom = std::min(2.0f, s_pip_map_zoom + 0.2f);
+        }
+    }
+
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float footer_h = ImGui::GetTextLineHeightWithSpacing();
+    float canvas_w = std::max(120.0f, avail.x);
+    float canvas_h = std::max(72.0f, avail.y - footer_h);
+    draw_map_canvas("##pip_map_canvas", amap, canvas_w, canvas_h, s_pip_map_zoom, true, false, -1);
+
+    ImGui::TextDisabled("Wht=You Red=Ball Gold=Hid Cyn=Exit");
+}
+
+void draw_pip_daycare_screen(const PokebwGearSnapshot *gear)
+{
+    if (gear == nullptr || gear->valid == 0u) {
+        ImGui::TextDisabled("Enter overworld for Day Care status.");
+        return;
+    }
+
+    if (ImGui::BeginChild("##pip_dc_scroll", ImVec2(0.0f, 0.0f), false)) {
+        const PokebwGearDaycare &dc = gear->daycare;
+        if (dc.valid == 0u) {
+            ImGui::TextDisabled("Day Care unavailable.");
+        } else {
+            if (dc.egg_ready != 0u) {
+                ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.48f, 1.0f),
+                                   "EGG WAITING AT DAY CARE!");
+            }
+            if (dc.parent_count == 0u) {
+                ImGui::TextDisabled("Day Care: Empty (0/2)");
+                ImGui::TextDisabled("Egg Chance: --");
+            } else if (dc.parent_count == 1u) {
+                const PokebwGearDaycareParent &p0 = dc.parents[0].present ? dc.parents[0] : dc.parents[1];
+                ImGui::Text("Slot: %s Lv.%u (1/2)", p0.name, (unsigned)p0.level);
+                ImGui::TextDisabled("Egg Chance: 0%% (Need 2nd parent)");
+            } else {
+                ImGui::Text("%s + %s", dc.parents[0].name, dc.parents[1].name);
+                ImVec4 ccol = (dc.compat_score >= 70u)
+                                  ? ImVec4(0.32f, 0.94f, 0.48f, 1.0f)
+                                  : (dc.compat_score >= 50u
+                                         ? ImVec4(0.95f, 0.82f, 0.24f, 1.0f)
+                                         : (dc.compat_score > 0u
+                                                ? ImVec4(0.96f, 0.56f, 0.22f, 1.0f)
+                                                : ImVec4(0.95f, 0.34f, 0.32f, 1.0f)));
+                ImGui::TextColored(ccol, "Egg Chance: %u%%", (unsigned)dc.compat_score);
+                if (dc.egg_ready != 0u) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("| Ready now!");
+                } else if (dc.compat_score == 0u) {
+                    ImGui::TextDisabled("Next Egg Check: N/A (0%%)");
+                } else if (dc.egg_check_steps > 0u) {
+                    ImGui::Text("Next Egg Check: %u step%s",
+                                (unsigned)dc.egg_check_steps,
+                                dc.egg_check_steps == 1u ? "" : "s");
+                } else {
+                    ImGui::TextDisabled("Next Egg Check: Walk in overworld");
+                }
+                if (dc.compat_score > 0u && dc.egg_species != 0u) {
+                    ImGui::TextDisabled("Offspring: %s", dc.egg_species_name);
+                }
+            }
+        }
+
+        ImGui::Separator();
+
+        int egg_idx = 0;
+        for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
+            const PokebwGearMon &mon = gear->party[p];
+            if (!mon.is_egg) {
+                continue;
+            }
+            egg_idx++;
+            if (mon.egg_steps_left == 0u) {
+                ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.44f, 1.0f),
+                                   "Egg #%d: Ready on next step!", egg_idx);
+            } else {
+                ImGui::Text("Egg #%d: %u steps left", egg_idx, (unsigned)mon.egg_steps_left);
+            }
+            if (mon.egg_hatch_boost != 0u) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.48f, 1.0f), "[2x]");
+            }
+            float efrac = (mon.egg_steps_max > 0u)
+                              ? std::clamp(1.0f - static_cast<float>(mon.egg_steps_left) /
+                                                      static_cast<float>(mon.egg_steps_max),
+                                           0.0f, 1.0f)
+                              : (mon.egg_steps_left == 0u ? 1.0f : 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.92f, 0.72f, 0.24f, 1.0f));
+            ImGui::ProgressBar(efrac, ImVec2(-1.0f, ImGui::GetTextLineHeight() * 0.55f), "");
+            ImGui::PopStyleColor();
+        }
+        if (egg_idx == 0) {
+            ImGui::TextDisabled("Party Eggs: None");
+        }
+    }
+    ImGui::EndChild();
+}
+
+void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
+{
+    const PokebwGearSnapshot *gear = host_gear_get();
+    int screen = std::clamp(cfg->pip_screen, 0, 2);
+    static const char *const k_short_titles[3] = { "Route", "Map", "DayCare" };
+    static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
+
+    ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + 8.0f);
+    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.80f);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+
+    if (cfg->pip_collapsed != 0) {
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                                 ImGuiWindowFlags_NoMove |
+                                 ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoSavedSettings |
+                                 ImGuiWindowFlags_NoFocusOnAppearing |
+                                 ImGuiWindowFlags_NoNav;
+        bool egg_alert = (gear->valid != 0u && gear->daycare.egg_ready != 0u);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.80f);
+        if (ImGui::Begin("##pokebw_pip_pill", nullptr, flags)) {
+            ImVec2 wp = ImGui::GetWindowPos();
+            ImVec2 ws = ImGui::GetWindowSize();
+            g_pip_rect = { wp.x, wp.y, ws.x, ws.y };
+
+            char pill[32];
+            if (egg_alert) {
+                std::snprintf(pill, sizeof(pill), "PiP: EGG! >");
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.12f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.98f, 0.82f, 0.28f, 1.0f));
+            } else {
+                std::snprintf(pill, sizeof(pill), "PiP: %s >", k_short_titles[screen]);
+            }
+            if (ImGui::Button(pill)) {
+                cfg->pip_collapsed = 0;
+                (void)host_settings_save();
+            }
+            if (egg_alert) {
+                ImGui::PopStyleColor(2);
+            }
+        }
+        ImGui::End();
+        ImGui::PopFont();
+        ImGui::PopStyleVar(4);
+        return;
+    }
+
+    bool landscape = safe.w > safe.h;
+    float pip_w = std::clamp(static_cast<float>(safe.w) * (landscape ? 0.34f : 0.60f), 235.0f, 440.0f);
+    pip_w = std::min(pip_w, std::max(180.0f, static_cast<float>(safe.w) - 16.0f));
+    float pip_h = std::clamp(static_cast<float>(safe.h) * (landscape ? 0.50f : 0.34f), 195.0f, 380.0f);
+    pip_h = std::min(pip_h, std::max(165.0f, static_cast<float>(safe.h) * 0.52f));
+    ImGui::SetNextWindowSize(ImVec2(pip_w, pip_h), ImGuiCond_Always);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoNav |
+                             ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse;
+
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.78f);
+    if (ImGui::Begin("##pokebw_pip_hud", nullptr, flags)) {
+        ImVec2 wp = ImGui::GetWindowPos();
+        ImVec2 ws = ImGui::GetWindowSize();
+        g_pip_rect = { wp.x, wp.y, ws.x, ws.y };
+
+        if (ImGui::SmallButton("<##pip_prev")) {
+            cfg->pip_screen = (screen + 2) % 3;
+            screen = cfg->pip_screen;
+            (void)host_settings_save();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(k_hdr_titles[screen])) {
+            cfg->pip_screen = (screen + 1) % 3;
+            screen = cfg->pip_screen;
+            (void)host_settings_save();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(">##pip_next")) {
+            cfg->pip_screen = (screen + 1) % 3;
+            screen = cfg->pip_screen;
+            (void)host_settings_save();
+        }
+        float hide_w = ImGui::CalcTextSize("Hide").x + ImGui::GetStyle().FramePadding.x * 2.0f + 4.0f;
+        float hide_x = ws.x - ImGui::GetStyle().WindowPadding.x - hide_w;
+        if (hide_x > ImGui::GetItemRectMax().x - wp.x + 6.0f) {
+            ImGui::SameLine(hide_x);
+        } else {
+            ImGui::SameLine();
+        }
+        if (ImGui::SmallButton("Hide##pip_hide")) {
+            cfg->pip_collapsed = 1;
+            (void)host_settings_save();
+        }
+
+        ImGui::Separator();
+
+        if (screen == 0) {
+            draw_pip_route_screen(gear);
+        } else if (screen == 1) {
+            draw_pip_minimap_screen(gear);
+        } else {
+            draw_pip_daycare_screen(gear);
+        }
+    }
+    ImGui::End();
+    ImGui::PopFont();
+    ImGui::PopStyleVar(4);
+}
+
 } // namespace
 
 extern "C" {
@@ -2097,11 +2483,15 @@ extern "C" {
 void host_imgui_toggle(void)
 {
     g_open = !g_open;
+    g_pip_finger_active = 0;
+    g_pip_mouse_active = 0;
 }
 
 void host_imgui_set_open(int open)
 {
     g_open = open ? 1 : 0;
+    g_pip_finger_active = 0;
+    g_pip_mouse_active = 0;
 }
 
 int host_imgui_is_open(void)
@@ -2109,10 +2499,78 @@ int host_imgui_is_open(void)
     return g_open;
 }
 
+int host_imgui_point_in_pip(float x, float y)
+{
+    return (!g_open && g_initialized && point_in_pip_rect(x, y)) ? 1 : 0;
+}
+
 int host_imgui_process_event(const SDL_Event *ev)
 {
-    if (!g_open || !g_initialized || ev == nullptr) {
+    if (!g_initialized || ev == nullptr) {
         return 0;
+    }
+    if (!g_open) {
+        if (g_pip_rect.w <= 0.0f || g_pip_rect.h <= 0.0f ||
+            g_last_ww <= 0.0f || g_last_wh <= 0.0f) {
+            g_pip_finger_active = 0;
+            g_pip_mouse_active = 0;
+            return 0;
+        }
+        switch (ev->type) {
+        case SDL_EVENT_FINGER_DOWN: {
+            float fx = ev->tfinger.x * g_last_ww;
+            float fy = ev->tfinger.y * g_last_wh;
+            if (point_in_pip_rect(fx, fy)) {
+                g_pip_finger_active = 1;
+                g_pip_finger_id = ev->tfinger.fingerID;
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        }
+        case SDL_EVENT_FINGER_MOTION:
+            if (g_pip_finger_active && ev->tfinger.fingerID == g_pip_finger_id) {
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            if (g_pip_finger_active && ev->tfinger.fingerID == g_pip_finger_id) {
+                g_pip_finger_active = 0;
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (point_in_pip_rect(ev->button.x, ev->button.y)) {
+                g_pip_mouse_active = 1;
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        case SDL_EVENT_MOUSE_MOTION:
+            if (g_pip_mouse_active || point_in_pip_rect(ev->motion.x, ev->motion.y)) {
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return g_pip_mouse_active ? 1 : 0;
+            }
+            return 0;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (g_pip_mouse_active || point_in_pip_rect(ev->button.x, ev->button.y)) {
+                g_pip_mouse_active = 0;
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (point_in_pip_rect(ev->wheel.mouse_x, ev->wheel.mouse_y)) {
+                ImGui_ImplSDL3_ProcessEvent(ev);
+                return 1;
+            }
+            return 0;
+        default:
+            return 0;
+        }
     }
     ImGui_ImplSDL3_ProcessEvent(ev);
 
@@ -2145,7 +2603,10 @@ void host_imgui_render(SDL_Window *window)
     g_last_ns = now;
 
     PokebwSettings *cfg = host_settings_get();
-    if (!g_open && !cfg->show_fps) {
+    if (!g_open && !cfg->show_fps && !cfg->pip_enabled) {
+        g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
+        g_pip_finger_active = 0;
+        g_pip_mouse_active = 0;
         return;
     }
     if (!ensure_init(window)) {
@@ -2164,6 +2625,10 @@ void host_imgui_render(SDL_Window *window)
         safe = { 0, 0, ww, wh };
     }
 
+    g_last_ww = static_cast<float>(ww);
+    g_last_wh = static_cast<float>(wh);
+    g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
+
     update_scale(window);
 
     GLint prev_fbo = 0;
@@ -2174,8 +2639,11 @@ void host_imgui_render(SDL_Window *window)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
+    if (!g_open && cfg->pip_enabled != 0) {
+        draw_pip_hud(safe, cfg);
+    }
     if (cfg->show_fps) {
-        draw_fps_badge(safe);
+        draw_fps_badge(safe, !g_open && cfg->pip_enabled != 0);
     }
     if (g_open) {
         draw_settings_modal(safe, cfg);

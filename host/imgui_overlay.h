@@ -17,6 +17,7 @@ extern "C" {
 void host_imgui_toggle(void);
 void host_imgui_set_open(int open);
 int  host_imgui_is_open(void);
+int  host_imgui_point_in_pip(float x, float y);
 int  host_imgui_process_event(const SDL_Event *ev);
 void host_imgui_render(SDL_Window *window);
 void host_imgui_shutdown(void);
@@ -26,6 +27,7 @@ void host_imgui_shutdown(void);
 static inline void host_imgui_toggle(void) {}
 static inline void host_imgui_set_open(int open) { (void)open; }
 static inline int  host_imgui_is_open(void) { return 0; }
+static inline int  host_imgui_point_in_pip(float x, float y) { (void)x; (void)y; return 0; }
 static inline int  host_imgui_process_event(const SDL_Event *ev) { (void)ev; return 0; }
 static inline void host_imgui_render(SDL_Window *window) { (void)window; }
 static inline void host_imgui_shutdown(void) {}

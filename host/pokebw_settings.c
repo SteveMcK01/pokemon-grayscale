@@ -55,6 +55,9 @@ static void apply_control_defaults(PokebwSettings *s)
     s->touch_opacity = 100;
     s->touch_scale   = 100;
     s->show_fps      = 0;
+    s->pip_enabled   = 1;
+    s->pip_collapsed = 0;
+    s->pip_screen    = 0;
 }
 
 static void apply_all_defaults(PokebwSettings *s)
@@ -111,6 +114,9 @@ static void parse_ini_line(const char *section, const char *key, const char *val
     } else if (strcmp(section, "Display") == 0) {
         if (strcmp(key, "show_fps") == 0) g_settings.show_fps = parse_bool(val);
         else if (strcmp(key, "fold_pip_mode") == 0) g_settings.fold_pip_mode = parse_bool(val);
+        else if (strcmp(key, "pip_enabled") == 0) g_settings.pip_enabled = parse_bool(val);
+        else if (strcmp(key, "pip_collapsed") == 0) g_settings.pip_collapsed = parse_bool(val);
+        else if (strcmp(key, "pip_screen") == 0) g_settings.pip_screen = clamp_int(atoi(val), 0, 2);
     } else if (strcmp(section, "Gameplay") == 0) {
         if (strcmp(key, "trade_evo_fix") == 0) g_settings.trade_evo_fix = parse_bool(val);
         else if (strcmp(key, "modern_exp_share") == 0) g_settings.modern_exp_share = parse_bool(val);
@@ -291,7 +297,10 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             "touch_scale = %d\n\n"
             "[Display]\n"
             "show_fps = %d\n"
-            "fold_pip_mode = %d\n\n"
+            "fold_pip_mode = %d\n"
+            "pip_enabled = %d\n"
+            "pip_collapsed = %d\n"
+            "pip_screen = %d\n\n"
             "[Gameplay]\n"
             "trade_evo_fix = %d\n"
             "modern_exp_share = %d\n"
@@ -321,6 +330,9 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             clamp_int(s->touch_scale, 70, 140),
             s->show_fps ? 1 : 0,
             s->fold_pip_mode ? 1 : 0,
+            s->pip_enabled ? 1 : 0,
+            s->pip_collapsed ? 1 : 0,
+            clamp_int(s->pip_screen, 0, 2),
             s->trade_evo_fix ? 1 : 0,
             s->modern_exp_share ? 1 : 0,
             s->hm_freedom ? 1 : 0,

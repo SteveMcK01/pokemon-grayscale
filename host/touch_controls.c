@@ -40,6 +40,7 @@ enum {
     FINGER_ROLE_TOGGLE = 2,
     FINGER_ROLE_MENU   = 3,
     FINGER_ROLE_FF     = 4,
+    FINGER_ROLE_PIP    = 5,
 };
 
 typedef struct {
@@ -399,6 +400,9 @@ void host_touch_on_event(const SDL_Event *ev)
         } else if (host_imgui_is_open()) {
             g_fingers[slot].role = FINGER_ROLE_STYLUS;
             g_last_down_claimed = 0;
+        } else if (host_imgui_point_in_pip(x, y)) {
+            g_fingers[slot].role = FINGER_ROLE_PIP;
+            g_last_down_claimed = 1;
         } else if (hit_rect(&L.toggle_btn, x, y, 12.0f)) {
             PokebwSettings *cfg = host_settings_get();
             g_fingers[slot].role = FINGER_ROLE_TOGGLE;
@@ -475,6 +479,7 @@ int host_touch_should_swallow_event(const SDL_Event *ev)
         }
         compute_layout(&L);
         if (hit_rect(&L.menu_btn, ev->button.x, ev->button.y, 12.0f) ||
+            (!host_imgui_is_open() && host_imgui_point_in_pip(ev->button.x, ev->button.y)) ||
             hit_rect(&L.toggle_btn, ev->button.x, ev->button.y, 12.0f) ||
             hit_rect(&L.ff_btn, ev->button.x, ev->button.y, 12.0f) ||
             (host_settings_get()->touch_visible && point_hits_vpad(&L, ev->button.x, ev->button.y))) {

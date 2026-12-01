@@ -23,6 +23,9 @@ typedef struct {
     /* Display */
     int show_fps;
     int fold_pip_mode;
+    int pip_enabled;   /* 0 Off, 1 On (top-left hideable PiP HUD) */
+    int pip_collapsed; /* 0 Expanded, 1 Collapsed pill */
+    int pip_screen;    /* 0=Route Tracker, 1=Mini-Map, 2=Day Care */
 
     /* Gameplay */
     int trade_evo_fix;

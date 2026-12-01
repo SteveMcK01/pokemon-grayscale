@@ -156,23 +156,24 @@ static void compute_layout(TouchLayout *L)
     float sh = (float)g_safe.h;
     float u = sw < sh ? sw : sh;
     float sc = (float)cfg->touch_scale / 100.0f;
-    float margin = u * 0.036f;
+    float margin = u * 0.032f;
     float dpad_r;
     float btn_r;
     float face_step;
     float face_cx, face_cy;
-    float pill_hw;
-    float pill_hh;
-    float sh_hw;
-    float sh_hh;
-    float tog_hw = u * 0.060f;
-    float tog_hh = u * 0.024f;
-    float top_step = u * 0.135f;
-    float top_cy = sy + u * 0.016f + tog_hh;
-    float top_floor;
-    float center_x = sx + sw * 0.5f;
+    float row_hh;
+    float row_cy;
+    float dpad_right;
+    float face_left;
+    float span_x0;
+    float span_x1;
+    float span_w;
     float gap;
-    float l_cy, r_cy, sel_cx, sel_cy, sta_cx, sta_cy;
+    float pill_w;
+    float pill_hw;
+    float row_w;
+    float start_x;
+    float step;
 
     if (sc < 0.70f) sc = 0.70f;
     if (sc > 1.40f) sc = 1.40f;
@@ -180,59 +181,67 @@ static void compute_layout(TouchLayout *L)
     dpad_r = u * 0.155f * sc;
     btn_r = u * 0.066f * sc;
     face_step = btn_r * 1.96f;
-    pill_hw = u * 0.064f * sc;
-    pill_hh = u * 0.030f * sc;
-    sh_hw = u * 0.088f * sc;
-    sh_hh = u * 0.036f * sc;
-    gap = u * 0.022f * sc;
+    row_hh = u * 0.032f * sc;
+    if (row_hh < u * 0.024f) row_hh = u * 0.024f;
+    if (row_hh > u * 0.042f) row_hh = u * 0.042f;
+    row_cy = sy + sh - margin - row_hh;
 
     L->ww = g_win_w;
     L->wh = g_win_h;
 
-    /* Top-center Hide/Show toggle + Fast-Forward + ImGui Settings Menu pills */
-    L->toggle_btn = (RectGeom){ center_x - top_step, top_cy, tog_hw, tog_hh };
-    L->ff_btn     = (RectGeom){ center_x,            top_cy, tog_hw, tog_hh };
-    L->menu_btn   = (RectGeom){ center_x + top_step, top_cy, tog_hw, tog_hh };
-    top_floor = top_cy + tog_hh + u * 0.025f;
+    dpad_right = sx + margin + 2.0f * dpad_r;
+    face_left = sx + sw - margin - 2.0f * (face_step + btn_r);
+    span_x0 = dpad_right + u * 0.016f;
+    span_x1 = face_left - u * 0.016f;
+    span_w = span_x1 - span_x0;
 
-    /* D-Pad: bottom-left inside safe area */
-    L->dpad.cx = sx + margin + dpad_r;
-    L->dpad.cy = sy + sh - margin - dpad_r;
-    L->dpad.r = dpad_r;
+    if (span_w >= u * 0.36f) {
+        /* Standard / Landscape / Fold Unfolded: 7 pills centered between D-Pad and A/B/X/Y */
+        L->dpad.cx = sx + margin + dpad_r;
+        L->dpad.cy = sy + sh - margin - dpad_r;
+        L->dpad.r = dpad_r;
 
-    /* A/B/X/Y diamond: bottom-right inside safe area (Nintendo DS layout) */
-    face_cx = sx + sw - margin - face_step - btn_r;
-    face_cy = sy + sh - margin - face_step - btn_r;
+        face_cx = sx + sw - margin - face_step - btn_r;
+        face_cy = sy + sh - margin - face_step - btn_r;
+
+        gap = fmaxf(4.0f, fminf(span_w * 0.014f, u * 0.016f));
+        pill_w = fminf((span_w - 6.0f * gap) / 7.0f, u * 0.125f * sc);
+        pill_hw = pill_w * 0.5f;
+        row_w = 7.0f * pill_w + 6.0f * gap;
+        start_x = (span_x0 + span_x1) * 0.5f - row_w * 0.5f;
+    } else {
+        /* Narrow Portrait Fallback: full-width bottom pill row with D-Pad & A/B/X/Y lifted above */
+        float full_w = sw - 2.0f * margin;
+        float pad_base_y = row_cy - row_hh - u * 0.024f;
+
+        gap = fmaxf(3.0f, full_w * 0.010f);
+        pill_w = (full_w - 6.0f * gap) / 7.0f;
+        pill_hw = pill_w * 0.5f;
+        start_x = sx + margin;
+
+        L->dpad.cx = sx + margin + dpad_r;
+        L->dpad.cy = pad_base_y - dpad_r;
+        L->dpad.r = dpad_r;
+
+        face_cx = sx + sw - margin - face_step - btn_r;
+        face_cy = pad_base_y - face_step - btn_r;
+    }
+
+    /* A/B/X/Y diamond (Nintendo DS layout) */
     L->face[0] = (CircleGeom){ face_cx + face_step, face_cy, btn_r }; /* A (right)  */
     L->face[1] = (CircleGeom){ face_cx, face_cy + face_step, btn_r }; /* B (bottom) */
     L->face[2] = (CircleGeom){ face_cx, face_cy - face_step, btn_r }; /* X (top)    */
     L->face[3] = (CircleGeom){ face_cx - face_step, face_cy, btn_r }; /* Y (left)   */
 
-    /* L / R shoulders: above D-Pad and A/B/X/Y so top HUD corners stay 100% clear */
-    l_cy = (L->dpad.cy - L->dpad.r) - u * 0.032f * sc - sh_hh;
-    r_cy = (L->face[2].cy - L->face[2].r) - u * 0.032f * sc - sh_hh;
-    if (l_cy - sh_hh < top_floor) l_cy = top_floor + sh_hh;
-    if (r_cy - sh_hh < top_floor) r_cy = top_floor + sh_hh;
-    L->l_btn = (RectGeom){ sx + margin + sh_hw, l_cy, sh_hw, sh_hh };
-    L->r_btn = (RectGeom){ sx + sw - margin - sh_hw, r_cy, sh_hw, sh_hh };
-
-    /* SEL / STA: tucked beside L / R toward center (or stacked above if narrow portrait) */
-    sel_cx = L->l_btn.cx + sh_hw + gap + pill_hw;
-    sel_cy = L->l_btn.cy;
-    if (sel_cx + pill_hw > center_x - u * 0.02f) {
-        sel_cx = L->l_btn.cx;
-        sel_cy = L->l_btn.cy - sh_hh - u * 0.018f * sc - pill_hh;
-        if (sel_cy - pill_hh < top_floor) sel_cy = top_floor + pill_hh;
-    }
-    sta_cx = L->r_btn.cx - sh_hw - gap - pill_hw;
-    sta_cy = L->r_btn.cy;
-    if (sta_cx - pill_hw < center_x + u * 0.02f) {
-        sta_cx = L->r_btn.cx;
-        sta_cy = L->r_btn.cy - sh_hh - u * 0.018f * sc - pill_hh;
-        if (sta_cy - pill_hh < top_floor) sta_cy = top_floor + pill_hh;
-    }
-    L->select_btn = (RectGeom){ sel_cx, sel_cy, pill_hw, pill_hh };
-    L->start_btn  = (RectGeom){ sta_cx, sta_cy, pill_hw, pill_hh };
+    /* Bottom row: L, SEL, PAD, FF, MENU, STA, R */
+    step = pill_w + gap;
+    L->l_btn      = (RectGeom){ start_x + 0.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->select_btn = (RectGeom){ start_x + 1.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->toggle_btn = (RectGeom){ start_x + 2.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->ff_btn     = (RectGeom){ start_x + 3.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->menu_btn   = (RectGeom){ start_x + 4.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->start_btn  = (RectGeom){ start_x + 5.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->r_btn      = (RectGeom){ start_x + 6.0f * step + pill_hw, row_cy, pill_hw, row_hh };
 }
 
 static int hit_rect(const RectGeom *r, float x, float y, float pad)
@@ -536,16 +545,16 @@ int host_touch_override_mouse_state(Uint32 *buttons, float *x, float *y)
     return 1;
 }
 
-void host_touch_get_insets(int out4[4])
+void host_touch_get_insets(int out5[5])
 {
     TouchLayout L;
     float sx_pix, sy_pix;
-    float left_x1, right_x0, top_y1, bot_y0;
+    float left_x1, right_x0, row_top, bot_y0;
 
-    if (out4 == NULL) {
+    if (out5 == NULL) {
         return;
     }
-    out4[0] = out4[1] = out4[2] = out4[3] = 0;
+    out5[0] = out5[1] = out5[2] = out5[3] = out5[4] = 0;
     if (host_imgui_is_open() || g_win_w <= 0.0f || g_win_h <= 0.0f) {
         return;
     }
@@ -553,29 +562,32 @@ void host_touch_get_insets(int out4[4])
     sx_pix = g_pix_w / g_win_w;
     sy_pix = g_pix_h / g_win_h;
 
-    top_y1 = L.menu_btn.cy + L.menu_btn.hh + 4.0f;
-    if (top_y1 > 0.0f) {
-        out4[2] = (int)ceilf(top_y1 * sy_pix);
+    /* Bottom-center control pill row height (PAD/FF/MENU remain visible even when touch_visible == 0) */
+    row_top = L.ff_btn.cy - L.ff_btn.hh - 4.0f;
+    if (L.wh - row_top > 0.0f) {
+        out5[4] = (int)ceilf((L.wh - row_top) * sy_pix);
     }
 
     if (!host_settings_get()->touch_visible) {
+        out5[3] = out5[4];
         return;
     }
 
-    left_x1 = fmaxf(L.dpad.cx + L.dpad.r,
-                    fmaxf(L.l_btn.cx + L.l_btn.hw, L.select_btn.cx + L.select_btn.hw)) + 6.0f;
-    right_x0 = fminf(L.face[3].cx - L.face[3].r,
-                     fminf(L.r_btn.cx - L.r_btn.hw, L.start_btn.cx - L.start_btn.hw)) - 6.0f;
+    left_x1 = L.dpad.cx + L.dpad.r + 6.0f;
+    right_x0 = L.face[3].cx - L.face[3].r - 6.0f;
     bot_y0 = fminf(L.dpad.cy - L.dpad.r, L.face[2].cy - L.face[2].r) - 6.0f;
+    if (row_top < bot_y0) {
+        bot_y0 = row_top;
+    }
 
     if (left_x1 > 0.0f) {
-        out4[0] = (int)ceilf(left_x1 * sx_pix);
+        out5[0] = (int)ceilf(left_x1 * sx_pix);
     }
     if (L.ww - right_x0 > 0.0f) {
-        out4[1] = (int)ceilf((L.ww - right_x0) * sx_pix);
+        out5[1] = (int)ceilf((L.ww - right_x0) * sx_pix);
     }
     if (L.wh - bot_y0 > 0.0f) {
-        out4[3] = (int)ceilf((L.wh - bot_y0) * sy_pix);
+        out5[3] = (int)ceilf((L.wh - bot_y0) * sy_pix);
     }
 }
 
@@ -939,6 +951,18 @@ static void draw_label(const char *s, float cx, float cy, float h, float t,
     }
 }
 
+static float fit_pill_label_h(const RectGeom *rc, const char *txt)
+{
+    size_t n = strlen(txt);
+    float h = rc->hh * 0.86f;
+    float max_h = (n > 0) ? (rc->hw * 1.50f) / ((float)n * 0.85f) : h;
+
+    if (h > rc->hw * 0.90f) {
+        h = rc->hw * 0.90f;
+    }
+    return h < max_h ? h : max_h;
+}
+
 static void build_geometry(const TouchLayout *L)
 {
     const PokebwSettings *cfg = host_settings_get();
@@ -952,11 +976,10 @@ static void build_geometry(const TouchLayout *L)
 
     g_vert_count = 0;
 
-    /* Always draw the small top-center PAD, FF, and MENU pills */
+    /* Always draw the bottom-center PAD, FF, and MENU pills */
     {
         float fa = cfg->touch_visible ? 0.30f : 0.18f;
         float ba = cfg->touch_visible ? 0.65f : 0.45f;
-        float th = L->toggle_btn.hh * 0.95f;
         int ff_on = cfg->fast_forward != 0;
         const char *ff_label = "FF";
 
@@ -969,24 +992,24 @@ static void build_geometry(const TouchLayout *L)
             }
         }
 
-        push_pill(&L->toggle_btn, L->toggle_btn.hh, thick * 0.85f,
+        push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.85f,
                   0.10f, 0.12f, 0.16f, fa, 0.78f, 0.84f, 0.94f, ba);
-        draw_label("PAD", L->toggle_btn.cx, L->toggle_btn.cy, th, thick * 0.9f,
+        draw_label("PAD", L->toggle_btn.cx, L->toggle_btn.cy, fit_pill_label_h(&L->toggle_btn, "PAD"), thick * 0.9f,
                    0.92f, 0.95f, 1.0f, cfg->touch_visible ? 0.85f : 0.55f);
 
-        push_pill(&L->ff_btn, L->ff_btn.hh, thick * 0.85f,
+        push_pill(&L->ff_btn, L->ff_btn.hh * 0.72f, thick * 0.85f,
                   ff_on ? 0.88f : 0.10f, ff_on ? 0.54f : 0.12f, ff_on ? 0.10f : 0.16f,
                   ff_on ? 0.78f : 0.30f,
                   ff_on ? 1.0f : 0.78f, ff_on ? 0.84f : 0.84f, ff_on ? 0.38f : 0.94f,
                   ff_on ? 0.96f : 0.65f);
-        draw_label(ff_label, L->ff_btn.cx, L->ff_btn.cy, th * 0.92f, thick * 0.88f,
+        draw_label(ff_label, L->ff_btn.cx, L->ff_btn.cy, fit_pill_label_h(&L->ff_btn, ff_label), thick * 0.88f,
                    0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.85f);
 
-        push_pill(&L->menu_btn, L->menu_btn.hh, thick * 0.85f,
+        push_pill(&L->menu_btn, L->menu_btn.hh * 0.72f, thick * 0.85f,
                   menu_open ? 0.28f : 0.10f, menu_open ? 0.50f : 0.12f, menu_open ? 0.80f : 0.16f,
                   menu_open ? 0.72f : 0.32f,
                   0.78f, 0.84f, 0.94f, menu_open ? 0.95f : 0.65f);
-        draw_label("MENU", L->menu_btn.cx, L->menu_btn.cy, th * 0.88f, thick * 0.85f,
+        draw_label("MENU", L->menu_btn.cx, L->menu_btn.cy, fit_pill_label_h(&L->menu_btn, "MENU"), thick * 0.85f,
                    0.92f, 0.95f, 1.0f, menu_open ? 0.98f : 0.85f);
     }
 
@@ -1074,11 +1097,11 @@ static void build_geometry(const TouchLayout *L)
         for (i = 0; i < 4; i++) {
             int pressed = (m & pills[i].bit) != 0;
             const RectGeom *rc = pills[i].rc;
-            push_pill(rc, rc->hh, thick,
+            push_pill(rc, rc->hh * 0.72f, thick,
                       pressed ? 0.35f : 0.12f, pressed ? 0.62f : 0.15f, pressed ? 0.95f : 0.20f,
                       (pressed ? 0.68f : 0.34f) * op,
                       0.78f, 0.85f, 0.96f, (pressed ? 0.95f : 0.56f) * op);
-            draw_label(pills[i].txt, rc->cx, rc->cy, rc->hh * 0.92f, thick,
+            draw_label(pills[i].txt, rc->cx, rc->cy, fit_pill_label_h(rc, pills[i].txt), thick,
                        0.94f, 0.96f, 1.0f, (pressed ? 0.98f : 0.78f) * op);
         }
     }

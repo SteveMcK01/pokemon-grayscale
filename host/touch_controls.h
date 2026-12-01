@@ -17,7 +17,7 @@ void host_touch_on_event(const SDL_Event *ev);
 int  host_touch_should_swallow_event(const SDL_Event *ev);
 int  host_touch_override_mouse_state(Uint32 *buttons, float *x, float *y);
 void host_touch_apply_keys(bool *keys, int numkeys);
-void host_touch_get_insets(int out4[4]);
+void host_touch_get_insets(int out5[5]);
 void host_touch_render(SDL_Window *window);
 void host_touch_gl_reset(void);
 
@@ -33,10 +33,10 @@ static inline int  host_touch_override_mouse_state(Uint32 *buttons, float *x, fl
     return 0;
 }
 static inline void host_touch_apply_keys(bool *keys, int numkeys) { (void)keys; (void)numkeys; }
-static inline void host_touch_get_insets(int out4[4])
+static inline void host_touch_get_insets(int out5[5])
 {
-    if (out4 != NULL) {
-        out4[0] = out4[1] = out4[2] = out4[3] = 0;
+    if (out5 != NULL) {
+        out5[0] = out5[1] = out5[2] = out5[3] = out5[4] = 0;
     }
 }
 static inline void host_touch_render(SDL_Window *window) { (void)window; }

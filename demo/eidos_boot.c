@@ -2757,7 +2757,7 @@ static void boot_frame(void *user)
         }
         audio_device = eidos_platform_audio_open(run->plat);
         t_ph = eidos_prof_begin();
-        if (audio_device && speed > 1) {
+        if (audio_device && speed > 1 && eidos_ui_quiet()) {
             boot_audio_fast(run);
         } else if (audio_device) {
             boot_audio_push(run);

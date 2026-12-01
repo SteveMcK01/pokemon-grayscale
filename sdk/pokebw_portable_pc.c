@@ -95,6 +95,18 @@ extern void ov021_FIELD_EVENT_CHECK_StopSoundAfterEvent(void *gameSystem, void *
 extern void *__real_ov021_FIELD_EVENT_CHECK_RunGrid(void *gameSystem, void *fieldMapArg);
 extern void *__real_ov021_FIELD_EVENT_CHECK_RunRail(void *gameSystem, void *fieldMapArg);
 
+static unsigned g_ui_pc_req = 0u;
+static unsigned g_ui_pc_ttl = 0u;
+
+void pokebw_portable_pc_request_open(int mode)
+{
+    if (mode < 0 || mode > 3) {
+        mode = 2; /* Organize Boxes */
+    }
+    g_ui_pc_req = (unsigned)(mode + 1);
+    g_ui_pc_ttl = 90u;
+}
+
 static void report_pc_result(int status)
 {
 #if defined(__wasm__)
@@ -191,6 +203,7 @@ static int pc_guardrails_ok(void *gameSystem, void *fieldMap, void **outGd, void
 static void *pokebw_try_open_pc(void *gameSystem, void *fieldMap, int is_rail)
 {
     unsigned req = poll_pc_request();
+    int from_ui = 0;
     void *gd = NULL;
     void *party = NULL;
     void *saveControl;
@@ -199,23 +212,44 @@ static void *pokebw_try_open_pc(void *gameSystem, void *fieldMap, int is_rail)
     void *ev;
     int mode;
 
+    if (req == 0u && g_ui_pc_req != 0u) {
+        req = g_ui_pc_req;
+        from_ui = 1;
+    }
     if (req == 0u) {
         return NULL;
     }
     if (!pc_guardrails_ok(gameSystem, fieldMap, &gd, &party)) {
-        report_pc_result(-1);
+        if (from_ui) {
+            if (g_ui_pc_ttl > 0u) {
+                g_ui_pc_ttl--;
+            }
+            if (g_ui_pc_ttl == 0u) {
+                g_ui_pc_req = 0u;
+            }
+        } else {
+            report_pc_result(-1);
+        }
         return NULL;
+    }
+    if (from_ui) {
+        g_ui_pc_req = 0u;
+        g_ui_pc_ttl = 0u;
     }
 
     saveControl = GAME_DATA_GetSaveControl(gd);
     if (saveControl == NULL) {
-        report_pc_result(-1);
+        if (!from_ui) {
+            report_pc_result(-1);
+        }
         return NULL;
     }
 
     boxp = (struct PokebwBoxParam *)GFL_HEAP_Alloc(4u, (uint32_t)sizeof(*boxp), 1, "pokebw_pc", 0u);
     if (boxp == NULL) {
-        report_pc_result(-1);
+        if (!from_ui) {
+            report_pc_result(-1);
+        }
         return NULL;
     }
 
@@ -264,7 +298,9 @@ static void *pokebw_try_open_pc(void *gameSystem, void *fieldMap, int is_rail)
      */
     ev = FIELD_STATUS_CreateSubProcCallbackEvent(
         gameSystem, fieldMap, 170u, bw_dsref_ov021_d_021EF78C, boxp, NULL, boxp);
-    report_pc_result(ev != NULL ? 1 : -1);
+    if (!from_ui) {
+        report_pc_result(ev != NULL ? 1 : -1);
+    }
     return ev;
 }
 

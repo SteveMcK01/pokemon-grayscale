@@ -236,6 +236,8 @@ const EidosUiFrame *eidos_ui_frame_in(void);
 /* Virtual touch controller insets for the current frame, in canvas pixels
  * (0 on desktop or when the virtual gamepad is hidden / settings open). */
 void eidos_ui_touch_insets(int *l, int *r, int *t, int *b);
+/* Bottom-center control pill row height (L/SEL/PAD/FF/MENU/STA/R), in canvas px. */
+int  eidos_ui_touch_bottom_row(void);
 
 /* The name of the scene the last frame detected ("fallback" when none
  * matched), for logs and tests. */

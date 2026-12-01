@@ -50,8 +50,8 @@ static const EidosUiRecipe *g_last;
 
 /* This frame's mouse, in canvas pixels. */
 static int g_mx = -1, g_my = -1, g_down, g_pressed, g_released, g_wheel;
-/* Virtual touch overlay insets in canvas pixels (l, r, t, b). */
-static int g_pad_l, g_pad_r, g_pad_t, g_pad_b;
+/* Virtual touch overlay insets in canvas pixels (l, r, t, b, row_b). */
+static int g_pad_l, g_pad_r, g_pad_t, g_pad_b, g_pad_row_b;
 static int g_touch_dev = -1;
 /* The mouse highlights only while it is the device in use: it moved,
  * clicked or scrolled since the last key.  A key hands the highlight back
@@ -3552,11 +3552,16 @@ void eidos_ui_touch_insets(int *l, int *r, int *t, int *b)
     if (b != NULL) *b = g_pad_b;
 }
 
+int eidos_ui_touch_bottom_row(void)
+{
+    return g_pad_row_b;
+}
+
 /* What the system covers on each side, in canvas pixels (rounded up, so
  * nothing to read or touch reaches under it). */
 static void set_safe(const EidosUiFrame *in)
 {
-    int raw[4] = { 0, 0, 0, 0 };
+    int raw[5] = { 0, 0, 0, 0, 0 };
 
 #if defined(__wasm__)
     bw_host_touch_insets(raw);
@@ -3565,6 +3570,7 @@ static void set_safe(const EidosUiFrame *in)
     g_pad_r = raw[1] > 0 ? (raw[1] + g_k - 1) / g_k : 0;
     g_pad_t = raw[2] > 0 ? (raw[2] + g_k - 1) / g_k : 0;
     g_pad_b = raw[3] > 0 ? (raw[3] + g_k - 1) / g_k : 0;
+    g_pad_row_b = raw[4] > 0 ? (raw[4] + g_k - 1) / g_k : 0;
 
     g_ctx.safe_l = in->safe_l > 0 ? (in->safe_l + g_k - 1) / g_k : 0;
     g_ctx.safe_t = in->safe_t > 0 ? (in->safe_t + g_k - 1) / g_k : 0;

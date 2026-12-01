@@ -163,7 +163,7 @@ void w2c_eidos_sort_request_result(struct w2c_eidos *e, u32 status, u32 count)
 
 void w2c_eidos_touch_insets(struct w2c_eidos *e, u32 out_ptr)
 {
-    int vals[4];
+    int vals[5];
 
     (void)e;
     host_touch_get_insets(vals);

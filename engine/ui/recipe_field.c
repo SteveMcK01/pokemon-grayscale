@@ -53,6 +53,9 @@
 #include "textbox.h"
 #include "item_show.h"
 #include "ui_lang.h"
+#include "pokebw_settings_ids.h"
+
+extern void pokebw_portable_pc_request_open(int mode) __attribute__((weak));
 #include "overlay.h"
 
 #define WEAK __attribute__((weak))
@@ -377,7 +380,50 @@ typedef struct MenuIcon {
     int lit;                        /* taken while its button was lit       */
 } MenuIcon;
 
-static MenuIcon g_icons[8];         /* by button id                         */
+static MenuIcon g_icons[8];         /* by button id (1..6 game, 7 PC Box)    */
+
+static void init_pc_icon(MenuIcon *ic)
+{
+    int x, y;
+    const int w = 22, h = 18;
+
+    if (ic->ok) {
+        return;
+    }
+    ic->w = w;
+    ic->h = h;
+    memset(ic->px, 0, sizeof(ic->px));
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            u8 *p = ic->px + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            /* Monitor body (y 0..12, x 1..20) + stand (y 13..17) */
+            if (y <= 12 && x >= 1 && x <= 20) {
+                int border = (y == 0 || y == 12 || x == 1 || x == 20);
+                int screen = (y >= 2 && y <= 10 && x >= 3 && x <= 18);
+                if (border) {
+                    p[0] = 0x1Au; p[1] = 0x22u; p[2] = 0x30u; p[3] = 0xFFu;
+                } else if (screen) {
+                    int glint = (x - y == 4 || x - y == 5) && y <= 6;
+                    p[0] = glint ? 0xB8u : 0x36u;
+                    p[1] = glint ? 0xF4u : (u8)(0x98u + (u32)(10 - y) * 5u);
+                    p[2] = glint ? 0xFFu : 0xEAu;
+                    p[3] = 0xFFu;
+                } else {
+                    p[0] = 0x4Cu; p[1] = 0x58u; p[2] = 0x6Cu; p[3] = 0xFFu;
+                }
+                if (y == 11 && x >= 17 && x <= 18) {
+                    p[0] = 0x38u; p[1] = 0xE8u; p[2] = 0x84u; p[3] = 0xFFu;
+                }
+            } else if ((y >= 13 && y <= 14 && x >= 9 && x <= 12) ||
+                       (y >= 15 && y <= 16 && x >= 6 && x <= 15)) {
+                p[0] = 0x7Eu; p[1] = 0x8Cu; p[2] = 0xA2u; p[3] = 0xFFu;
+            } else if (y == 17 && x >= 6 && x <= 15) {
+                p[0] = 0x20u; p[1] = 0x28u; p[2] = 0x36u; p[3] = 0xFFu;
+            }
+        }
+    }
+    ic->ok = 1;
+}
 
 /* The button's picture: the game draws it as sprites over the button's
  * plate (a BG), so the bottom screen's OBJ layer alone (objs, from
@@ -649,6 +695,7 @@ static int g_menu_shown;            /* its panels are on show                */
 static u32 g_menu_last_frame;       /* the last frame it ran                 */
 static int g_menu_closing;          /* closing to the field (not to an app)  */
 static int g_scrim;
+static int g_menu_pc_sel;           /* virtual cursor on PC BOX (slot 7)     */
 static u32 g_menu_back_frame;       /* the frame the menu came back from an app */
 #define MENU_BACK_HOLD 20u                 /* the world's dimming behind it, 0..90  */
 
@@ -658,9 +705,10 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
 {
     int cw = c->canvas->w, ch = c->canvas->h, i, gap = 4;
     int pl = 0, pr = 0, pt = 0, pb = 0;
+    int row_b = eidos_ui_touch_bottom_row();
     int colw = clampi(cw * 30 / 100, 118, 168), colx = cw - colw - 8;
     int top_pad = 8;
-    int avail, bh, top;
+    int avail, bh, top, bot_clr;
     const UiThemeOps *t = ui_theme_active();
 
     eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
@@ -676,8 +724,9 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
         }
     }
     avail = ch - ui_bar_h(c) - top_pad - 8;
-    if (pb > 0 && (cw - pl - pr < 250)) {
-        int pad_avail = (ch - pb - 26) - top_pad - 4;
+    bot_clr = (cw - pl - pr < 250) ? (pb > row_b ? pb : row_b) : row_b;
+    if (bot_clr > 0) {
+        int pad_avail = (ch - bot_clr - 4) - top_pad;
         if (pad_avail >= 120 && pad_avail < avail) {
             avail = pad_avail;
         }
@@ -691,11 +740,11 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
     memset(l, 0, sizeof(*l));
     l->w = cw;
     l->h = ch - ui_bar_h(c);
-    if (pb > 0 && ch - pb - 4 < l->h) {
-        l->h = ch - pb - 4;
+    if (bot_clr > 0 && ch - bot_clr - 4 < l->h) {
+        l->h = ch - bot_clr - 4;
     }
     l->n = n;
-    for (i = 0; i < n && i < 6; i++) {
+    for (i = 0; i < n && i < 7; i++) {
         l->slot[i] = slot_of[i];
         l->btn[i].x = colx;
         l->btn[i].y = top + i * (bh + gap);
@@ -745,10 +794,10 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     int cw = c->canvas->w, ch = c->canvas->h;
     u8 *menu;
     int layout, ready, i, n = 0, sel = -1, hover_any = 0;
-    int slot_of[6], btn_of[6];
-    char label[6][40];
+    int slot_of[7], btn_of[7];
+    char label[7][40];
     PartyLine party[6];
-    int np;
+    int np, has_pc = 0;
     int colw, colx, bh, gap = 4, avail, top;
     int px, py, pw;
     int click_slot = -1, click_party = -1, in_panel = 0, hint = -1;
@@ -799,6 +848,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         }
         if (st >= 4) {
             g_menu_shown = 0;
+            g_menu_pc_sel = 0;
             if (g_menu_closing) {
                 /* back to the field: the menu fades out at once, the
                  * dimming with it; the next opening eases in again */
@@ -839,6 +889,8 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         ui_fill(c, 0, 0, cw, ch, 0x000008u, g_scrim);
     }
 
+    np = read_party(&f, party, 6);
+
     /* Which slots hold a button, and which one the game's cursor is on. */
     for (i = 0; i < 6; i++) {
         const u8 *it = menu + 0x34 + (size_t)i * 0x1C;
@@ -850,12 +902,25 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             n++;
         }
     }
+    if (n < 7 && np > 0 && eidos_ui_try_state() == 0 &&
+        pokebw_portable_pc_request_open != NULL &&
+        bw_pokebw_setting(POKEBW_SET_PORTABLE_PC) != 0) {
+        slot_of[n] = 7;
+        btn_of[n] = 7;
+        n++;
+        has_pc = 1;
+        init_pc_icon(&g_icons[7]);
+    }
+    if (!has_pc) {
+        g_menu_pc_sel = 0;
+    }
     /* The menu opens on the entry used last (the first one, POKEMON, when
      * there is none yet), its cursor shown. */
     if (ready && n > 0 && !g_menu_primed) {
         int want = slot_of[0];
 
         g_menu_primed = 1;
+        g_menu_pc_sel = 0;
         for (i = 0; i < n; i++) {
             if (slot_of[i] == g_menu_last_slot) {
                 want = g_menu_last_slot;
@@ -868,10 +933,20 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
     /* the cursor's slot from cursorCol / cursorRow, which a move (the
      * game's or ours) sets at once; selectedItem follows a frame later */
-    if (rd32(menu + 0x2C) != 0 && menu[0x1E] + 2 * menu[0x1F] < 6) {
+    if (g_menu_pc_sel) {
+        sel = 7;
+    } else if (rd32(menu + 0x2C) != 0 && menu[0x1E] + 2 * menu[0x1F] < 6) {
         sel = menu[0x1E] + 2 * menu[0x1F];
         if (g_menu_primed) {
             g_menu_last_slot = sel;
+        }
+    }
+    /* When PC BOX is focused, intercept A so it triggers Portable PC rather than the underlying slot. */
+    if (ready && g_menu_pc_sel) {
+        u32 ka = eidos_ui_keys_pressed();
+        eidos_ui_take_keys(BW_KEY_A);
+        if (ka & BW_KEY_A) {
+            click_slot = 7;
         }
     }
     /* The keys follow the column the buttons are drawn in: up and down go
@@ -886,7 +961,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
         eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT);
         if (dx != 0 || dy != 0) {
-            int at = menu[0x1E] + 2 * menu[0x1F], pos = -1, best = -1, cost = 0;
+            int at = g_menu_pc_sel ? 7 : (menu[0x1E] + 2 * menu[0x1F]), pos = -1, best = -1, cost = 0;
 
             menu_places(c, n, slot_of, 0, &fl);
             for (i = 0; i < n; i++) {
@@ -913,12 +988,19 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 }
             }
             if (best >= 0) {
-                menu[0x1E] = (u8)(slot_of[best] & 1);
-                menu[0x1F] = (u8)(slot_of[best] >> 1);
-                wr32(menu + 0x24, 1);                  /* cursorDirty      */
-                wr32(menu + 0x2C, 1);                  /* keyCursorActive  */
-                eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
-                sel = slot_of[best];
+                if (slot_of[best] == 7) {
+                    g_menu_pc_sel = 1;
+                    eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
+                    sel = 7;
+                } else {
+                    g_menu_pc_sel = 0;
+                    menu[0x1E] = (u8)(slot_of[best] & 1);
+                    menu[0x1F] = (u8)(slot_of[best] >> 1);
+                    wr32(menu + 0x24, 1);                  /* cursorDirty      */
+                    wr32(menu + 0x2C, 1);                  /* keyCursorActive  */
+                    eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
+                    sel = slot_of[best];
+                }
             }
         }
     } else if (ready && n > 0) {
@@ -930,7 +1012,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
             /* from the game's cursor slot, shown or not (the first key
              * moves at once instead of only showing the cursor) */
-            int at = menu[0x1E] + 2 * menu[0x1F];
+            int at = g_menu_pc_sel ? 7 : (menu[0x1E] + 2 * menu[0x1F]);
 
             for (i = 0; i < n; i++) {
                 if (slot_of[i] == at) {
@@ -939,15 +1021,22 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
             to = pos < 0 ? 0 : pos + ((k & BW_KEY_UP) ? -1 : 1);
             if (to >= 0 && to < n && to != pos) {
-                /* FieldMenu.cursorCol / cursorRow: slot = col + 2 * row
-                 * (FIELD_MENU_GetSlotIndex); FIELD_MENU_UpdateSelection
-                 * picks selectedItem from them on the game's next frame */
-                menu[0x1E] = (u8)(slot_of[to] & 1);
-                menu[0x1F] = (u8)(slot_of[to] >> 1);
-                wr32(menu + 0x24, 1);                  /* cursorDirty      */
-                wr32(menu + 0x2C, 1);                  /* keyCursorActive  */
-                eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
-                sel = slot_of[to];
+                if (slot_of[to] == 7) {
+                    g_menu_pc_sel = 1;
+                    eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
+                    sel = 7;
+                } else {
+                    /* FieldMenu.cursorCol / cursorRow: slot = col + 2 * row
+                     * (FIELD_MENU_GetSlotIndex); FIELD_MENU_UpdateSelection
+                     * picks selectedItem from them on the game's next frame */
+                    g_menu_pc_sel = 0;
+                    menu[0x1E] = (u8)(slot_of[to] & 1);
+                    menu[0x1F] = (u8)(slot_of[to] >> 1);
+                    wr32(menu + 0x24, 1);                  /* cursorDirty      */
+                    wr32(menu + 0x2C, 1);                  /* keyCursorActive  */
+                    eidos_ui_sound(0x548);  /* SE_FIELD_MENU_MOVE */
+                    sel = slot_of[to];
+                }
             }
         }
     }
@@ -957,7 +1046,9 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         static const u8 msg_of[7] = { 7, 2, 1, 3, 4, 5, 6 };
 
         label[i][0] = '\0';
-        if (btn_of[i] == 4) {
+        if (btn_of[i] == 7) {
+            snprintf(label[i], 40, "PC BOX");
+        } else if (btn_of[i] == 4) {
             u8 *ms = rdp(menu + 0x18);
 
             if (ms != NULL && MYSTATUS_GetName != NULL) {
@@ -970,7 +1061,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             static const char *const dflt[7] = { "", "POKeMON", "POKeDEX", "BAG", "",
                                                  "SAVE", "OPTIONS" };
 
-            snprintf(label[i], 40, "%s", dflt[btn_of[i]]);
+            snprintf(label[i], 40, "%s", dflt[btn_of[i] < 7 ? btn_of[i] : 0]);
         }
     }
     /* The icons: taken from the game's sprites once the menu has settled;
@@ -985,6 +1076,9 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         for (i = 0; i < n; i++) {
             const MenuIcon *ic = &g_icons[btn_of[i]];
 
+            if (slot_of[i] >= 6) {
+                continue;
+            }
             if (!ic->ok || (ic->lit && slot_of[i] != sel)) {
                 need = 1;
             }
@@ -998,6 +1092,9 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             int s = slot_of[i];
             MenuIcon *ic = &g_icons[btn_of[i]];
 
+            if (s >= 6) {
+                continue;
+            }
             if (!ic->ok || (ic->lit && s != sel)) {
                 icon_grab(ic, in->objs_rgba[1], k_slot_x[s] + 2, k_slot_y[s] + 2);
                 ic->lit = s == sel;
@@ -1029,7 +1126,6 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
 
     /* Layout. */
-    np = read_party(&f, party, 6);
     menu_places(c, n, slot_of, np, &fl);
     colw = n > 0 ? fl.btn[0].w : clampi(cw * 30 / 100, 118, 168);
     colx = n > 0 ? fl.btn[0].x : (cw - colw - 8);
@@ -1122,12 +1218,17 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         st = eidos_ui_hit(r);
         if (st & EIDOS_UI_HOVER) {
             state = 2;
-            if (ready && slot_of[i] != menu[0x1E] + 2 * menu[0x1F]) {
-                /* the game's cursor follows the mouse, so a key goes on
-                 * from the button the mouse was on */
-                menu[0x1E] = (u8)(slot_of[i] & 1);
-                menu[0x1F] = (u8)(slot_of[i] >> 1);
-                wr32(menu + 0x24, 1);              /* cursorDirty      */
+            if (slot_of[i] == 7) {
+                g_menu_pc_sel = 1;
+            } else if (ready) {
+                g_menu_pc_sel = 0;
+                if (slot_of[i] != menu[0x1E] + 2 * menu[0x1F]) {
+                    /* the game's cursor follows the mouse, so a key goes on
+                     * from the button the mouse was on */
+                    menu[0x1E] = (u8)(slot_of[i] & 1);
+                    menu[0x1F] = (u8)(slot_of[i] >> 1);
+                    wr32(menu + 0x24, 1);              /* cursorDirty      */
+                }
             }
         }
         if (st & EIDOS_UI_CLICK) {
@@ -1235,7 +1336,15 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
         }
     }
-    if (click_slot >= 0 && ready) {
+    if (click_slot == 7 && ready) {
+        eidos_ui_sound(0x547);
+        if (pokebw_portable_pc_request_open != NULL) {
+            pokebw_portable_pc_request_open(2); /* Organize Boxes */
+        }
+        g_menu_pc_sel = 0;
+        click_slot = 6; /* close X-Menu; RunGrid/RunRail opens BoxApp next frame */
+    }
+    if (click_slot >= 0 && click_slot <= 6 && ready) {
         eidos_ui_tap(k_slot_cx[click_slot], k_slot_cy[click_slot], 3);
     }
 }
@@ -1247,6 +1356,7 @@ static void menu_reset(void)
     g_menu_primed = 0;
     g_menu_shown = 0;
     g_menu_closing = 0;
+    g_menu_pc_sel = 0;
     g_scrim = 0;
 }
 

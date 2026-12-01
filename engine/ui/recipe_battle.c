@@ -1723,13 +1723,14 @@ static void battle_place(EidosUiCtx *c, const Shell *s, UiBattleLayout *l, int w
     }
     {
         int pl = 0, pr = 0, pt = 0, pb = 0;
+        int row_b = eidos_ui_touch_bottom_row();
 
         eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
-        if (pl > 0 || pr > 0 || pt > 0 || pb > 0) {
+        if (pl > 0 || pr > 0 || pt > 0 || pb > 0 || row_b > 0) {
             int left = pl + 4;
             int right = l->w - pr - 4;
             int mid_w = right - left;
-            int safe_bot = pb > 0 ? l->h - pb - 4 : l->h - 17 - 4;
+            int safe_bot = pb > 0 ? l->h - pb - 4 : (row_b > 0 ? l->h - row_b - 4 : l->h - 17 - 4);
             int row_layout = (abs(l->cmd[0].y - l->cmd[2].y) < 4);
             int max_foe_y;
 
@@ -1856,20 +1857,53 @@ static void battle_place(EidosUiCtx *c, const Shell *s, UiBattleLayout *l, int w
                         l->own_balls_x += own_dx;
                     }
                 }
+                /* Also ensure bottom center battle elements clear the 7-pill row */
+                if (row_b > 0) {
+                    int bot_limit = l->h - row_b - 4;
+                    int bot_elem = l->msg.y + l->msg.h;
+                    int min_y = l->msg.y;
+                    int dy;
+
+                    for (i = 0; i < 4; i++) {
+                        if (l->cmd[i].y + l->cmd[i].h > bot_elem) bot_elem = l->cmd[i].y + l->cmd[i].h;
+                        if (l->move[i].y + l->move[i].h > bot_elem) bot_elem = l->move[i].y + l->move[i].h;
+                        if (l->cmd[i].y < min_y) min_y = l->cmd[i].y;
+                        if (l->move[i].y < min_y) min_y = l->move[i].y;
+                    }
+                    for (i = 0; i < l->n_own && i < 3; i++) {
+                        if (l->own[i].y + l->own[i].h > bot_elem) bot_elem = l->own[i].y + l->own[i].h;
+                        if (l->own[i].y < min_y) min_y = l->own[i].y;
+                    }
+                    if (bot_elem > bot_limit) {
+                        dy = bot_elem - bot_limit;
+                        if (min_y - dy < max_foe_y) {
+                            dy = min_y - max_foe_y;
+                            if (dy < 0) dy = 0;
+                        }
+                        if (dy > 0) {
+                            for (i = 0; i < 4; i++) {
+                                l->cmd[i].y -= dy;
+                                l->move[i].y -= dy;
+                            }
+                            l->msg.y -= dy;
+                            l->info_y -= dy;
+                            for (i = 0; i < l->n_own && i < 3; i++) {
+                                l->own[i].y -= dy;
+                            }
+                            l->own_balls_y -= dy;
+                        }
+                    }
+                }
             } else {
                 /* Narrow / Square unfolded screen (mid_w < 236): lift interactive
-                 * battle controls vertically above the virtual gamepad zone. */
+                 * battle controls vertically above the virtual gamepad + pill row. */
                 int bot_elem = l->msg.y + l->msg.h;
                 int dy = 0;
-                int shoulder_bot = safe_bot - 26;
-                int cmd_bot = 0;
                 int min_y = l->msg.y;
 
                 for (i = 0; i < 4; i++) {
                     if (l->cmd[i].y + l->cmd[i].h > bot_elem) bot_elem = l->cmd[i].y + l->cmd[i].h;
                     if (l->move[i].y + l->move[i].h > bot_elem) bot_elem = l->move[i].y + l->move[i].h;
-                    if (l->cmd[i].y + l->cmd[i].h > cmd_bot) cmd_bot = l->cmd[i].y + l->cmd[i].h;
-                    if (l->move[i].y + l->move[i].h > cmd_bot) cmd_bot = l->move[i].y + l->move[i].h;
                     if (l->cmd[i].y < min_y) min_y = l->cmd[i].y;
                     if (l->move[i].y < min_y) min_y = l->move[i].y;
                 }
@@ -1879,9 +1913,6 @@ static void battle_place(EidosUiCtx *c, const Shell *s, UiBattleLayout *l, int w
                 }
                 if (bot_elem > safe_bot) {
                     dy = bot_elem - safe_bot;
-                }
-                if (what != UI_BATTLE_MESSAGE && cmd_bot - dy > shoulder_bot) {
-                    dy = cmd_bot - shoulder_bot;
                 }
                 if (min_y - dy < max_foe_y) {
                     dy = min_y - max_foe_y;
@@ -2657,17 +2688,20 @@ static void draw_ball_carousel(EidosUiCtx *c, const Bt *b, const UiBattleLayout 
     }
     {
         int pl = 0, pr = 0, pt = 0, pb = 0;
+        int row_b = eidos_ui_touch_bottom_row();
+        int bot_inset = pb > row_b ? pb : row_b;
 
         eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
-        if (pl > 0 || pr > 0 || pt > 0 || pb > 0) {
+        bot_inset = pb > row_b ? pb : row_b;
+        if (pl > 0 || pr > 0 || pt > 0 || bot_inset > 0) {
             if (l->w - pl - pr >= 236) {
                 int left = pl + 4, right = l->w - pr - 4;
                 if (bw > right - left) bw = right - left;
                 if (bx < left) bx = left;
                 if (bx + bw > right) bx = right - bw;
             }
-            if (pb > 0 && by + bh > l->h - pb - 4) {
-                by = l->h - pb - 4 - bh;
+            if (bot_inset > 0 && by + bh > l->h - bot_inset - 4) {
+                by = l->h - bot_inset - 4 - bh;
             }
             if (pt > 0 && by < pt + 2) {
                 by = pt + 2;

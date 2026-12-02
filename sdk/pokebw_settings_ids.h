@@ -47,6 +47,7 @@ enum {
     POKEBW_SET_PLAYER_SPRITE_PACK = 55, /* 0=Vanilla, 1=Custom v3 (Built-in), 2=Custom v2 (Built-in), 3+=User Pack */
     POKEBW_SET_SKATEBOARD_MODE    = 56, /* 0=Bicycle, 1=Skateboard */
     POKEBW_SET_OW_SPRITE_PACK     = 57, /* 0=HGSS/DS (Default), 1=Mystery Dungeon (PMD), 2=Gen 8 Box (PokeSprite), 3=Gen 5 ROM Icons, 4+=User .bwsp Pack */
+    POKEBW_SET_OW_SPRITE_PACK_GEN = 58, /* Monotonic generation counter bumped on pack change/re-import/rescan */
 };
 
 /* Mirror of engine/platform/settings.h EIDOS_OPT_* IDs exposed to ImGui. */

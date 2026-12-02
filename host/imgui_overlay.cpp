@@ -2713,6 +2713,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                             ImGui::SameLine();
                             if (ImGui::SmallButton("Rescan OW Packs")) {
                                 host_ow_packs_refresh();
+                                host_ow_pack_bump_gen();
                             }
                             const char *imp_st = host_ow_pack_import_status();
                             if (imp_st != NULL && imp_st[0] != '\0') {

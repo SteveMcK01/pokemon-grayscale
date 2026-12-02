@@ -110,6 +110,7 @@ static uint32_t g_ow_member_base = 0u;
 static struct PokebwMmdlObjCodeParam g_tmpl;
 static uint8_t  g_tmpl_tex_by_size[3] = { 21u, 12u, 30u };
 static int      g_applied_pack_mode = -1;
+static int      g_applied_pack_gen = -1;
 static char     g_applied_user_path[1024] = "";
 
 /* Fast lookup for normal/shiny base forms (1..649). */
@@ -771,6 +772,7 @@ static void load_active_pack_into_vfs(int pack_mode, const char *user_path)
 
     bw_vfs_flush_path("a/0/4/9");
     g_applied_pack_mode = pack_mode;
+    g_applied_pack_gen = bw_pokebw_setting(POKEBW_SET_OW_SPRITE_PACK_GEN);
     snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s",
              user_path != NULL ? user_path : "");
     fprintf(stderr,
@@ -858,9 +860,14 @@ int pokebw_ow_sprites_needs_reload(void)
 {
     char user_path[1024];
     int mode;
+    int gen;
 
     if (g_registered <= 0) {
         return 0;
+    }
+    gen = bw_pokebw_setting(POKEBW_SET_OW_SPRITE_PACK_GEN);
+    if (gen != g_applied_pack_gen) {
+        return 1;
     }
     mode = query_active_ow_pack(user_path, (unsigned)sizeof(user_path));
     if (mode != g_applied_pack_mode) {

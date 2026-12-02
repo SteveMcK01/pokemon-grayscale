@@ -51,6 +51,7 @@ static char g_ow_packs_dir[1088] = "saves/ow_sprites";
 static char g_ow_user_packs[32][64];
 static int  g_ow_user_pack_count = 0;
 static int  g_ow_user_packs_scanned = 0;
+static volatile int g_ow_pack_gen = 1;
 static char g_ow_import_status[256] = "";
 static int  g_ow_import_busy = 0;
 static int g_save_dir_dirty = 0;
@@ -336,6 +337,7 @@ int host_settings_get_by_id(int id)
         }
         return 4;
     }
+    case POKEBW_SET_OW_SPRITE_PACK_GEN:   return (int)g_ow_pack_gen;
     default:                              return 0;
     }
 }
@@ -1398,6 +1400,11 @@ int host_ow_pack_active_path(char *out, unsigned n)
     return kind;
 }
 
+void host_ow_pack_bump_gen(void)
+{
+    g_ow_pack_gen++;
+}
+
 void host_ow_pack_set(const char *name)
 {
     PokebwSettings *s = host_settings_get();
@@ -1407,6 +1414,7 @@ void host_ow_pack_set(const char *name)
         snprintf(s->ow_sprite_pack, sizeof(s->ow_sprite_pack), "%s", name);
     }
     (void)host_settings_save();
+    host_ow_pack_bump_gen();
 }
 
 const char *host_ow_pack_import_status(void)

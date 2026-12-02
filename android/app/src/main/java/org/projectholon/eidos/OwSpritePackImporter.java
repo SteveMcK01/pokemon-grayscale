@@ -65,7 +65,12 @@ public final class OwSpritePackImporter {
     };
 
     private static final Pattern POKEMMO_NAME_RE = Pattern.compile(
-        "^(\\d{1,4})-([bmf]|both|male|female)-([ns])(?:-(\\d{1,2}))?$",
+        "^(\\d{1,4})-([bmf]|both|male|female)-([ns])(?:-(\\d{1,2})?)?$",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern POKEMMO_UNDERSCORE_NAME_RE = Pattern.compile(
+        "^(\\d{1,4})_(\\d{1,2})-([bmf]|both|male|female)-([ns])$",
         Pattern.CASE_INSENSITIVE
     );
 
@@ -917,7 +922,7 @@ public final class OwSpritePackImporter {
             }
         }
 
-        // 1. PokeMMO naming: <id>-<gender>-<shiny>[-<form>] (e.g., 25-b-n, 386-b-s-1)
+        // 1. PokeMMO naming: <id>-<gender>-<shiny>[-<form>] (e.g., 25-b-n, 386-b-s-1, 112-b-n-)
         Matcher pm = POKEMMO_NAME_RE.matcher(stem);
         if (pm.matches()) {
             int sp = parseIntSafe(pm.group(1), 0);
@@ -927,12 +932,33 @@ public final class OwSpritePackImporter {
             String g = pm.group(2).toLowerCase(Locale.US);
             String sh = pm.group(3).toLowerCase(Locale.US);
             String fmStr = pm.group(4);
-            int form = (fmStr != null) ? parseIntSafe(fmStr, 0) : 0;
+            int form = (fmStr != null && !fmStr.isEmpty()) ? parseIntSafe(fmStr, 0) : 0;
             if (form < 0 || form >= 32) {
                 return null;
             }
             int shiny = (dirShiny || "s".equals(sh)) ? 1 : 0;
             int priority = g.startsWith("b") ? 5 : (g.startsWith("m") ? 4 : 2);
+            return new ParsedSpriteKey(sp, form, shiny, priority);
+        }
+
+        // 1b. PokeMMO underscore-form naming quirk (e.g., 422_1-b-n, 422_2-b-n, 451_1-b-n)
+        Matcher pum = POKEMMO_UNDERSCORE_NAME_RE.matcher(stem);
+        if (pum.matches()) {
+            int sp = parseIntSafe(pum.group(1), 0);
+            if (sp < 1 || sp > MAX_SPECIES) {
+                return null;
+            }
+            int rawForm = parseIntSafe(pum.group(2), 0);
+            int form = (sp == 422 || sp == 423 || (sp >= 451 && sp <= 455))
+                ? Math.max(0, rawForm - 1)
+                : rawForm;
+            if (form < 0 || form >= 32) {
+                return null;
+            }
+            String g = pum.group(3).toLowerCase(Locale.US);
+            String sh = pum.group(4).toLowerCase(Locale.US);
+            int shiny = (dirShiny || "s".equals(sh)) ? 1 : 0;
+            int priority = g.startsWith("b") ? 3 : (g.startsWith("m") ? 2 : 1);
             return new ParsedSpriteKey(sp, form, shiny, priority);
         }
 

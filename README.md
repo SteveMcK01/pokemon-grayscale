@@ -80,16 +80,16 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
   - Styled after the classic Kanto Pokédex hardware: crimson outer shell, right-side cylindrical hinge chrome, glowing blue camera lens, Red/Yellow/Green status LEDs, and silver-framed dark charcoal-teal LCD display.
   - Switch live at any time via **Overlay UI Theme** in the **Display & Audio** tab (`host/pokebw_settings.{h,c}`, `host/imgui_overlay.cpp`).
 - **GLES 3.0 Virtual DS Controller (`host/touch_controls.c`):**
-  - Multi-touch D-Pad, `A/B/X/Y`, `L/R`, `SEL`, `STA`, `PAD` (visibility toggle with status LED), `FF` (Fast-Forward), and `DEX` / `MENU` pill.
+  - Multi-touch D-Pad, `A/B/X/Y`, `L/R`, `SEL`, `STA`, `PAD` (visibility toggle with status LED), `PIP` (hide/show top-left PiP HUD with Day Care Egg alert LED), `FF` (Fast-Forward), and `DEX` / `MENU` pill.
   - In **Gen 1 Pokedex** mode, renders a crimson D-pad dish with recessed thumb dimple, subtle color-coded Poké Ball split-ring face buttons, and a crimson `DEX` menu pill with a glowing cyan lens.
   - Supports **simultaneous stylus touch** alongside held controller buttons and feeds live `touch_insets` to `eidos` so One-Screen Battle and X-Menu UI elements automatically dodge the virtual buttons.
 - **Hideable Top-Left 3-Screen PiP HUD (`host/imgui_overlay.cpp`):**
-  - Collapsible into a compact `DEX:` pill (turns gold on Day Care egg alerts) or expanded (`60%–180%` scale) with zero-bleed touch capture (`FINGER_ROLE_PIP`), cycling live between:
+  - Toggled cleanly from the bottom-row `PIP` button (so nothing obstructs top-left gameplay when hidden) and resizable (`60%–180%` scale) with zero-bleed touch capture (`FINGER_ROLE_PIP`), cycling live between:
     1. **Route Tracker:** Active zone wild species, encounter method, spawn %, and `[C]`/`[S]`/`[N]` Pokédex status.
     2. **Live Mini-Map:** Player-centered phosphor radar map showing terrain, exits, uncollected Poké Balls, and hidden Dowsing items.
     3. **Day Care & Egg Tracker:** Egg compatibility %, waiting-egg banner, `SodateyaWork` step check countdown, and live party Egg hatch countdowns.
-- **Unified `eidos` Settings Bridge (`Display & Audio`):**
-  - Configure Screen Layout (`Stacked` / `Side-by-Side` / `One Screen`), Interface Style (`Kosmos` / `Plasma` / `Harmonia`), 3D Resolution (`Auto`–`6x`), Battle Backdrops (`Real Map` / `Original`), Audio Volume, Instant Text, Map Transitions, FPS badge, and PiP HUD size live in the overlay.
+- **In-Game Options & X-Menu Settings Relocation (`host/imgui_overlay.cpp`, `engine/ui/`):**
+  - Open **Pokémon Grayscale Settings** (`Controls`, `Display & Audio`, `Gameplay`, `QoL & Save`) directly from the **GRAYSCALE** pill in the in-game **Options** menu or the **SETTINGS** button in the One-Screen **X-Menu**, leaving the `DEX` pill focused exclusively on the 8-tab **Companion**. Configure Screen Layout, Interface Style, 3D Resolution, Battle Backdrops, Audio Volume, Instant Text, Map Transitions, FPS badge, and PiP HUD size live.
 
 ### Overworld Living World & Player Customization
 
@@ -101,10 +101,10 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
     4. **Gen 5 DS Mini Icons (ROM)** — zero-footprint built-in mode synthesized live from the player's own cartridge `a/0/0/7` party icons
   - Also supports dropping custom `.bwsp` packs into `<save_dir>/ow_sprites/*.bwsp` and refreshing with **Rescan OW Packs**.
 - **Native Following Pokémon (`sdk/pokebw_follower.c`):**
-  - Your lead conscious party Pokémon walks behind you using a 64-sample arc-length breadcrumb trail across grid, rail, and 3D-bridge maps.
+  - Your lead conscious party Pokémon walks behind you using a 64-sample arc-length breadcrumb trail across grid, rail, and 3D-bridge maps, complete with native Gen 5 ground shadows.
   - Allows non-blocking 1-tile corridor swaps, hides cleanly during cutscenes, screen wipes, Surfing, and Diving, and supports pressing **A** while facing your partner for a cry and happy hop.
 - **Native Overworld Wild Pokémon (`sdk/pokebw_wild.c`):**
-  - Spawns roaming wild Pokémon matching the current area's grass, dark grass, cave, sand, and water encounter tables (configurable density `1–6`), with bottom-30% water sprite clipping, Flying-type water hover exemption, 7-second off-screen grace delay, persistent same-zone survival across menus/battles, and synchronized shiny RNG from overworld model to battle. Touch or press **A** to initiate battle.
+  - Spawns roaming wild Pokémon matching the current area's grass, dark grass, cave, sand, and water encounter tables (configurable density `1–6`), with native Gen 5 shadows (for land and flying water spawns), bottom-30% water sprite clipping, 7-second off-screen grace delay, persistent same-zone survival across menus/battles, and synchronized shiny RNG from overworld model to battle. Touch or press **A** to initiate battle.
 - **Unified Player Sprite Packs & Skateboard Mode (`sdk/pokebw_player_pack.c`, `tools/pack_player_pack.py`):**
   - Includes two bundled Stage B packs: **`Custom Boy (v2 Classic)`** and **`Custom Boy (v3 Slim)`**, plus support for loading custom user `.bwpp` packs from `<save_dir>/player_sprites/`.
   - Overrides all 20 Nintendo DS Nitro player slots (`a/0/4/9`, `a/0/4/8`, `a/0/7/3`, `a/0/7/2`, `a/0/3/1`, `a/0/2/5`) — Walk/Run cycles, Skateboards (including vertical North–South Up/Down boards with side-on rider stances), Surfing, Fishing, Save/Trainer Card portrait (`80×80`), Battle Back (`256×128`), Battle Front (`80×80`), Skateboard Bag icon (`24×24`), and optional Vanilla Hilbert/Hilda Skateboards.
@@ -143,16 +143,18 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
 - **Poké Ball Quick-Throw Carousel (`sdk/pokebw_ball_carousel.c`, `engine/ui/recipe_battle.c`):**
   - Adds a `< [Poké Ball + Qty] >` quick-throw bar directly onto the One-Screen wild battle command menu, remembering your last-used ball and hiding itself cleanly during trainer/link/double/uncatchable encounters.
 
-### Companion Gear Suite
+### 8-Tab Pokédex Companion Suite
 
-Inside the **Gear** tab of the Pokédex Companion menu (`host/imgui_overlay.cpp`, `sdk/pokebw_gear.c`):
+Tap the **`DEX`** bottom pill to open the Pokédex Companion (`host/imgui_overlay.cpp`, `sdk/pokebw_gear.c`), organized into **8 dedicated top-level tabs** (with multi-column / split-pane layouts on tablets and foldables):
 
-- **Party Move-Pill Cards:** Live HP, status badges, moves, types, categories, and PP for all 6 party slots.
-- **Unova Route Radar:** Full breakdown of all 7 habitats on your current map (`Tall Grass`, `Dark Grass`, `Phenomena / Dust Cloud`, `Surfing`, `Rippling Water`, `Fishing`, `Rippling Fishing`) with exact % odds, level ranges, and Pokédex `[Caught]` / `[Seen]` / `[New]` status.
-- **PC Box & Bag Auto-Sorter (`sdk/pokebw_sorter.c`):** Safely sort individual or all PC Boxes (`Dex #`, `Name`, `Level`, `Type`, `Shiny First`) and Bag pockets (`Game Order`, `Name`, `Quantity`, `Item ID`).
-- **Egg Step Counter & Route 3 Day Care Preview (`sdk/pokebw_daycare_preview.c`):** Live egg step countdowns (accounting for **Flame Body / Magma Armor** and **Hatching Pass Power**), parent levels/IVs, offspring species, inherited Egg/TM/Volt Tackle moves, **Everstone** / **Power Item** / 3-IV rules, and **Masuda + Shiny Multiplier** odds.
-- **Built-in `#001–#649` Pokédex Lookup (`sdk/pokebw_dex_lookup.c`):** Search A–Z or `#001–#649` directly from ROM data for base stats, types, abilities, clickable evolution chains (including Phase 1.1 Trade Evolution Fix notes), complete Level-Up / TM / HM / Egg / Move Tutor learnsets, and seasonal Unova encounter locations (reflecting **Gotta Catch 'Em All!** when enabled).
-- **Overhead Area Item Map (`sdk/pokebw_area_map.c`):** Live top-down 64×64 terrain map pinpointing uncollected Poké Balls, hidden Dowsing Machine items, and area warps/exits.
+- **Party:** Live HP, status badges, moves, types, categories, and PP for all 6 party slots.
+- **HM/TM:** One-tap Quick Field Moves (`Cut`, `Fly`, `Surf`, `Strength`, `Waterfall`, `Dive`, `Flash`, `Dig`) sorted usable-first.
+- **Radar:** Full Unova Route Radar across all 7 habitats (`Tall Grass`, `Dark Grass`, `Phenomena / Dust Cloud`, `Surfing`, `Rippling Water`, `Fishing`, `Rippling Fishing`) with exact % odds, level ranges, and Pokédex `[Caught]` / `[Seen]` / `[New]` status.
+- **Map (`sdk/pokebw_area_map.c`):** Live top-down 64×64 terrain map paired side-by-side with sorted uncollected Poké Balls, hidden Dowsing Machine items, and area warps/exits.
+- **Dex (`sdk/pokebw_dex_lookup.c`):** Split-pane `#001–#649` / A–Z Pokédex Lookup straight from ROM data for base stats, types, abilities, clickable evolution chains (including Phase 1.1 Trade Evolution Fix notes), complete Level-Up / TM / HM / Egg / Move Tutor learnsets, and seasonal Unova encounter locations (plus **Auto PC → Pokédex Sync** registering transferred Box Pokémon in `ZukanSave`).
+- **Day Care (`sdk/pokebw_daycare_preview.c`):** Route 3 Day Care parents, IVs, offspring species, inherited moves, **Everstone** / **Power Item** / 3-IV rules, **Masuda + Shiny Multiplier** odds, and live Party Egg hatch step countdowns (**Flame Body / Magma Armor** & **Hatching Pass Power**).
+- **Sort (`sdk/pokebw_sorter.c`):** Side-by-side PC Box (`Dex #`, `Name`, `Level`, `Type`, `Shiny First`) and Bag Pocket (`Game Order`, `Name`, `Quantity`, `Item ID`) auto-sorter.
+- **Backups:** 3 atomic `.sav` backup/restore slots in `<effective_save_dir>/backups/` and loaded sprite archive summary.
 
 ### Save Flexibility, Stability & Diagnostics
 

@@ -51,6 +51,8 @@ static char g_ow_packs_dir[1088] = "saves/ow_sprites";
 static char g_ow_user_packs[32][64];
 static int  g_ow_user_pack_count = 0;
 static int  g_ow_user_packs_scanned = 0;
+static char g_ow_import_status[256] = "";
+static int  g_ow_import_busy = 0;
 static int g_save_dir_dirty = 0;
 static char g_save_dir_status[160] = "";
 static PokebwGearSnapshot g_gear_snap;
@@ -1405,4 +1407,24 @@ void host_ow_pack_set(const char *name)
         snprintf(s->ow_sprite_pack, sizeof(s->ow_sprite_pack), "%s", name);
     }
     (void)host_settings_save();
+}
+
+const char *host_ow_pack_import_status(void)
+{
+    return g_ow_import_status;
+}
+
+void host_ow_pack_import_set_status(const char *msg)
+{
+    snprintf(g_ow_import_status, sizeof(g_ow_import_status), "%s", msg != NULL ? msg : "");
+}
+
+int host_ow_pack_import_busy(void)
+{
+    return g_ow_import_busy;
+}
+
+void host_ow_pack_import_set_busy(int busy)
+{
+    g_ow_import_busy = busy ? 1 : 0;
 }

@@ -123,6 +123,12 @@ const char *host_ow_packs_name(int index);
 const char *host_ow_packs_dir(void);
 int         host_ow_pack_active_path(char *out, unsigned n);
 void        host_ow_pack_set(const char *name);
+void        host_ow_pack_import_begin(void);
+void        host_ow_pack_import_pump(void);
+const char *host_ow_pack_import_status(void);
+void        host_ow_pack_import_set_status(const char *msg);
+int         host_ow_pack_import_busy(void);
+void        host_ow_pack_import_set_busy(int busy);
 
 /* Phase 2.3: Live Gear telemetry cache & Save Backup Slots. */
 typedef struct {

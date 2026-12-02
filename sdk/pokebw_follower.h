@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 void pokebw_follower_on_a_press(void *gameSystem, void *fieldMap);
+void pokebw_shadow_ensure(void *sys, void *mmdl, unsigned char mdl_size, int hide);
 
 #ifdef __cplusplus
 }

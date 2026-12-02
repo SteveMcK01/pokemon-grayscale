@@ -2698,9 +2698,36 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         if (ImGui::Combo("Pokemon Overworld Sprite Pack", &ow_cur, ow_labels, ow_count)) {
                             host_ow_pack_set(ow_values[ow_cur]);
                         }
-                        help_marker("Swap live between HGSS/DS Overworld, Mystery Dungeon (PMD), Modern Gen 8 Box (PokeSprite), Gen 5 DS Mini Icons, or custom .bwsp packs placed in your save folder's ow_sprites directory.");
-                        if (ImGui::SmallButton("Rescan OW Packs")) {
-                            host_ow_packs_refresh();
+                        help_marker("Swap live between HGSS/DS Overworld, Mystery Dungeon (PMD), Modern Gen 8 Box (PokeSprite), Gen 5 DS Mini Icons, or directly import PokeMMO Gen 5 Follower Sprites (.mod/.zip) and Pokemon Essentials follower packs (.zip).");
+                        {
+                            int imp_busy = host_ow_pack_import_busy();
+                            if (imp_busy) {
+                                ImGui::BeginDisabled();
+                            }
+                            if (ImGui::SmallButton("Import .mod / .zip / .bwsp...")) {
+                                host_ow_pack_import_begin();
+                            }
+                            if (imp_busy) {
+                                ImGui::EndDisabled();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Rescan OW Packs")) {
+                                host_ow_packs_refresh();
+                            }
+                            const char *imp_st = host_ow_pack_import_status();
+                            if (imp_st != NULL && imp_st[0] != '\0') {
+                                ImVec4 st_col = ImVec4(0.45f, 0.92f, 0.55f, 1.0f);
+                                const char *disp = imp_st;
+                                if (std::strncmp(imp_st, "ERR:", 4) == 0) {
+                                    st_col = ImVec4(1.0f, 0.45f, 0.42f, 1.0f);
+                                    disp = imp_st + 4;
+                                } else if (imp_busy) {
+                                    st_col = ImVec4(1.0f, 0.82f, 0.38f, 1.0f);
+                                }
+                                ImGui::PushTextWrapPos(0.0f);
+                                ImGui::TextColored(st_col, "%s", disp);
+                                ImGui::PopTextWrapPos();
+                            }
                         }
                         ImGui::TextDisabled("User folder: %s", host_ow_packs_dir());
                     }
@@ -3474,6 +3501,7 @@ int host_imgui_process_event(const SDL_Event *ev)
 void host_imgui_render(SDL_Window *window)
 {
     host_pick_save_dir_pump();
+    host_ow_pack_import_pump();
 
     Uint64 now = SDL_GetTicksNS();
     if (g_last_ns != 0 && now > g_last_ns) {

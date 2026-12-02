@@ -77,10 +77,81 @@ struct PokebwBlactAnimeTable {
     uint32_t listCount;
 };
 
+/* ABI-matched views of ov021/field_effect_types.h & fldeff_shadow.c (ILP32 wasm32). */
+struct PokebwFieldEffectSys;
+struct PokebwFieldEffectObjMgr;
+
+struct PokebwFieldEffectObjFuncs {
+    void *unused;
+    void *init;
+    void *exit;
+    void *update;
+    void *draw;
+};
+
+struct PokebwFieldEffectObj {
+    uint32_t active;                      /* 0x00 */
+    uint32_t mode;                        /* 0x04 */
+    void *param;                          /* 0x08 */
+    struct PokebwVecFx32 pos;             /* 0x0C */
+    uint8_t work[0xA0];                   /* 0x18 */
+    struct PokebwFieldEffectObjFuncs funcs; /* 0xB8 */
+    struct PokebwFieldEffectObjMgr *mgr;  /* 0xCC */
+    void *task;                           /* 0xD0 */
+};
+
+struct PokebwFieldEffectObjMgr {
+    uint32_t count;                       /* 0x00 */
+    uint16_t heapId;                      /* 0x04 */
+    uint8_t pad06[2];                     /* 0x06 */
+    struct PokebwFieldEffectObj *objs;    /* 0x08 */
+    void *taskSys;                        /* 0x0C */
+};
+
+struct PokebwFieldEffectSys {
+    int resourceCount;                    /* 0x00 */
+    uint16_t heapId;                      /* 0x04 */
+    uint8_t pad06[2];                     /* 0x06 */
+    void *fieldmap;                       /* 0x08 */
+    void *arcHandle;                      /* 0x0C */
+    void *resources;                      /* 0x10 */
+    uint16_t objectCount;                 /* 0x14 */
+    uint8_t modelBaseOffset;              /* 0x16 */
+    uint8_t modelBaseOffsetAlt;           /* 0x17 */
+    void *taskBuffer;                     /* 0x18 */
+    void *taskSys;                        /* 0x1C */
+    struct PokebwFieldEffectObjMgr *objMgr; /* 0x20 */
+    const uint8_t *paletteTable;          /* 0x24 */
+};
+
+struct PokebwFldeffShadow {
+    struct PokebwFieldEffectSys *fieldEffect; /* 0x00 */
+    struct PokebwVecFx32 baseOffset;          /* 0x04 */
+    void *billboardAct;                       /* 0x10 */
+    void *board;                              /* 0x14 */
+    uint32_t slotId;                          /* 0x18 */
+};
+
+struct PokebwFldeffShadowWork {
+    uint32_t hidden;                          /* 0x00 */
+    struct PokebwFldeffShadow *shadow;        /* 0x04 */
+    void *mmdl;                               /* 0x08 */
+    uint16_t mmdlCheck[4];                    /* 0x0C */
+    uint32_t entryId;                         /* 0x14 */
+};
+
 typedef char pokebw_fol_vec_size_check[
     sizeof(struct PokebwVecFx32) == 12u ? 1 : -1];
 typedef char pokebw_fol_hdr_size_check[
     sizeof(struct PokebwMmdlHeader) == 0x24u ? 1 : -1];
+#if defined(__wasm32__) || defined(__ILP32__)
+typedef char pokebw_fol_eff_obj_size_check[
+    sizeof(struct PokebwFieldEffectObj) == 0xD4u ? 1 : -1];
+typedef char pokebw_fol_eff_sys_size_check[
+    sizeof(struct PokebwFieldEffectSys) == 0x28u ? 1 : -1];
+typedef char pokebw_fol_sh_work_size_check[
+    sizeof(struct PokebwFldeffShadowWork) == 0x18u ? 1 : -1];
+#endif
 
 struct TrailSample {
     int32_t  x;
@@ -109,6 +180,7 @@ extern uint32_t KEY_GetTrg(void) POKEBW_FOL_WEAK;
 extern uint32_t PM_VOICE_Play(uint32_t species, uint32_t form, uint32_t pan, uint32_t dual,
                               uint32_t volumeBiasB, uint32_t frequencyOffsetB,
                               uint32_t reverse, void **recordedVoice) POKEBW_FOL_WEAK;
+extern void  BILLBOARD_SetElemScale(void *board, int elemIndex, const int16_t *scaleX, const int16_t *scaleY) POKEBW_FOL_WEAK;
 
 /* ov010 symbols */
 extern void *ov010_FLDMMDL_AddMmdl(void *sys, const struct PokebwMmdlHeader *header, int zoneId) POKEBW_FOL_WEAK;
@@ -126,6 +198,7 @@ extern void  ov010_FLDMMDL_SetStatusBitZoneDeleteOff(void *mmdl, int flag) POKEB
 extern void  ov010_FLDMMDL_SetMoveBitAttrEffectOff(void *mmdl, int flag) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetMoveBitShadowVanish(void *mmdl, int flag) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetMoveBit(void *mmdl, uint32_t bits) POKEBW_FOL_WEAK;
+extern void  ov010_FLDMMDL_ClearMoveBit(void *mmdl, uint32_t bits) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetPos(void *mmdl, const struct PokebwVecFx32 *pos) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetDrawOffset(void *mmdl, const struct PokebwVecFx32 *offset) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetDirAll(void *mmdl, uint16_t dir) POKEBW_FOL_WEAK;
@@ -147,6 +220,7 @@ extern void    *ov021_FIELDMAP_GetMmdlSys(void *fieldMap) POKEBW_FOL_WEAK;
 extern int      ov021_FIELDMAP_IsEventActive(void *fieldMap) POKEBW_FOL_WEAK;
 extern int      ov021_FIELDMAP_IsMmdlDrawEnabled(int zoneId) POKEBW_FOL_WEAK;
 extern void    *ov021_FIELDMAP_GetEffect(void *fieldMap) POKEBW_FOL_WEAK;
+extern int      ov021_FIELD_EFFECT_IsResourceLoaded(void *effectSys, int id) POKEBW_FOL_WEAK;
 extern void    *ov021_FIELD_EFFECT_GetResource(void *effectSys, int id) POKEBW_FOL_WEAK;
 extern void     ov021_FLDEFF_SHADOW_Start(void *mmdl, void *effectSys) POKEBW_FOL_WEAK;
 extern void     ov021_FIELD_PLAYER_GetPos(void *player, struct PokebwVecFx32 *out) POKEBW_FOL_WEAK;
@@ -447,9 +521,94 @@ static void follower_despawn(void *sys, int clear_trail)
     follower_reset_state(clear_trail);
 }
 
+static struct PokebwFldeffShadowWork *find_shadow_work_for_mmdl(
+    struct PokebwFieldEffectSys *eff, struct PokebwFldeffShadow *sh_res, void *mmdl)
+{
+    uint32_t i;
+
+    if (eff == NULL || sh_res == NULL || mmdl == NULL ||
+        eff->objMgr == NULL || eff->objMgr->objs == NULL) {
+        return NULL;
+    }
+    for (i = 0u; i < eff->objMgr->count; i++) {
+        struct PokebwFieldEffectObj *obj = &eff->objMgr->objs[i];
+        struct PokebwFldeffShadowWork *sw;
+        if (obj->active == 0u) {
+            continue;
+        }
+        sw = (struct PokebwFldeffShadowWork *)obj->work;
+        if (sw->shadow == sh_res && sw->mmdl == mmdl && sw->entryId != 0xFFFFu) {
+            return sw;
+        }
+    }
+    return NULL;
+}
+
+void pokebw_shadow_ensure(void *sys, void *mmdl, unsigned char mdl_size, int hide)
+{
+    void *fm;
+    struct PokebwFieldEffectSys *eff;
+    struct PokebwFldeffShadow *sh_res;
+    struct PokebwFldeffShadowWork *sw;
+
+    if (mmdl == NULL) {
+        return;
+    }
+    if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
+        ov010_FLDMMDL_SetMoveBitShadowVanish(mmdl, hide ? 1 : 0);
+    }
+    if (hide) {
+        if (ov010_FLDMMDL_SetMoveBit != NULL) {
+            ov010_FLDMMDL_SetMoveBit(mmdl, 0x8000u);
+        }
+    } else if (ov010_FLDMMDL_ClearMoveBit != NULL) {
+        ov010_FLDMMDL_ClearMoveBit(mmdl, 0x8000u);
+    }
+
+    if (sys == NULL ||
+        ov010_FLDMMDL_SysGetFieldMap == NULL ||
+        ov021_FIELDMAP_GetEffect == NULL ||
+        ov021_FIELD_EFFECT_GetResource == NULL ||
+        ov021_FLDEFF_SHADOW_Start == NULL) {
+        return;
+    }
+    fm = ov010_FLDMMDL_SysGetFieldMap(sys);
+    eff = (fm != NULL) ? (struct PokebwFieldEffectSys *)ov021_FIELDMAP_GetEffect(fm) : NULL;
+    if (eff == NULL) {
+        return;
+    }
+    if (ov021_FIELD_EFFECT_IsResourceLoaded != NULL &&
+        ov021_FIELD_EFFECT_IsResourceLoaded(eff, 0) == 0) {
+        return;
+    }
+    sh_res = (struct PokebwFldeffShadow *)ov021_FIELD_EFFECT_GetResource(eff, 0);
+    if (sh_res == NULL) {
+        return;
+    }
+
+    sw = find_shadow_work_for_mmdl(eff, sh_res, mmdl);
+    if (sw == NULL) {
+        if (ov010_FLDMMDL_SysIsDrawEnable != NULL &&
+            ov010_FLDMMDL_SysIsDrawEnable(sys) == 0) {
+            return;
+        }
+        ov021_FLDEFF_SHADOW_Start(mmdl, eff);
+        if (ov010_FLDMMDL_SetMoveBit != NULL) {
+            ov010_FLDMMDL_SetMoveBit(mmdl, 0x4000u);
+        }
+        sw = find_shadow_work_for_mmdl(eff, sh_res, mmdl);
+    }
+    if (sw != NULL && sh_res->board != NULL && BILLBOARD_SetElemScale != NULL) {
+        int16_t scale = (mdl_size == 1u) ? (int16_t)0x0C00
+                      : (mdl_size == 2u) ? (int16_t)0x1800
+                                         : (int16_t)0x1100;
+        BILLBOARD_SetElemScale(sh_res->board, (int)sw->entryId, &scale, &scale);
+    }
+}
+
 static void follower_sync_mmdl(
-    void *mmdl, uint16_t zoneId, const struct PokebwVecFx32 *pos,
-    uint16_t dir, int vanish)
+    void *mmdl, const struct PokebwVecFx32 *pos,
+    uint16_t dir, uint8_t mdl_size, int vanish)
 {
     int16_t gx = (int16_t)(pos->x / TILE_FX);
     int16_t gy = (int16_t)(pos->y / TILE_FX);
@@ -461,12 +620,6 @@ static void follower_sync_mmdl(
     if (ov010_FLDMMDL_SetStatusBitFellowHit != NULL) {
         /* 0 sets MMDL_STABIT_FELLOW_HIT_OFF so the player can step into and swap past the follower. */
         ov010_FLDMMDL_SetStatusBitFellowHit(mmdl, 0);
-    }
-    if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
-        ov010_FLDMMDL_SetMoveBitShadowVanish(mmdl, vanish ? 1 : 0);
-    }
-    if (ov010_FLDMMDL_SetZoneId != NULL) {
-        ov010_FLDMMDL_SetZoneId(mmdl, zoneId);
     }
     if (ov010_FLDMMDL_SetPos != NULL) {
         ov010_FLDMMDL_SetPos(mmdl, pos);
@@ -483,6 +636,7 @@ static void follower_sync_mmdl(
     if (ov010_FLDMMDL_SetDrawStatus != NULL) {
         ov010_FLDMMDL_SetDrawStatus(mmdl, 0u);
     }
+    pokebw_shadow_ensure(g_sys, mmdl, mdl_size, vanish);
 }
 
 static void follower_spawn(
@@ -535,7 +689,7 @@ static void follower_spawn(
         memcpy(&hdr.pos[2], &pos_y, sizeof(pos_y));
     }
 
-    mmdl = ov010_FLDMMDL_AddMmdl(sys, &hdr, (int)zoneId);
+    mmdl = ov010_FLDMMDL_AddMmdl(sys, &hdr, 0);
     if (mmdl == NULL) {
         fprintf(stderr,
                 "eidos: follower: AddMmdl failed (species=%u form=%u objCode=0x%X zone=%u)\n",
@@ -564,25 +718,6 @@ static void follower_spawn(
         ov010_FLDMMDL_SetStatusBitZoneDeleteOff(mmdl, 1);
     }
 
-    if (sys != NULL &&
-        ov010_FLDMMDL_SysGetFieldMap != NULL &&
-        ov021_FIELDMAP_GetEffect != NULL &&
-        ov021_FLDEFF_SHADOW_Start != NULL) {
-        void *fm = ov010_FLDMMDL_SysGetFieldMap(sys);
-        void *eff = (fm != NULL) ? ov021_FIELDMAP_GetEffect(fm) : NULL;
-        if (eff != NULL &&
-            (ov021_FIELD_EFFECT_GetResource == NULL ||
-             ov021_FIELD_EFFECT_GetResource(eff, 0) != NULL)) {
-            ov021_FLDEFF_SHADOW_Start(mmdl, eff);
-            if (ov010_FLDMMDL_SetMoveBit != NULL) {
-                ov010_FLDMMDL_SetMoveBit(mmdl, 0x4000u);
-            }
-            if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
-                ov010_FLDMMDL_SetMoveBitShadowVanish(mmdl, 0);
-            }
-        }
-    }
-
     g_sys = sys;
     g_mmdl = mmdl;
     g_obj_code = objCode;
@@ -591,7 +726,7 @@ static void follower_spawn(
     g_shiny = shiny;
     g_follow_dist = dist;
     g_hidden = 0;
-    follower_sync_mmdl(mmdl, zoneId, &spos, sdir, 0);
+    follower_sync_mmdl(mmdl, &spos, sdir, pokebw_ow_sprite_mdl_size(objCode), 0);
 }
 
 static int follower_api_ready(void)
@@ -753,7 +888,7 @@ static void pokebw_follower_tick(void *sys)
         ov010_FLDMMDL_SetDrawOffset(g_mmdl, &hop);
     }
 
-    follower_sync_mmdl(g_mmdl, zoneId, &fpos, fdir, hide);
+    follower_sync_mmdl(g_mmdl, &fpos, fdir, mdl_size, hide);
 }
 
 void pokebw_follower_on_a_press(void *gameSystem, void *fieldMap)

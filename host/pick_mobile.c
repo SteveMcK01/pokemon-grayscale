@@ -41,6 +41,13 @@ static SDL_Mutex *g_savedir_mu;
 static int g_savedir_ready;
 static char g_savedir_result[1024];
 
+static SDL_Mutex *g_owpack_mu;
+static int g_owpack_status_dirty;
+static char g_owpack_status_buf[256];
+static int g_owpack_done_ready;
+static char g_owpack_done_file[64];
+static char g_owpack_done_msg[256];
+
 JNIEXPORT void JNICALL
 Java_org_projectholon_eidos_EidosActivity_nativeOnSaveFolderPicked(
     JNIEnv *env, jobject thiz, jstring jpath)
@@ -127,6 +134,163 @@ void host_pick_save_dir_pump(void)
     }
 }
 
+JNIEXPORT void JNICALL
+Java_org_projectholon_eidos_EidosActivity_nativeOnOwPackImportStatus(
+    JNIEnv *env, jobject thiz, jstring jstatus)
+{
+    const char *utf = NULL;
+
+    (void)thiz;
+    if (g_owpack_mu == NULL) {
+        g_owpack_mu = SDL_CreateMutex();
+    }
+    if (g_owpack_mu != NULL) {
+        SDL_LockMutex(g_owpack_mu);
+    }
+    if (jstatus != NULL) {
+        utf = (*env)->GetStringUTFChars(env, jstatus, NULL);
+    }
+    snprintf(g_owpack_status_buf, sizeof(g_owpack_status_buf), "%s", utf != NULL ? utf : "");
+    g_owpack_status_dirty = 1;
+    if (utf != NULL) {
+        (*env)->ReleaseStringUTFChars(env, jstatus, utf);
+    }
+    if (g_owpack_mu != NULL) {
+        SDL_UnlockMutex(g_owpack_mu);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_org_projectholon_eidos_EidosActivity_nativeOnOwPackImported(
+    JNIEnv *env, jobject thiz, jstring jfilename, jstring jmessage)
+{
+    const char *f_utf = NULL;
+    const char *m_utf = NULL;
+
+    (void)thiz;
+    if (g_owpack_mu == NULL) {
+        g_owpack_mu = SDL_CreateMutex();
+    }
+    if (g_owpack_mu != NULL) {
+        SDL_LockMutex(g_owpack_mu);
+    }
+    if (jfilename != NULL) {
+        f_utf = (*env)->GetStringUTFChars(env, jfilename, NULL);
+    }
+    if (jmessage != NULL) {
+        m_utf = (*env)->GetStringUTFChars(env, jmessage, NULL);
+    }
+    snprintf(g_owpack_done_file, sizeof(g_owpack_done_file), "%s", f_utf != NULL ? f_utf : "");
+    snprintf(g_owpack_done_msg, sizeof(g_owpack_done_msg), "%s", m_utf != NULL ? m_utf : "");
+    g_owpack_done_ready = 1;
+    if (f_utf != NULL) {
+        (*env)->ReleaseStringUTFChars(env, jfilename, f_utf);
+    }
+    if (m_utf != NULL) {
+        (*env)->ReleaseStringUTFChars(env, jmessage, m_utf);
+    }
+    if (g_owpack_mu != NULL) {
+        SDL_UnlockMutex(g_owpack_mu);
+    }
+}
+
+void host_ow_pack_import_begin(void)
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    jclass cls;
+    jmethodID mid;
+    jstring jdest;
+
+    if (host_ow_pack_import_busy()) {
+        if (act != NULL && env != NULL) {
+            (*env)->DeleteLocalRef(env, act);
+        }
+        return;
+    }
+    if (g_owpack_mu == NULL) {
+        g_owpack_mu = SDL_CreateMutex();
+    }
+    if (env == NULL || act == NULL) {
+        host_ow_pack_import_set_status("ERR:Android file picker unavailable.");
+        if (act != NULL && env != NULL) {
+            (*env)->DeleteLocalRef(env, act);
+        }
+        return;
+    }
+
+    host_ow_packs_refresh();
+    host_ow_pack_import_set_busy(1);
+    host_ow_pack_import_set_status("Select a PokeMMO .mod/.zip, Essentials .zip, or .bwsp pack...");
+
+    cls = (*env)->GetObjectClass(env, act);
+    mid = cls != NULL
+              ? (*env)->GetMethodID(env, cls, "importOwSpritePack", "(Ljava/lang/String;)V")
+              : NULL;
+    jdest = (*env)->NewStringUTF(env, host_ow_packs_dir());
+    if (mid != NULL && jdest != NULL) {
+        (*env)->CallVoidMethod(env, act, mid, jdest);
+    } else {
+        host_ow_pack_import_set_busy(0);
+        host_ow_pack_import_set_status("ERR:Sprite pack importer method not found.");
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        host_ow_pack_import_set_busy(0);
+        host_ow_pack_import_set_status("ERR:Could not open Android file picker.");
+    }
+    if (jdest != NULL) {
+        (*env)->DeleteLocalRef(env, jdest);
+    }
+    if (cls != NULL) {
+        (*env)->DeleteLocalRef(env, cls);
+    }
+    (*env)->DeleteLocalRef(env, act);
+}
+
+void host_ow_pack_import_pump(void)
+{
+    char status_buf[256];
+    char done_file[64];
+    char done_msg[256];
+    int status_dirty = 0;
+    int done_ready = 0;
+
+    if (g_owpack_mu == NULL) {
+        return;
+    }
+    SDL_LockMutex(g_owpack_mu);
+    if (g_owpack_status_dirty) {
+        snprintf(status_buf, sizeof(status_buf), "%s", g_owpack_status_buf);
+        g_owpack_status_dirty = 0;
+        status_dirty = 1;
+    }
+    if (g_owpack_done_ready) {
+        snprintf(done_file, sizeof(done_file), "%s", g_owpack_done_file);
+        snprintf(done_msg, sizeof(done_msg), "%s", g_owpack_done_msg);
+        g_owpack_done_ready = 0;
+        done_ready = 1;
+    }
+    SDL_UnlockMutex(g_owpack_mu);
+
+    if (status_dirty && !done_ready) {
+        host_ow_pack_import_set_status(status_buf);
+    }
+    if (!done_ready) {
+        return;
+    }
+    host_ow_pack_import_set_busy(0);
+    if (done_file[0] != '\0') {
+        host_ow_packs_refresh();
+        host_ow_pack_set(done_file);
+        host_ow_pack_import_set_status(done_msg[0] != '\0' ? done_msg : "Sprite pack imported.");
+    } else if (done_msg[0] != '\0') {
+        host_ow_pack_import_set_status(done_msg);
+    } else {
+        host_ow_pack_import_set_status("");
+    }
+}
+
 static void SDLCALL picked(void *user, const char *const *files, int filter)
 {
     (void)user;
@@ -208,6 +372,14 @@ void host_pick_save_dir_begin(void)
 }
 
 void host_pick_save_dir_pump(void)
+{
+}
+
+void host_ow_pack_import_begin(void)
+{
+}
+
+void host_ow_pack_import_pump(void)
 {
 }
 

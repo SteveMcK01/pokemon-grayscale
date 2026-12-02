@@ -78,14 +78,15 @@ extern void *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_GEAR_WEAK;
 extern void *GAME_DATA_GetMyParty(const void *gd) POKEBW_GEAR_WEAK;
 extern void *GAME_DATA_GetMyItem(const void *gd) POKEBW_GEAR_WEAK;
 extern void *GAME_DATA_GetBoxManager(const void *gd) POKEBW_GEAR_WEAK;
+extern void *GAME_DATA_GetEventWork(void *gd) POKEBW_GEAR_WEAK;
 extern uint8_t GAME_DATA_GetSeason(const void *gd) POKEBW_GEAR_WEAK;
 extern uint32_t POKEPARTY_GetCount(const void *party) POKEBW_GEAR_WEAK;
 extern void *POKEPARTY_GetMember(void *party, uint32_t pos) POKEBW_GEAR_WEAK;
 extern uint32_t POKE_TOOL_GetPartyValue(void *pp, uint32_t paramId, uintptr_t arg) POKEBW_GEAR_WEAK;
 extern uint32_t WAZA_TOOL_GetParam(uint32_t moveId, uint32_t paramId) POKEBW_GEAR_WEAK;
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_GEAR_WEAK;
+extern uint32_t ZONEDATA_CheckEventFlag(void *evWork, uint32_t flag) POKEBW_GEAR_WEAK;
 extern void *ZUKAN_SAVE_GetFromGameData(void *gd) POKEBW_GEAR_WEAK;
-extern uint32_t ZUKAN_SAVE_GetDexObtained(void *zukan) POKEBW_GEAR_WEAK;
 extern uint32_t ZUKAN_SAVE_IsCaught(void *zukan, uint16_t species) POKEBW_GEAR_WEAK;
 extern uint32_t ZUKAN_SAVE_IsSeen(void *zukan, uint16_t species) POKEBW_GEAR_WEAK;
 extern void ZUKAN_SAVE_RegisterSeen(void *zukan, void *mon) POKEBW_GEAR_WEAK;
@@ -142,13 +143,9 @@ static uint32_t compute_storage_dex_sig(void *zukan, void *party, void *boxMgr)
             }
         }
     }
-    if (boxMgr != NULL && BOX_SAVEDATA_GetUsableBoxCount != NULL &&
-        BOX_SAVEDATA_CountPokemonInBox != NULL) {
-        uint32_t usable = (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr);
+    if (boxMgr != NULL && BOX_SAVEDATA_CountPokemonInBox != NULL) {
         uint32_t b;
-        if (usable > POKEBW_GEAR_MAX_BOXES) usable = POKEBW_GEAR_MAX_BOXES;
-        sig = sig * 37u + usable;
-        for (b = 0u; b < usable; b++) {
+        for (b = 0u; b < POKEBW_GEAR_MAX_BOXES; b++) {
             int cnt = BOX_SAVEDATA_CountPokemonInBox(boxMgr, b);
             sig = (sig * 17u) ^ (uint32_t)(cnt < 0 ? 0 : cnt);
         }
@@ -159,6 +156,7 @@ static uint32_t compute_storage_dex_sig(void *zukan, void *party, void *boxMgr)
 int pokebw_gear_sync_pokedex_from_storage(void *gd)
 {
     void *zukan;
+    void *evWork;
     void *party;
     void *boxMgr;
     int synced = 0;
@@ -171,8 +169,11 @@ int pokebw_gear_sync_pokedex_from_storage(void *gd)
     if (zukan == NULL) {
         return 0;
     }
-    if (ZUKAN_SAVE_GetDexObtained != NULL && ZUKAN_SAVE_GetDexObtained(zukan) == 0u) {
-        return 0;
+    if (GAME_DATA_GetEventWork != NULL && ZONEDATA_CheckEventFlag != NULL) {
+        evWork = GAME_DATA_GetEventWork(gd);
+        if (evWork != NULL && ZONEDATA_CheckEventFlag(evWork, 0x962u) == 0u) {
+            return 0;
+        }
     }
 
     party = (GAME_DATA_GetMyParty != NULL) ? GAME_DATA_GetMyParty(gd) : NULL;
@@ -202,13 +203,11 @@ int pokebw_gear_sync_pokedex_from_storage(void *gd)
     }
 
     boxMgr = (GAME_DATA_GetBoxManager != NULL) ? GAME_DATA_GetBoxManager(gd) : NULL;
-    if (boxMgr != NULL && BOX_SAVEDATA_GetUsableBoxCount != NULL &&
-        BOX_SAVEDATA_GetBoxPokemon != NULL && POKE_TOOL_GetBoxValue != NULL) {
-        uint32_t usable = (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr);
+    if (boxMgr != NULL && BOX_SAVEDATA_GetBoxPokemon != NULL &&
+        POKE_TOOL_GetBoxValue != NULL) {
         uint32_t b;
         uint32_t pp_buf[GEAR_PARTY_MON_SIZE / 4u];
-        if (usable > POKEBW_GEAR_MAX_BOXES) usable = POKEBW_GEAR_MAX_BOXES;
-        for (b = 0u; b < usable; b++) {
+        for (b = 0u; b < POKEBW_GEAR_MAX_BOXES; b++) {
             const uint8_t *boxMons;
             uint32_t s;
             if (BOX_SAVEDATA_CountPokemonInBox != NULL &&

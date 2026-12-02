@@ -4,12 +4,14 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
@@ -45,9 +47,15 @@ public class EidosActivity extends SDLActivity {
 
     private static final int REQ_MANAGE_STORAGE = 9101;
     private static final int REQ_PICK_SAVE_DIR = 9102;
+    private static final int REQ_PICK_OW_PACK = 9103;
     private static volatile boolean sCrashHandlerInstalled = false;
 
+    private volatile String mPendingOwPackDestDir = null;
+    private volatile boolean mOwPackImporting = false;
+
     private native void nativeOnSaveFolderPicked(String path);
+    private native void nativeOnOwPackImportStatus(String status);
+    private native void nativeOnOwPackImported(String filename, String message);
 
     static class EidosSurface extends SDLSurface {
         EidosSurface(Context context) {
@@ -219,6 +227,50 @@ public class EidosActivity extends SDLActivity {
         }
     }
 
+    public void importOwSpritePack(final String destDir) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (mOwPackImporting) {
+                    return;
+                }
+                mPendingOwPackDestDir = destDir;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(intent, REQ_PICK_OW_PACK);
+                } catch (Exception e) {
+                    nativeOnOwPackImported("", "ERR:No file picker available on this device");
+                }
+            }
+        });
+    }
+
+    private String queryDisplayName(Uri uri) {
+        String name = null;
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor cursor = getContentResolver().query(
+                    uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) {
+                        name = cursor.getString(idx);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null && !seg.isEmpty()) {
+                int slash = seg.lastIndexOf('/');
+                name = (slash >= 0) ? seg.substring(slash + 1) : seg;
+            }
+        }
+        return (name != null && !name.trim().isEmpty()) ? name.trim() : "imported_ow_pack.bwsp";
+    }
+
     private String resolveTreeUri(Uri treeUri) {
         if (treeUri == null) {
             return null;
@@ -280,6 +332,49 @@ public class EidosActivity extends SDLActivity {
             } catch (Exception e) {
                 nativeOnSaveFolderPicked("ERR:Could not access selected folder");
             }
+            return;
+        }
+        if (requestCode == REQ_PICK_OW_PACK) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                nativeOnOwPackImported("", "");
+                return;
+            }
+            final Uri uri = data.getData();
+            final String displayName = queryDisplayName(uri);
+            final String destDir = (mPendingOwPackDestDir != null && !mPendingOwPackDestDir.isEmpty())
+                ? mPendingOwPackDestDir
+                : new File(getFilesDir(), "ow_sprites").getAbsolutePath();
+            mOwPackImporting = true;
+            nativeOnOwPackImportStatus("Importing " + displayName + "...");
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        OwSpritePackImporter.ImportResult res = OwSpritePackImporter.importFromUri(
+                            EidosActivity.this,
+                            uri,
+                            displayName,
+                            destDir,
+                            new OwSpritePackImporter.ProgressCallback() {
+                                @Override
+                                public void onProgress(String msg) {
+                                    nativeOnOwPackImportStatus(msg);
+                                }
+                            }
+                        );
+                        nativeOnOwPackImported(res.filename, res.message);
+                    } catch (Throwable t) {
+                        String msg = t.getMessage();
+                        if (msg == null || msg.trim().isEmpty()) {
+                            msg = t.getClass().getSimpleName();
+                        }
+                        nativeOnOwPackImported("", "ERR:" + msg);
+                    } finally {
+                        mOwPackImporting = false;
+                    }
+                }
+            }, "ow-pack-import");
+            worker.start();
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);

@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "pokebw_wild.h"
+#include "pokebw_follower.h"
 #include "pokebw_ow_sprites.h"
 #include "pokebw_shiny.h"
 #include "pokebw_settings_ids.h"
@@ -429,7 +430,7 @@ static uint16_t resolve_wild_objcode(
     return pokebw_ow_sprite_objcode(species, form, shiny);
 }
 
-static void slot_sync_mmdl(struct WildSlot *s, uint16_t zoneId, int vanish)
+static void slot_sync_mmdl(void *sys, struct WildSlot *s, int vanish)
 {
     int16_t gx = (int16_t)(s->pos.x / TILE_FX);
     int16_t gy = (int16_t)(s->pos.y / TILE_FX);
@@ -441,12 +442,6 @@ static void slot_sync_mmdl(struct WildSlot *s, uint16_t zoneId, int vanish)
     }
     if (ov010_FLDMMDL_SetStatusBitFellowHit != NULL) {
         ov010_FLDMMDL_SetStatusBitFellowHit(s->mmdl, 0);
-    }
-    if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
-        ov010_FLDMMDL_SetMoveBitShadowVanish(s->mmdl, (vanish || s->submerged) ? 1 : 0);
-    }
-    if (ov010_FLDMMDL_SetZoneId != NULL) {
-        ov010_FLDMMDL_SetZoneId(s->mmdl, zoneId);
     }
     if (ov010_FLDMMDL_SetPos != NULL) {
         ov010_FLDMMDL_SetPos(s->mmdl, &s->pos);
@@ -482,6 +477,8 @@ static void slot_sync_mmdl(struct WildSlot *s, uint16_t zoneId, int vanish)
     if (ov010_FLDMMDL_SetDrawOffset != NULL) {
         ov010_FLDMMDL_SetDrawOffset(s->mmdl, &off);
     }
+    pokebw_shadow_ensure(sys, s->mmdl, pokebw_ow_sprite_mdl_size(s->obj_code),
+                         (vanish || s->submerged) ? 1 : 0);
 }
 
 /* Returns -1 = unspawnable, 0 = normal grass/cave, 1 = dark grass, 3 = water. */
@@ -698,25 +695,6 @@ static int spawn_wild_in_slot(
     if (ov010_FLDMMDL_SetStatusBitZoneDeleteOff != NULL) {
         ov010_FLDMMDL_SetStatusBitZoneDeleteOff(mmdl, 1);
     }
-    if (!submerged &&
-        sys != NULL &&
-        ov010_FLDMMDL_SysGetFieldMap != NULL &&
-        ov021_FIELDMAP_GetEffect != NULL &&
-        ov021_FLDEFF_SHADOW_Start != NULL) {
-        void *fm = ov010_FLDMMDL_SysGetFieldMap(sys);
-        void *eff = (fm != NULL) ? ov021_FIELDMAP_GetEffect(fm) : NULL;
-        if (eff != NULL &&
-            (ov021_FIELD_EFFECT_GetResource == NULL ||
-             ov021_FIELD_EFFECT_GetResource(eff, 0) != NULL)) {
-            ov021_FLDEFF_SHADOW_Start(mmdl, eff);
-            if (ov010_FLDMMDL_SetMoveBit != NULL) {
-                ov010_FLDMMDL_SetMoveBit(mmdl, 0x4000u);
-            }
-            if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
-                ov010_FLDMMDL_SetMoveBitShadowVanish(mmdl, 0);
-            }
-        }
-    }
 
     {
         struct WildSlot *s = &g_slots[slot_idx];
@@ -745,7 +723,7 @@ static int spawn_wild_in_slot(
         s->lifetime_frames = lifetime_frames;
         s->offscreen_frames = offscreen_frames;
         s->sparkle_frames = shiny ? 12 : 0;
-        slot_sync_mmdl(s, zoneId, 0);
+        slot_sync_mmdl(sys, s, 0);
     }
     return 1;
 }
@@ -1087,7 +1065,7 @@ void pokebw_wild_tick(void *sys)
                 }
             }
         }
-        slot_sync_mmdl(s, zoneId, hide);
+        slot_sync_mmdl(sys, s, hide);
     }
 
     if (!hide && g_post_battle_cooldown == 0 && active_count < density && first_free >= 0) {

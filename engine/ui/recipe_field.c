@@ -40,6 +40,10 @@
 #include <stdlib.h>
 
 extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
+#if defined(__wasm__)
+__attribute__((import_module("eidos"), import_name("open_settings")))
+extern void bw_host_open_settings(void);
+#endif
 #include <string.h>
 #include <math.h>
 #include <time.h>
@@ -388,7 +392,7 @@ typedef struct MenuIcon {
     int lit;                        /* taken while its button was lit       */
 } MenuIcon;
 
-static MenuIcon g_icons[9];         /* by button id (1..6 game, 7 PC Box, 8 HM/TM) */
+static MenuIcon g_icons[10];        /* by button id (1..6 game, 7 PC Box, 8 HM/TM, 9 Settings) */
 
 static void init_pc_icon(MenuIcon *ic)
 {
@@ -465,6 +469,50 @@ static void init_hm_icon(MenuIcon *ic)
                 p[0] = 0xA8u; p[1] = 0xFAu; p[2] = 0xFFu; p[3] = 0xFFu;
             } else {
                 p[0] = 0x28u; p[1] = 0xA6u; p[2] = 0xD4u; p[3] = 0xFFu;
+            }
+        }
+    }
+    ic->ok = 1;
+}
+
+static void init_settings_icon(MenuIcon *ic)
+{
+    int x, y;
+    const int w = 20, h = 20;
+    const int cx2 = 19, cy2 = 19;
+
+    if (ic->ok) {
+        return;
+    }
+    ic->w = w;
+    ic->h = h;
+    memset(ic->px, 0, sizeof(ic->px));
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            int dx = x * 2 - cx2;
+            int dy = y * 2 - cy2;
+            int adx = dx < 0 ? -dx : dx;
+            int ady = dy < 0 ? -dy : dy;
+            int r2 = dx * dx + dy * dy;
+            u8 *p = ic->px + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            int tooth = (adx <= 3 || ady <= 3 || (adx - ady <= 3 && ady - adx <= 3)) && r2 <= 324;
+
+            if (r2 <= 36) {
+                /* Center Pokedex teal lens */
+                p[0] = 0x48u; p[1] = 0xE0u; p[2] = 0xFFu; p[3] = 0xFFu;
+            } else if (r2 <= 80) {
+                p[0] = 0x20u; p[1] = 0x24u; p[2] = 0x2Cu; p[3] = 0xFFu;
+            } else if (r2 <= 210 || tooth) {
+                if (r2 >= 180 && !tooth) {
+                    p[0] = 0x24u; p[1] = 0x0Cu; p[2] = 0x10u; p[3] = 0xFFu;
+                } else {
+                    /* Pokedex crimson gear body with silver highlight */
+                    if (dx + dy < -6) {
+                        p[0] = 0xF2u; p[1] = 0x4Cu; p[2] = 0x58u; p[3] = 0xFFu;
+                    } else {
+                        p[0] = 0xCCu; p[1] = 0x1Cu; p[2] = 0x2Au; p[3] = 0xFFu;
+                    }
+                }
             }
         }
     }
@@ -792,7 +840,7 @@ static void menu_places(EidosUiCtx *c, int n, const int *slot_of, int np, UiFiel
         l->h = ch - bot_clr - 4;
     }
     l->n = n;
-    for (i = 0; i < n && i < 8; i++) {
+    for (i = 0; i < n && i < 9; i++) {
         l->slot[i] = slot_of[i];
         l->btn[i].x = colx;
         l->btn[i].y = top + i * (bh + gap);
@@ -1063,8 +1111,8 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     int cw = c->canvas->w, ch = c->canvas->h;
     u8 *menu;
     int layout, ready, i, n = 0, sel = -1, hover_any = 0;
-    int slot_of[8], btn_of[8];
-    char label[8][40];
+    int slot_of[9], btn_of[9];
+    char label[9][40];
     PartyLine party[6];
     int np, has_virt_sel = 0;
     int colw, colx, bh, gap = 4, avail, top;
@@ -1188,6 +1236,14 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         n++;
         init_hm_icon(&g_icons[8]);
     }
+#if defined(__wasm__)
+    if (n < 9 && eidos_ui_try_state() == 0) {
+        slot_of[n] = 9;
+        btn_of[n] = 9;
+        n++;
+        init_settings_icon(&g_icons[9]);
+    }
+#endif
     for (i = 0; i < n; i++) {
         if (slot_of[i] >= 6 && slot_of[i] == g_menu_virt_sel) {
             has_virt_sel = 1;
@@ -1332,6 +1388,8 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             snprintf(label[i], 40, "PC BOX");
         } else if (btn_of[i] == 8) {
             snprintf(label[i], 40, "HM/TM");
+        } else if (btn_of[i] == 9) {
+            snprintf(label[i], 40, "SETTINGS");
         } else if (btn_of[i] == 4) {
             u8 *ms = rdp(menu + 0x18);
 
@@ -1641,6 +1699,13 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
             g_menu_virt_sel = 0;
             click_slot = 6; /* close X-Menu; RunGrid/RunRail opens BoxApp next frame */
+        }
+        if (click_slot == 9 && ready) {
+            eidos_ui_sound(0x547);
+#if defined(__wasm__)
+            bw_host_open_settings();
+#endif
+            click_slot = -1;
         }
     }
     if (click_slot >= 0 && click_slot <= 6 && ready) {

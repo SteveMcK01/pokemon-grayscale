@@ -88,6 +88,7 @@ BW_WASM_IMPORT(sort_request_poll) unsigned bw_host_sort_request_poll(void);
 BW_WASM_IMPORT(sort_request_result) void bw_host_sort_request_result(int status, int count);
 BW_WASM_IMPORT(save_dir_poll) int bw_host_save_dir_poll(char *out, unsigned n);
 BW_WASM_IMPORT(gear_push) void bw_host_gear_push(const void *data, unsigned size);
+BW_WASM_IMPORT(open_settings) void bw_host_open_settings(void);
 BW_WASM_IMPORT(dex_request_poll) unsigned bw_host_dex_request_poll(void);
 BW_WASM_IMPORT(dex_index_push) void bw_host_dex_index_push(const void *data, unsigned size);
 BW_WASM_IMPORT(dex_detail_push) void bw_host_dex_detail_push(const void *data, unsigned size);

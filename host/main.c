@@ -402,6 +402,12 @@ void w2c_eidos_gear_push(struct w2c_eidos *e, u32 data, u32 size)
     host_gear_update((const PokebwGearSnapshot *)host_ptr(data, size));
 }
 
+void w2c_eidos_open_settings(struct w2c_eidos *e)
+{
+    (void)e;
+    host_imgui_open_settings();
+}
+
 u32 w2c_eidos_dex_request_poll(struct w2c_eidos *e)
 {
     (void)e;

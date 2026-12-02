@@ -53,6 +53,10 @@
 extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
 extern u32  pokebw_player_pack_version(void) __attribute__((weak));
 extern int  pokebw_player_pack_get_front_rgba80(u8 out_rgba[80 * 80 * 4]) __attribute__((weak));
+#if defined(__wasm__)
+__attribute__((import_module("eidos"), import_name("open_settings")))
+extern void bw_host_open_settings(void);
+#endif
 #include "port.h"
 #include "settings.h"
 #include "g2d.h"
@@ -1012,6 +1016,30 @@ static void options_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in
             if (st & EIDOS_UI_CLICK) {
                 tap(148, 180);
             }
+#if defined(__wasm__)
+            {
+                const char *l_gs = "GRAYSCALE";
+                int tw = ui_text_w(l_gs, UI_FONT_SMALL) + 12;
+                int avail_gs = xq - 4 - x;
+                if (avail_gs >= 28) {
+                    if (tw > avail_gs) {
+                        l_gs = "MOD";
+                        tw = ui_text_w(l_gs, UI_FONT_SMALL) + 10;
+                        if (tw > avail_gs) {
+                            tw = avail_gs;
+                        }
+                    }
+                    hr.x = x; hr.y = tabs_y; hr.w = tw; hr.h = 14;
+                    st = prompt ? 0 : eidos_ui_hit(hr);
+                    pill(c, x, tabs_y, tw, 14, l_gs, (st & EIDOS_UI_HOVER) ? 2 : 1,
+                         UI_DEX, UI_DEX2, UI_FONT_SMALL);
+                    if (st & EIDOS_UI_CLICK) {
+                        eidos_ui_sound(0x547);
+                        bw_host_open_settings();
+                    }
+                }
+            }
+#endif
         }
     }
 

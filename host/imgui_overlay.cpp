@@ -25,8 +25,14 @@
 
 namespace {
 
+enum OverlayMode {
+    OVERLAY_CLOSED    = 0,
+    OVERLAY_COMPANION = 1,
+    OVERLAY_SETTINGS  = 2,
+};
+
 int g_initialized = 0;
-int g_open = 0;
+OverlayMode g_mode = OVERLAY_CLOSED;
 float g_applied_scale = 0.0f;
 int g_applied_theme = -1;
 ImGuiStyle g_base_style;
@@ -890,10 +896,452 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
     dl->AddRect(p0, p1, IM_COL32(75, 85, 105, 255), 6.0f, 0, 1.2f);
 }
 
-void draw_gear_tab(void)
+static bool is_wide_companion_layout(void)
 {
-    static int g_confirm_restore_slot = 0;
-    const PokebwGearSnapshot *gear = host_gear_get();
+    return ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 34.0f;
+}
+
+void draw_companion_hmtm_tab(const PokebwGearSnapshot *gear)
+{
+    ImGui::Spacing();
+    if (gear->valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to use field moves.");
+        return;
+    }
+
+    static const char *const k_fm_names[POKEBW_GEAR_FIELD_MOVES] = {
+        "Cut", "Fly", "Surf", "Strength", "Waterfall", "Dive", "Flash", "Dig"
+    };
+    int order[POKEBW_GEAR_FIELD_MOVES];
+    int count = 0;
+
+    for (int tier = 0; tier < 3; tier++) {
+        for (int i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
+            const PokebwGearFieldMove &fm = gear->field_moves[i];
+            int t = fm.usable ? 0 : (fm.party_slot < 6u ? 1 : 2);
+            if (t == tier) {
+                order[count++] = i;
+            }
+        }
+    }
+
+    int cols = (ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 42.0f) ? 4 : 2;
+    float btn_h = ImGui::GetFrameHeight() * 1.45f;
+    if (ImGui::BeginTable("##hm_grid", cols, ImGuiTableFlags_SizingStretchSame)) {
+        for (int k = 0; k < count; k++) {
+            int idx = order[k];
+            const PokebwGearFieldMove &fm = gear->field_moves[idx];
+            const char *mname = k_fm_names[idx];
+
+            ImGui::TableNextColumn();
+            ImGui::PushID(idx);
+            if (fm.usable && fm.party_slot < gear->party_count) {
+                char btn[64];
+                std::snprintf(btn, sizeof(btn), "%s\n(%s)",
+                              mname, gear->party[fm.party_slot].name);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.52f, 0.36f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.64f, 0.44f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.42f, 0.28f, 1.0f));
+                if (ImGui::Button(btn, ImVec2(-1.0f, btn_h))) {
+                    host_hm_request_use((int)fm.skill_index,
+                                        static_cast<unsigned long long>(SDL_GetTicks()));
+                    g_mode = OVERLAY_CLOSED;
+                }
+                ImGui::PopStyleColor(3);
+            } else {
+                const char *reason = "No user";
+                if (fm.party_slot < 6u) {
+                    switch (fm.skill_index) {
+                    case 0:  reason = "Face tree";     break;
+                    case 4:  reason = "Outdoors only"; break;
+                    case 1:  reason = "Face water";    break;
+                    case 3:  reason = "Face boulder";  break;
+                    case 2:  reason = "Face falls";    break;
+                    case 10: reason = "Deep water";    break;
+                    case 5:  reason = "Dark cave";     break;
+                    case 7:  reason = "Caves only";    break;
+                    default: reason = "Blocked";       break;
+                    }
+                }
+                char btn[64];
+                std::snprintf(btn, sizeof(btn), "%s\n%s", mname, reason);
+                ImGui::BeginDisabled();
+                ImGui::Button(btn, ImVec2(-1.0f, btn_h));
+                ImGui::EndDisabled();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (host_hm_last_status() < 0) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Field move unavailable right now (free-roam overworld only).");
+    }
+}
+
+void draw_party_member_card(const PokebwGearMon &mon)
+{
+    ImGui::BeginGroup();
+    if (mon.is_egg) {
+        ImGui::Text("Egg");
+        if (mon.egg_hatch_boost != 0u) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.48f, 1.0f),
+                               "[2x Hatch]");
+        }
+        if (mon.egg_steps_left == 0u) {
+            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.44f, 1.0f),
+                               "Ready to hatch on next step!");
+        } else {
+            float efrac = (mon.egg_steps_max > 0u)
+                              ? std::clamp(1.0f - static_cast<float>(mon.egg_steps_left) /
+                                                      static_cast<float>(mon.egg_steps_max),
+                                           0.0f, 1.0f)
+                              : 0.0f;
+            char egg_buf[48];
+            std::snprintf(egg_buf, sizeof(egg_buf), "%u steps left (%u cyc)",
+                          (unsigned)mon.egg_steps_left, (unsigned)mon.egg_cycles_left);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.92f, 0.72f, 0.24f, 1.0f));
+            ImGui::ProgressBar(efrac, ImVec2(-1.0f, 0.0f), egg_buf);
+            ImGui::PopStyleColor();
+        }
+    } else {
+        if (std::strcmp(mon.name, mon.species_name) != 0) {
+            ImGui::Text("%s (%s)  Lv.%u", mon.name, mon.species_name, (unsigned)mon.level);
+        } else {
+            ImGui::Text("%s  Lv.%u", mon.name, (unsigned)mon.level);
+        }
+        const char *st_label = nullptr;
+        ImVec4 st_col(1.0f, 1.0f, 1.0f, 1.0f);
+        if (mon.hp == 0u) {
+            st_label = "FNT";
+            st_col = ImVec4(0.88f, 0.22f, 0.26f, 1.0f);
+        } else {
+            format_status_badge(mon.status, &st_label, &st_col);
+        }
+        if (st_label != nullptr) {
+            ImGui::SameLine();
+            ImGui::TextColored(st_col, "[%s]", st_label);
+        }
+
+        float frac = mon.max_hp > 0u
+                         ? std::clamp(static_cast<float>(mon.hp) / static_cast<float>(mon.max_hp), 0.0f, 1.0f)
+                         : 0.0f;
+        ImVec4 hp_col = frac > 0.5f
+                            ? ImVec4(0.24f, 0.80f, 0.40f, 1.0f)
+                            : (frac > 0.2f ? ImVec4(0.92f, 0.78f, 0.22f, 1.0f)
+                                           : ImVec4(0.92f, 0.28f, 0.24f, 1.0f));
+        char hp_buf[32];
+        std::snprintf(hp_buf, sizeof(hp_buf), "HP %u/%u", (unsigned)mon.hp, (unsigned)mon.max_hp);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, hp_col);
+        ImGui::ProgressBar(frac, ImVec2(-1.0f, 0.0f), hp_buf);
+        ImGui::PopStyleColor();
+
+        if (mon.move_count > 0u && ImGui::BeginTable("##moves", 2, ImGuiTableFlags_SizingStretchSame)) {
+            for (int m = 0; m < (int)mon.move_count && m < POKEBW_GEAR_MAX_MOVES; m++) {
+                const PokebwGearMove &mv = mon.moves[m];
+                int ti = mv.type < 18u ? (int)mv.type : 17;
+                ImVec4 tc = k_type_colors[ti];
+                ImVec4 fill(tc.x * 0.42f, tc.y * 0.42f, tc.z * 0.42f, 0.95f);
+                ImVec4 border(tc.x * 0.88f, tc.y * 0.88f, tc.z * 0.88f, 1.0f);
+
+                ImGui::TableNextColumn();
+                ImGui::PushStyleColor(ImGuiCol_Button, fill);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill);
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill);
+                ImGui::PushStyleColor(ImGuiCol_Border, border);
+                char mv_buf[48];
+                std::snprintf(mv_buf, sizeof(mv_buf), "%s  %u/%u",
+                              mv.name, (unsigned)mv.pp, (unsigned)mv.max_pp);
+                ImGui::Button(mv_buf, ImVec2(-1.0f, 0.0f));
+                ImGui::PopStyleColor(4);
+            }
+            ImGui::EndTable();
+        }
+    }
+    ImGui::EndGroup();
+}
+
+void draw_companion_party_tab(const PokebwGearSnapshot *gear)
+{
+    ImGui::Spacing();
+    if (gear->valid == 0u || gear->party_count == 0u) {
+        ImGui::TextDisabled("Enter the overworld to sync party data.");
+        return;
+    }
+
+    if (is_wide_companion_layout() && gear->party_count > 1u) {
+        if (ImGui::BeginTable("##party_cols", 2,
+                              ImGuiTableFlags_SizingStretchSame |
+                                  ImGuiTableFlags_BordersInnerV |
+                                  ImGuiTableFlags_BordersInnerH)) {
+            for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
+                ImGui::TableNextColumn();
+                ImGui::PushID(p);
+                draw_party_member_card(gear->party[p]);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    } else {
+        for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
+            ImGui::PushID(p);
+            draw_party_member_card(gear->party[p]);
+            if (p + 1 < (int)gear->party_count) {
+                ImGui::Separator();
+            }
+            ImGui::PopID();
+        }
+    }
+}
+
+void draw_daycare_status_block(const PokebwGearSnapshot *gear)
+{
+    const PokebwGearDaycare &dc = gear->daycare;
+    if (gear->valid == 0u || dc.valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to read Route 3 Day Care status.");
+        return;
+    }
+
+    if (dc.egg_ready != 0u) {
+        ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.48f, 1.0f),
+                           "EGG READY! Talk to the Day Care Man on Route 3.");
+        ImGui::Spacing();
+    }
+
+    if (dc.parent_count == 0u) {
+        ImGui::TextDisabled("No Pokemon currently deposited in Day Care.");
+        return;
+    }
+
+    static const char *const k_iv_names[6] = {
+        "HP", "Atk", "Def", "SpA", "SpD", "Spe"
+    };
+    for (int s = 0; s < 2; s++) {
+        const PokebwGearDaycareParent &p = dc.parents[s];
+        if (!p.present) {
+            continue;
+        }
+        const char *nat = (p.nature < 25u) ? k_nature_names[p.nature] : "Hardy";
+        const char *gstr = (p.gender == 0u) ? "M" : (p.gender == 1u ? "F" : "-");
+        ImGui::Text("Slot %d: %s [%s] Lv.%u", s + 1, p.name, gstr, (unsigned)p.level);
+        if (p.levels_gained > 0u) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.52f, 1.0f), "(+%u)",
+                               (unsigned)p.levels_gained);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("| %s | %s", nat, daycare_lang_tag(p.language));
+        if (p.held_item != 0u && p.item_name[0] != '\0') {
+            ImGui::Text("  Holding: %s", p.item_name);
+        }
+        char iv_buf[96];
+        int off = 0;
+        for (int k = 0; k < 6; k++) {
+            int n = std::snprintf(iv_buf + off, sizeof(iv_buf) - static_cast<size_t>(off),
+                                  "%s%s %u%s", k > 0 ? " | " : "",
+                                  k_iv_names[k], (unsigned)p.ivs[k],
+                                  (dc.power_stat[s] == k) ? "*" : "");
+            if (n > 0) off += n;
+        }
+        ImGui::TextDisabled("  IVs: %s", iv_buf);
+    }
+
+    if (dc.parent_count == 2u) {
+        ImGui::Separator();
+        if (dc.compat_score == 0u) {
+            ImGui::TextColored(ImVec4(0.95f, 0.34f, 0.32f, 1.0f),
+                               "Compatibility: Incompatible (0%% - will not produce an Egg)");
+        } else {
+            ImVec4 ccol = (dc.compat_score >= 70u)
+                              ? ImVec4(0.32f, 0.94f, 0.48f, 1.0f)
+                              : (dc.compat_score >= 50u ? ImVec4(0.95f, 0.82f, 0.24f, 1.0f)
+                                                        : ImVec4(0.96f, 0.56f, 0.22f, 1.0f));
+            const char *clabel = (dc.compat_score >= 70u) ? "High (fast)"
+                                 : (dc.compat_score >= 50u ? "Medium" : "Low (slow)");
+            ImGui::TextColored(ccol, "Compatibility: %s (%u/1600 per 16 steps)",
+                               clabel, (unsigned)dc.compat_score);
+            if (dc.egg_ready == 0u) {
+                ImGui::TextDisabled("Next egg check in %u step%s",
+                                    (unsigned)dc.egg_check_steps,
+                                    dc.egg_check_steps == 1u ? "" : "s");
+            }
+
+            if (dc.egg_species != 0u) {
+                unsigned base_steps = static_cast<unsigned>(dc.egg_cycles) * 257u;
+                if (dc.egg_alt_flag == 1u) {
+                    ImGui::Text("Egg Species: Nidoran F / Nidoran M (50/50) (~%u steps)",
+                                base_steps);
+                } else if (dc.egg_alt_flag == 2u) {
+                    ImGui::Text("Egg Species: Volbeat / Illumise (50/50) (~%u steps)",
+                                base_steps);
+                } else {
+                    ImGui::Text("Egg Species: %s (~%u steps, %u cycles)",
+                                dc.egg_species_name, base_steps, (unsigned)dc.egg_cycles);
+                }
+            }
+
+            if (dc.egg_move_count > 0u) {
+                char mv_line[128];
+                int off = 0;
+                for (int m = 0; m < (int)dc.egg_move_count && m < 4; m++) {
+                    int n = std::snprintf(mv_line + off,
+                                          sizeof(mv_line) - static_cast<size_t>(off),
+                                          "%s%s", m > 0 ? ", " : "", dc.egg_move_names[m]);
+                    if (n > 0) off += n;
+                }
+                ImGui::TextWrapped("Egg Moves: %s", mv_line);
+            }
+
+            if (dc.everstone_mask == 3u) {
+                const char *n0 = k_nature_names[dc.everstone_nature[0] % 25u];
+                const char *n1 = k_nature_names[dc.everstone_nature[1] % 25u];
+                ImGui::TextWrapped("Nature: 25%% %s / 25%% %s / 50%% Random (Dual Everstone)", n0, n1);
+            } else if (dc.everstone_mask == 1u || dc.everstone_mask == 2u) {
+                int es = (dc.everstone_mask == 2u) ? 1 : 0;
+                const char *enat = k_nature_names[dc.everstone_nature[es] % 25u];
+                ImGui::Text("Nature: 50%% %s (Everstone on Slot %d)", enat, es + 1);
+            } else {
+                ImGui::TextDisabled("Nature: Random (1/25 each - equip Everstone for 50%%)");
+            }
+
+            if (dc.power_stat[0] >= 0 && dc.power_stat[1] >= 0) {
+                int s0 = dc.power_stat[0], s1 = dc.power_stat[1];
+                ImGui::TextWrapped("IVs: 50%% %s (%u) / 50%% %s (%u) + 2 Random from Parents",
+                                   k_iv_names[s0], (unsigned)dc.parents[0].ivs[s0],
+                                   k_iv_names[s1], (unsigned)dc.parents[1].ivs[s1]);
+            } else if (dc.power_stat[0] >= 0 || dc.power_stat[1] >= 0) {
+                int ps = (dc.power_stat[0] >= 0) ? 0 : 1;
+                int st = dc.power_stat[ps];
+                ImGui::TextWrapped("IVs: Guaranteed %s (%u) from Slot %d + 2 Random from Parents",
+                                   k_iv_names[st], (unsigned)dc.parents[ps].ivs[st], ps + 1);
+            } else {
+                ImGui::TextDisabled("IVs: 3 Random IVs inherited from parents (no Power Item)");
+            }
+
+            static const char *const k_mult_odds[5] = {
+                "1/8192", "1/1024", "1/256", "1/64", "100%"
+            };
+            int ms = static_cast<int>(dc.shiny_odds_setting);
+            if (ms < 0 || ms > 4) ms = 0;
+            if (dc.shiny_odds_setting > 0u) {
+                ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.28f, 1.0f),
+                                   "Shiny Odds: %s (Shiny Multiplier active%s)",
+                                   k_mult_odds[ms],
+                                   dc.masuda_active ? " + Masuda" : "");
+            } else if (dc.masuda_active) {
+                ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.28f, 1.0f),
+                                   "Shiny Odds: ~1/1365 (Masuda Method active - 6x rolls)");
+            } else {
+                ImGui::TextDisabled("Shiny Odds: 1/8192 (Masuda inactive - same language)");
+            }
+        }
+    }
+}
+
+void draw_party_eggs_block(const PokebwGearSnapshot *gear)
+{
+    ImGui::TextColored(ImVec4(0.96f, 0.80f, 0.36f, 1.0f), "Party Eggs Hatch Tracker");
+    if (gear->valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to track Egg steps.");
+        return;
+    }
+    int eggs = 0;
+    for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
+        const PokebwGearMon &mon = gear->party[p];
+        if (!mon.is_egg) {
+            continue;
+        }
+        eggs++;
+        ImGui::PushID(400 + p);
+        ImGui::Text("Party Slot %d", p + 1);
+        if (mon.egg_hatch_boost != 0u) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.48f, 1.0f), "[2x Boost]");
+        }
+        if (mon.egg_steps_left == 0u) {
+            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.44f, 1.0f), "Ready to hatch next step!");
+        } else {
+            float efrac = (mon.egg_steps_max > 0u)
+                              ? std::clamp(1.0f - static_cast<float>(mon.egg_steps_left) /
+                                                      static_cast<float>(mon.egg_steps_max),
+                                           0.0f, 1.0f)
+                              : 0.0f;
+            char egg_buf[48];
+            std::snprintf(egg_buf, sizeof(egg_buf), "%u steps left (%u cycles)",
+                          (unsigned)mon.egg_steps_left, (unsigned)mon.egg_cycles_left);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.92f, 0.72f, 0.24f, 1.0f));
+            ImGui::ProgressBar(efrac, ImVec2(-1.0f, 0.0f), egg_buf);
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+    if (eggs == 0) {
+        ImGui::TextDisabled("No Eggs in your active party.");
+    }
+}
+
+void draw_companion_daycare_tab(const PokebwGearSnapshot *gear)
+{
+    ImGui::Spacing();
+    if (is_wide_companion_layout()) {
+        if (ImGui::BeginTable("##daycare_split", 2,
+                              ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Day Care", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+            ImGui::TableSetupColumn("Party Eggs", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            draw_daycare_status_block(gear);
+            ImGui::TableNextColumn();
+            draw_party_eggs_block(gear);
+            ImGui::EndTable();
+        }
+    } else {
+        draw_daycare_status_block(gear);
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        draw_party_eggs_block(gear);
+    }
+}
+
+void draw_radar_habitat_block(const PokebwGearHabitat &hab, const char *title)
+{
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.76f, 0.86f, 1.00f, 1.0f), "%s", title);
+    if (ImGui::BeginTable(title, 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Dex", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Species", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Rate", ImGuiTableColumnFlags_WidthFixed);
+        for (int e = 0; e < (int)hab.count && e < POKEBW_GEAR_MAX_ENC; e++) {
+            const PokebwGearEncEntry &en = hab.entries[e];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (en.dex_state == 2u) {
+                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "[Caught]");
+            } else if (en.dex_state == 1u) {
+                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1.0f), "[Seen]");
+            } else {
+                ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.98f, 1.0f), "[New]");
+            }
+            ImGui::TableNextColumn();
+            ImGui::Text("%s", en.name);
+            ImGui::TableNextColumn();
+            if (en.min_lv == en.max_lv) {
+                ImGui::Text("Lv.%u", (unsigned)en.min_lv);
+            } else {
+                ImGui::Text("Lv.%u-%u", (unsigned)en.min_lv, (unsigned)en.max_lv);
+            }
+            ImGui::TableNextColumn();
+            ImGui::Text("%u%%", (unsigned)en.chance_pct);
+        }
+        ImGui::EndTable();
+    }
+}
+
+void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
+{
     static const char *const k_season_names[] = { "Spring", "Summer", "Autumn", "Winter" };
     static const ImVec4 k_season_colors[] = {
         ImVec4(0.45f, 0.88f, 0.52f, 1.0f),
@@ -912,866 +1360,460 @@ void draw_gear_tab(void)
     };
 
     ImGui::Spacing();
+    if (gear->valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to scan Unova habitats.");
+        return;
+    }
 
-    if (ImGui::CollapsingHeader("Quick Field Moves (HM/TM)", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (gear->valid == 0u) {
-            ImGui::TextDisabled("Enter the overworld to use field moves.");
-        } else {
-            static const char *const k_fm_names[POKEBW_GEAR_FIELD_MOVES] = {
-                "Cut", "Fly", "Surf", "Strength", "Waterfall", "Dive", "Flash", "Dig"
-            };
-            int order[POKEBW_GEAR_FIELD_MOVES];
-            int count = 0;
+    int season_idx = (int)(gear->season & 3u);
+    ImGui::Text("%s", gear->zone_name);
+    ImGui::SameLine();
+    ImGui::TextColored(k_season_colors[season_idx], "[%s]", k_season_names[season_idx]);
+    if (gear->catch_em_all_active != 0u) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.96f, 1.0f), "[Catch 'Em All]");
+    }
 
-            for (int tier = 0; tier < 3; tier++) {
-                for (int i = 0; i < POKEBW_GEAR_FIELD_MOVES; i++) {
-                    const PokebwGearFieldMove &fm = gear->field_moves[i];
-                    int t = fm.usable ? 0 : (fm.party_slot < 6u ? 1 : 2);
-                    if (t == tier) {
-                        order[count++] = i;
-                    }
+    if (gear->has_encounters == 0u) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("No wild encounters in this area.");
+        return;
+    }
+
+    bool has_land = false, has_water = false;
+    for (int h = 0; h < 3; h++) {
+        if (gear->habitats[h].count > 0u) has_land = true;
+    }
+    for (int h = 3; h < POKEBW_GEAR_HABITATS; h++) {
+        if (gear->habitats[h].count > 0u) has_water = true;
+    }
+
+    if (is_wide_companion_layout() && has_land && has_water) {
+        if (ImGui::BeginTable("##radar_split", 2,
+                              ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableNextColumn();
+            for (int h = 0; h < 3; h++) {
+                if (gear->habitats[h].count > 0u) {
+                    draw_radar_habitat_block(gear->habitats[h], k_hab_names[h]);
                 }
             }
-
-            if (ImGui::BeginTable("##hm_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
-                for (int k = 0; k < count; k++) {
-                    int idx = order[k];
-                    const PokebwGearFieldMove &fm = gear->field_moves[idx];
-                    const char *mname = k_fm_names[idx];
-
-                    ImGui::TableNextColumn();
-                    ImGui::PushID(idx);
-                    if (fm.usable && fm.party_slot < gear->party_count) {
-                        char btn[64];
-                        std::snprintf(btn, sizeof(btn), "%s (%s)",
-                                      mname, gear->party[fm.party_slot].name);
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.52f, 0.36f, 0.92f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.64f, 0.44f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.42f, 0.28f, 1.0f));
-                        if (ImGui::Button(btn, ImVec2(-1.0f, 0.0f))) {
-                            host_hm_request_use((int)fm.skill_index,
-                                                static_cast<unsigned long long>(SDL_GetTicks()));
-                            g_open = 0;
-                        }
-                        ImGui::PopStyleColor(3);
-                    } else {
-                        const char *reason = "No user";
-                        if (fm.party_slot < 6u) {
-                            switch (fm.skill_index) {
-                            case 0:  reason = "Face tree";    break;
-                            case 4:  reason = "Outdoors only";break;
-                            case 1:  reason = "Face water";   break;
-                            case 3:  reason = "Face boulder"; break;
-                            case 2:  reason = "Face falls";   break;
-                            case 10: reason = "Deep water";   break;
-                            case 5:  reason = "Dark cave";    break;
-                            case 7:  reason = "Caves only";   break;
-                            default: reason = "Blocked";      break;
-                            }
-                        }
-                        char btn[64];
-                        std::snprintf(btn, sizeof(btn), "%s - %s", mname, reason);
-                        ImGui::BeginDisabled();
-                        ImGui::Button(btn, ImVec2(-1.0f, 0.0f));
-                        ImGui::EndDisabled();
-                    }
-                    ImGui::PopID();
+            ImGui::TableNextColumn();
+            for (int h = 3; h < POKEBW_GEAR_HABITATS; h++) {
+                if (gear->habitats[h].count > 0u) {
+                    draw_radar_habitat_block(gear->habitats[h], k_hab_names[h]);
                 }
-                ImGui::EndTable();
             }
-            if (host_hm_last_status() < 0) {
-                ImGui::TextDisabled("Field move unavailable right now (free-roam overworld only).");
+            ImGui::EndTable();
+        }
+    } else {
+        for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
+            if (gear->habitats[h].count > 0u) {
+                draw_radar_habitat_block(gear->habitats[h], k_hab_names[h]);
             }
         }
     }
+}
 
-    if (ImGui::CollapsingHeader("Party", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (gear->valid == 0u || gear->party_count == 0u) {
-            ImGui::TextDisabled("Enter the overworld to sync party data.");
-        } else {
-            for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
-                const PokebwGearMon &mon = gear->party[p];
-                ImGui::PushID(p);
-                ImGui::BeginGroup();
+void draw_map_item_list_table(const PokebwMapSnapshot *amap, bool show_collected,
+                              int &selected_item_idx, float table_h)
+{
+    if (amap->item_count == 0u) {
+        ImGui::TextDisabled("No item balls or hidden items in this zone.");
+        return;
+    }
+    int order[POKEBW_MAP_MAX_ITEMS];
+    int ord_n = 0;
+    for (int i = 0; i < (int)amap->item_count && i < POKEBW_MAP_MAX_ITEMS; i++) {
+        if (amap->items[i].collected != 0u && !show_collected) {
+            continue;
+        }
+        order[ord_n++] = i;
+    }
+    std::sort(order, order + ord_n, [amap](int a, int b) {
+        const PokebwMapItem &ia = amap->items[a];
+        const PokebwMapItem &ib = amap->items[b];
+        if (ia.collected != ib.collected) {
+            return ia.collected < ib.collected;
+        }
+        int dax = (int)ia.gx - (int)amap->player_gx;
+        int daz = (int)ia.gz - (int)amap->player_gz;
+        int dbx = (int)ib.gx - (int)amap->player_gx;
+        int dbz = (int)ib.gz - (int)amap->player_gz;
+        int da = dax * dax + daz * daz;
+        int db = dbx * dbx + dbz * dbz;
+        return da != db ? (da < db) : (a < b);
+    });
 
-                if (mon.is_egg) {
-                    ImGui::Text("Egg");
-                    if (mon.egg_hatch_boost != 0u) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.48f, 1.0f),
-                                           "[2x Flame Body/Magma Armor]");
-                    }
-                    if (mon.egg_steps_left == 0u) {
-                        ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.44f, 1.0f),
-                                           "Ready to hatch on next step!");
-                    } else {
-                        float efrac = (mon.egg_steps_max > 0u)
-                                          ? std::clamp(1.0f - static_cast<float>(mon.egg_steps_left) /
-                                                                  static_cast<float>(mon.egg_steps_max),
-                                                       0.0f, 1.0f)
-                                          : 0.0f;
-                        char egg_buf[48];
-                        std::snprintf(egg_buf, sizeof(egg_buf), "%u steps left (%u cycles)",
-                                      (unsigned)mon.egg_steps_left, (unsigned)mon.egg_cycles_left);
-                        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.92f, 0.72f, 0.24f, 1.0f));
-                        ImGui::ProgressBar(efrac, ImVec2(-1.0f, 0.0f), egg_buf);
-                        ImGui::PopStyleColor();
-                    }
+    if (ord_n == 0) {
+        ImGui::TextDisabled("Enable \"Show Collected\" to view picked-up items.");
+    } else if (ImGui::BeginTable("##area_item_list", 4,
+                                 ImGuiTableFlags_RowBg |
+                                     ImGuiTableFlags_SizingFixedFit |
+                                     ImGuiTableFlags_ScrollY,
+                                 ImVec2(0.0f, table_h))) {
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        for (int k = 0; k < ord_n; k++) {
+            int idx = order[k];
+            const PokebwMapItem &it = amap->items[idx];
+            int dx = (int)it.gx - (int)amap->player_gx;
+            int dz = (int)it.gz - (int)amap->player_gz;
+            char off_buf[24];
+            if (dx == 0 && dz == 0) {
+                std::snprintf(off_buf, sizeof(off_buf), "Here");
+            } else {
+                int ax = dx < 0 ? -dx : dx;
+                int az = dz < 0 ? -dz : dz;
+                if (ax > 0 && az > 0) {
+                    std::snprintf(off_buf, sizeof(off_buf), "%d%c %d%c",
+                                  az, dz < 0 ? 'N' : 'S', ax, dx < 0 ? 'W' : 'E');
+                } else if (az > 0) {
+                    std::snprintf(off_buf, sizeof(off_buf), "%d%c",
+                                  az, dz < 0 ? 'N' : 'S');
                 } else {
-                    if (std::strcmp(mon.name, mon.species_name) != 0) {
-                        ImGui::Text("%s (%s)  Lv.%u", mon.name, mon.species_name, (unsigned)mon.level);
-                    } else {
-                        ImGui::Text("%s  Lv.%u", mon.name, (unsigned)mon.level);
-                    }
-                    const char *st_label = nullptr;
-                    ImVec4 st_col(1.0f, 1.0f, 1.0f, 1.0f);
-                    if (mon.hp == 0u) {
-                        st_label = "FNT";
-                        st_col = ImVec4(0.88f, 0.22f, 0.26f, 1.0f);
-                    } else {
-                        format_status_badge(mon.status, &st_label, &st_col);
-                    }
-                    if (st_label != nullptr) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(st_col, "[%s]", st_label);
-                    }
-
-                    float frac = mon.max_hp > 0u
-                                     ? std::clamp(static_cast<float>(mon.hp) / static_cast<float>(mon.max_hp), 0.0f, 1.0f)
-                                     : 0.0f;
-                    ImVec4 hp_col = frac > 0.5f
-                                        ? ImVec4(0.24f, 0.80f, 0.40f, 1.0f)
-                                        : (frac > 0.2f ? ImVec4(0.92f, 0.78f, 0.22f, 1.0f)
-                                                       : ImVec4(0.92f, 0.28f, 0.24f, 1.0f));
-                    char hp_buf[32];
-                    std::snprintf(hp_buf, sizeof(hp_buf), "HP %u/%u", (unsigned)mon.hp, (unsigned)mon.max_hp);
-                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, hp_col);
-                    ImGui::ProgressBar(frac, ImVec2(-1.0f, 0.0f), hp_buf);
-                    ImGui::PopStyleColor();
-
-                    if (mon.move_count > 0u && ImGui::BeginTable("##moves", 2, ImGuiTableFlags_SizingStretchSame)) {
-                        for (int m = 0; m < (int)mon.move_count && m < POKEBW_GEAR_MAX_MOVES; m++) {
-                            const PokebwGearMove &mv = mon.moves[m];
-                            int ti = mv.type < 18u ? (int)mv.type : 17;
-                            ImVec4 tc = k_type_colors[ti];
-                            ImVec4 fill(tc.x * 0.42f, tc.y * 0.42f, tc.z * 0.42f, 0.95f);
-                            ImVec4 border(tc.x * 0.88f, tc.y * 0.88f, tc.z * 0.88f, 1.0f);
-
-                            ImGui::TableNextColumn();
-                            ImGui::PushStyleColor(ImGuiCol_Button, fill);
-                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill);
-                            ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill);
-                            ImGui::PushStyleColor(ImGuiCol_Border, border);
-                            char mv_buf[48];
-                            std::snprintf(mv_buf, sizeof(mv_buf), "%s  %u/%u",
-                                          mv.name, (unsigned)mv.pp, (unsigned)mv.max_pp);
-                            ImGui::Button(mv_buf, ImVec2(-1.0f, 0.0f));
-                            ImGui::PopStyleColor(4);
-                        }
-                        ImGui::EndTable();
-                    }
+                    std::snprintf(off_buf, sizeof(off_buf), "%d%c",
+                                  ax, dx < 0 ? 'W' : 'E');
                 }
-                ImGui::EndGroup();
-                if (p + 1 < (int)gear->party_count) {
-                    ImGui::Separator();
+            }
+
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (it.kind == POKEBW_ITEM_BALL) {
+                ImGui::TextColored(ImVec4(0.98f, 0.42f, 0.36f, 1.0f), "[Ball]");
+            } else if (it.kind == POKEBW_ITEM_HIDDEN_DAILY) {
+                ImGui::TextColored(ImVec4(0.84f, 0.58f, 0.98f, 1.0f), "[Daily]");
+            } else {
+                ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f), "[Hidden]");
+            }
+            ImGui::TableNextColumn();
+            char lbl[48];
+            if (it.qty > 1u) {
+                std::snprintf(lbl, sizeof(lbl), "%s x%u##ait_%d",
+                              it.name, (unsigned)it.qty, idx);
+            } else {
+                std::snprintf(lbl, sizeof(lbl), "%s##ait_%d", it.name, idx);
+            }
+            if (ImGui::Selectable(lbl, selected_item_idx == idx,
+                                  ImGuiSelectableFlags_SpanAllColumns)) {
+                selected_item_idx = (selected_item_idx == idx) ? -1 : idx;
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(off_buf);
+            ImGui::TableNextColumn();
+            if (it.collected != 0u) {
+                ImGui::TextDisabled("Got");
+            } else {
+                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "Left");
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
+void draw_companion_map_tab(const PokebwGearSnapshot *gear)
+{
+    ImGui::Spacing();
+    if (gear->valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to scan area items and terrain.");
+        return;
+    }
+
+    static uint64_t s_last_map_poll_ms = 0ull;
+    static uint16_t s_last_map_zone = 0xFFFFu;
+    static bool s_show_collected = false;
+    static bool s_show_warps = true;
+    static float s_map_zoom = 1.4f;
+    static int s_selected_item_idx = -1;
+
+    uint64_t now_ms = SDL_GetTicks();
+    const PokebwMapSnapshot *amap = host_map_get();
+
+    if (amap->valid == 0u || amap->zone_id != gear->zone_id ||
+        s_last_map_zone != gear->zone_id) {
+        s_last_map_zone = static_cast<uint16_t>(gear->zone_id);
+        s_last_map_poll_ms = now_ms;
+        s_selected_item_idx = -1;
+        host_map_request_submit(1, now_ms);
+    } else if (now_ms - s_last_map_poll_ms >= 400ull) {
+        s_last_map_poll_ms = now_ms;
+        host_map_request_submit(0, now_ms);
+    }
+
+    if (amap->valid == 0u) {
+        ImGui::TextDisabled("Scanning map terrain & events...");
+        return;
+    }
+
+    ImGui::Text("%s  (%d, %d)", amap->zone_name,
+                (int)amap->player_gx, (int)amap->player_gz);
+    ImGui::SameLine();
+    ImGui::TextDisabled("|");
+    ImGui::SameLine();
+    if (amap->uncollected_balls == 0u && amap->uncollected_hidden == 0u) {
+        ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f),
+                           "All Area Items Collected! (%u checked)",
+                           (unsigned)amap->item_count);
+    } else {
+        ImGui::TextColored(ImVec4(0.98f, 0.42f, 0.36f, 1.0f),
+                           "%u Item Ball%s",
+                           (unsigned)amap->uncollected_balls,
+                           amap->uncollected_balls == 1u ? "" : "s");
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f),
+                           "%u Hidden Remaining",
+                           (unsigned)amap->uncollected_hidden);
+    }
+
+    ImGui::Checkbox("Show Collected", &s_show_collected);
+    ImGui::SameLine();
+    ImGui::Checkbox("Exits", &s_show_warps);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Rescan")) {
+        s_last_map_poll_ms = now_ms;
+        host_map_request_submit(1, now_ms);
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SliderFloat("##map_zoom", &s_map_zoom, 1.0f, 2.5f, "Zoom %.1fx");
+
+    if (is_wide_companion_layout()) {
+        float row_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() * 1.5f);
+        if (ImGui::BeginTable("##map_split", 2,
+                              ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthStretch, 0.54f);
+            ImGui::TableSetupColumn("Items", ImGuiTableColumnFlags_WidthStretch, 0.46f);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            float cw = std::max(200.0f, ImGui::GetContentRegionAvail().x);
+            float ch = std::clamp(row_h, 240.0f, std::max(260.0f, cw * 0.90f));
+            draw_map_canvas("##area_map_canvas", amap, cw, ch, s_map_zoom,
+                            s_show_warps, s_show_collected, s_selected_item_idx);
+            ImGui::TextDisabled("White=You  Red=Ball  Gold=Hidden  Purple=Daily  Cyan=Exit");
+
+            ImGui::TableNextColumn();
+            draw_map_item_list_table(amap, s_show_collected, s_selected_item_idx, ch);
+            ImGui::EndTable();
+        }
+    } else {
+        float avail_w = ImGui::GetContentRegionAvail().x;
+        float canvas_w = std::max(220.0f, avail_w);
+        float canvas_h = std::clamp(canvas_w * 0.58f, 240.0f,
+                                    std::max(340.0f, ImGui::GetWindowHeight() * 0.48f));
+        draw_map_canvas("##area_map_canvas", amap, canvas_w, canvas_h, s_map_zoom,
+                        s_show_warps, s_show_collected, s_selected_item_idx);
+        ImGui::TextDisabled("Legend: White=You  RedBall=Item Ball  Gold=Hidden  Purple=Daily  Cyan=Exit");
+        float tbl_h = std::min(260.0f, std::max(140.0f, ImGui::GetContentRegionAvail().y));
+        draw_map_item_list_table(amap, s_show_collected, s_selected_item_idx, tbl_h);
+    }
+}
+
+void draw_sort_pc_column(const PokebwGearSnapshot *gear)
+{
+    static int s_pc_sel = -1;
+    static int s_pc_mode = POKEBW_SORT_PC_DEX;
+    static const char *const k_pc_mode_names[] = {
+        "Dex # (National)",
+        "Name (A-Z)",
+        "Level (High -> Low)",
+        "Type",
+        "Shiny First"
+    };
+
+    int usable_boxes = static_cast<int>(gear->box_usable_count);
+    if (usable_boxes > POKEBW_GEAR_MAX_BOXES) {
+        usable_boxes = POKEBW_GEAR_MAX_BOXES;
+    }
+    if (s_pc_sel < 0) {
+        s_pc_sel = (usable_boxes > 0 && gear->box_current < static_cast<uint8_t>(usable_boxes))
+                       ? static_cast<int>(gear->box_current) + 1
+                       : 0;
+    }
+    if (s_pc_sel > usable_boxes) {
+        s_pc_sel = 0;
+    }
+
+    int total_box_mons = 0;
+    for (int b = 0; b < usable_boxes; b++) {
+        total_box_mons += static_cast<int>(gear->box_counts[b]);
+    }
+
+    ImGui::TextColored(ImVec4(0.56f, 0.80f, 1.00f, 1.0f),
+                       "PC Storage (%d Pokemon / %d Boxes)", total_box_mons, usable_boxes);
+    if (usable_boxes > 0) {
+        char pc_preview[64];
+        if (s_pc_sel == 0) {
+            std::snprintf(pc_preview, sizeof(pc_preview),
+                          "All Usable Boxes (%d Pokemon)", total_box_mons);
+        } else {
+            int bi = s_pc_sel - 1;
+            const char *bname = gear->box_names[bi][0] != '\0' ? gear->box_names[bi] : "Box";
+            std::snprintf(pc_preview, sizeof(pc_preview), "%s (%u/30)%s",
+                          bname, static_cast<unsigned>(gear->box_counts[bi]),
+                          (bi == static_cast<int>(gear->box_current)) ? " *" : "");
+        }
+
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::BeginCombo("##target_box", pc_preview)) {
+            char item_lbl[64];
+            std::snprintf(item_lbl, sizeof(item_lbl),
+                          "All Usable Boxes (%d Pokemon)", total_box_mons);
+            if (ImGui::Selectable(item_lbl, s_pc_sel == 0)) {
+                s_pc_sel = 0;
+            }
+            for (int b = 0; b < usable_boxes; b++) {
+                const char *bname = gear->box_names[b][0] != '\0' ? gear->box_names[b] : "Box";
+                std::snprintf(item_lbl, sizeof(item_lbl), "%s (%u/30)%s",
+                              bname, static_cast<unsigned>(gear->box_counts[b]),
+                              (b == static_cast<int>(gear->box_current)) ? " [Current]" : "");
+                ImGui::PushID(b);
+                if (ImGui::Selectable(item_lbl, s_pc_sel == b + 1)) {
+                    s_pc_sel = b + 1;
                 }
                 ImGui::PopID();
             }
+            ImGui::EndCombo();
         }
+
+        s_pc_mode = std::clamp(s_pc_mode, 0, 4);
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::Combo("##box_order", &s_pc_mode, k_pc_mode_names, 5);
+
+        const char *pc_btn = (s_pc_sel == 0) ? "Sort All PC Boxes" : "Sort Selected Box";
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.72f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.54f, 0.84f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.34f, 0.58f, 1.0f));
+        if (ImGui::Button(pc_btn, ImVec2(-1.0f, 0.0f))) {
+            int kind = (s_pc_sel == 0) ? POKEBW_SORT_KIND_PC_ALL : POKEBW_SORT_KIND_PC_BOX;
+            int target = (s_pc_sel == 0) ? 0 : (s_pc_sel - 1);
+            host_sort_request_submit(kind, s_pc_mode, target,
+                                     static_cast<unsigned long long>(SDL_GetTicks()));
+        }
+        ImGui::PopStyleColor(3);
+    } else {
+        ImGui::TextDisabled("PC Box data unavailable yet.");
+    }
+}
+
+void draw_sort_bag_column(const PokebwGearSnapshot *gear)
+{
+    static int s_bag_sel = 0;
+    static int s_bag_mode = POKEBW_SORT_BAG_GAME;
+    static const char *const k_bag_mode_names[] = {
+        "Game Order (Category)",
+        "Name (A-Z)",
+        "Quantity (High -> Low)",
+        "Item ID"
+    };
+    static const char *const k_bag_pocket_names[POKEBW_GEAR_BAG_POCKETS] = {
+        "Items", "Medicine", "TM & HM", "Berries", "Key Items"
+    };
+
+    int total_bag = 0;
+    for (int pk = 0; pk < POKEBW_GEAR_BAG_POCKETS; pk++) {
+        total_bag += static_cast<int>(gear->bag_pocket_counts[pk]);
+    }
+    ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.65f, 1.0f),
+                       "Bag Pockets (%d total stacks)", total_bag);
+
+    s_bag_sel = std::clamp(s_bag_sel, 0, POKEBW_GEAR_BAG_POCKETS);
+    char bag_preview[64];
+    if (s_bag_sel == 0) {
+        std::snprintf(bag_preview, sizeof(bag_preview), "All Pockets (%d stacks)", total_bag);
+    } else {
+        int pk = s_bag_sel - 1;
+        std::snprintf(bag_preview, sizeof(bag_preview), "%s (%u stacks)",
+                      k_bag_pocket_names[pk],
+                      static_cast<unsigned>(gear->bag_pocket_counts[pk]));
     }
 
-    if (ImGui::CollapsingHeader("Day Care Preview (Route 3)")) {
-        const PokebwGearDaycare &dc = gear->daycare;
-        if (gear->valid == 0u || dc.valid == 0u) {
-            ImGui::TextDisabled("Enter the overworld to read Route 3 Day Care status.");
-        } else {
-            if (dc.egg_ready != 0u) {
-                ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.48f, 1.0f),
-                                   "EGG READY! Talk to the Day Care Man on Route 3.");
-                ImGui::Spacing();
-            }
-
-            if (dc.parent_count == 0u) {
-                ImGui::TextDisabled("No Pokemon currently deposited in Day Care.");
-            } else {
-                static const char *const k_iv_names[6] = {
-                    "HP", "Atk", "Def", "SpA", "SpD", "Spe"
-                };
-                for (int s = 0; s < 2; s++) {
-                    const PokebwGearDaycareParent &p = dc.parents[s];
-                    if (!p.present) {
-                        continue;
-                    }
-                    const char *nat = (p.nature < 25u) ? k_nature_names[p.nature] : "Hardy";
-                    const char *gstr = (p.gender == 0u) ? "M" : (p.gender == 1u ? "F" : "-");
-                    ImGui::Text("Slot %d: %s [%s] Lv.%u", s + 1, p.name, gstr, (unsigned)p.level);
-                    if (p.levels_gained > 0u) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.52f, 1.0f), "(+%u)",
-                                           (unsigned)p.levels_gained);
-                    }
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("| %s | %s", nat, daycare_lang_tag(p.language));
-                    if (p.held_item != 0u && p.item_name[0] != '\0') {
-                        ImGui::Text("  Holding: %s", p.item_name);
-                    }
-                    char iv_buf[96];
-                    int off = 0;
-                    for (int k = 0; k < 6; k++) {
-                        int n = std::snprintf(iv_buf + off, sizeof(iv_buf) - static_cast<size_t>(off),
-                                              "%s%s %u%s", k > 0 ? " | " : "",
-                                              k_iv_names[k], (unsigned)p.ivs[k],
-                                              (dc.power_stat[s] == k) ? "*" : "");
-                        if (n > 0) off += n;
-                    }
-                    ImGui::TextDisabled("  IVs: %s", iv_buf);
-                }
-
-                if (dc.parent_count == 2u) {
-                    ImGui::Separator();
-                    if (dc.compat_score == 0u) {
-                        ImGui::TextColored(ImVec4(0.95f, 0.34f, 0.32f, 1.0f),
-                                           "Compatibility: Incompatible (0%% - will not produce an Egg)");
-                    } else {
-                        ImVec4 ccol = (dc.compat_score >= 70u)
-                                          ? ImVec4(0.32f, 0.94f, 0.48f, 1.0f)
-                                          : (dc.compat_score >= 50u ? ImVec4(0.95f, 0.82f, 0.24f, 1.0f)
-                                                                    : ImVec4(0.96f, 0.56f, 0.22f, 1.0f));
-                        const char *clabel = (dc.compat_score >= 70u) ? "High (fast)"
-                                             : (dc.compat_score >= 50u ? "Medium" : "Low (slow)");
-                        ImGui::TextColored(ccol, "Compatibility: %s (%u/1600 per 16 steps)",
-                                           clabel, (unsigned)dc.compat_score);
-
-                        if (dc.egg_species != 0u) {
-                            unsigned base_steps = static_cast<unsigned>(dc.egg_cycles) * 257u;
-                            if (dc.egg_alt_flag == 1u) {
-                                ImGui::Text("Egg Species: Nidoran F / Nidoran M (50/50) (~%u steps)",
-                                            base_steps);
-                            } else if (dc.egg_alt_flag == 2u) {
-                                ImGui::Text("Egg Species: Volbeat / Illumise (50/50) (~%u steps)",
-                                            base_steps);
-                            } else {
-                                ImGui::Text("Egg Species: %s (~%u steps, %u cycles)",
-                                            dc.egg_species_name, base_steps, (unsigned)dc.egg_cycles);
-                            }
-                        }
-
-                        if (dc.egg_move_count > 0u) {
-                            char mv_line[128];
-                            int off = 0;
-                            for (int m = 0; m < (int)dc.egg_move_count && m < 4; m++) {
-                                int n = std::snprintf(mv_line + off,
-                                                      sizeof(mv_line) - static_cast<size_t>(off),
-                                                      "%s%s", m > 0 ? ", " : "", dc.egg_move_names[m]);
-                                if (n > 0) off += n;
-                            }
-                            ImGui::TextWrapped("Egg Moves: %s", mv_line);
-                        }
-
-                        if (dc.everstone_mask == 3u) {
-                            const char *n0 = k_nature_names[dc.everstone_nature[0] % 25u];
-                            const char *n1 = k_nature_names[dc.everstone_nature[1] % 25u];
-                            ImGui::TextWrapped("Nature: 25%% %s / 25%% %s / 50%% Random (Dual Everstone)", n0, n1);
-                        } else if (dc.everstone_mask == 1u || dc.everstone_mask == 2u) {
-                            int es = (dc.everstone_mask == 2u) ? 1 : 0;
-                            const char *enat = k_nature_names[dc.everstone_nature[es] % 25u];
-                            ImGui::Text("Nature: 50%% %s (Everstone on Slot %d)", enat, es + 1);
-                        } else {
-                            ImGui::TextDisabled("Nature: Random (1/25 each - equip Everstone for 50%%)");
-                        }
-
-                        if (dc.power_stat[0] >= 0 && dc.power_stat[1] >= 0) {
-                            int s0 = dc.power_stat[0], s1 = dc.power_stat[1];
-                            ImGui::TextWrapped("IVs: 50%% %s (%u) / 50%% %s (%u) + 2 Random from Parents",
-                                               k_iv_names[s0], (unsigned)dc.parents[0].ivs[s0],
-                                               k_iv_names[s1], (unsigned)dc.parents[1].ivs[s1]);
-                        } else if (dc.power_stat[0] >= 0 || dc.power_stat[1] >= 0) {
-                            int ps = (dc.power_stat[0] >= 0) ? 0 : 1;
-                            int st = dc.power_stat[ps];
-                            ImGui::TextWrapped("IVs: Guaranteed %s (%u) from Slot %d + 2 Random from Parents",
-                                               k_iv_names[st], (unsigned)dc.parents[ps].ivs[st], ps + 1);
-                        } else {
-                            ImGui::TextDisabled("IVs: 3 Random IVs inherited from parents (no Power Item)");
-                        }
-
-                        static const char *const k_mult_odds[5] = {
-                            "1/8192", "1/1024", "1/256", "1/64", "100%"
-                        };
-                        int ms = static_cast<int>(dc.shiny_odds_setting);
-                        if (ms < 0 || ms > 4) ms = 0;
-                        if (dc.shiny_odds_setting > 0u) {
-                            ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.28f, 1.0f),
-                                               "Shiny Odds: %s (Shiny Multiplier active%s)",
-                                               k_mult_odds[ms],
-                                               dc.masuda_active ? " + Masuda" : "");
-                        } else if (dc.masuda_active) {
-                            ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.28f, 1.0f),
-                                               "Shiny Odds: ~1/1365 (Masuda Method active - 6x rolls)");
-                        } else {
-                            ImGui::TextDisabled("Shiny Odds: 1/8192 (Masuda inactive - same language)");
-                        }
-                    }
-                }
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##target_pocket", bag_preview)) {
+        char pk_lbl[64];
+        std::snprintf(pk_lbl, sizeof(pk_lbl), "All Pockets (%d stacks)", total_bag);
+        if (ImGui::Selectable(pk_lbl, s_bag_sel == 0)) {
+            s_bag_sel = 0;
+        }
+        for (int pk = 0; pk < POKEBW_GEAR_BAG_POCKETS; pk++) {
+            std::snprintf(pk_lbl, sizeof(pk_lbl), "%s (%u stacks)",
+                          k_bag_pocket_names[pk],
+                          static_cast<unsigned>(gear->bag_pocket_counts[pk]));
+            if (ImGui::Selectable(pk_lbl, s_bag_sel == pk + 1)) {
+                s_bag_sel = pk + 1;
             }
         }
+        ImGui::EndCombo();
     }
 
-    if (ImGui::CollapsingHeader("Route Radar", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (gear->valid == 0u) {
-            ImGui::TextDisabled("Enter the overworld to scan Unova habitats.");
-        } else {
-            int season_idx = (int)(gear->season & 3u);
-            ImGui::Text("%s", gear->zone_name);
-            ImGui::SameLine();
-            ImGui::TextColored(k_season_colors[season_idx], "[%s]", k_season_names[season_idx]);
-            if (gear->catch_em_all_active != 0u) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.96f, 1.0f), "[Catch 'Em All]");
-            }
+    s_bag_mode = std::clamp(s_bag_mode, 0, 3);
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::Combo("##bag_order", &s_bag_mode, k_bag_mode_names, 4);
 
-            if (gear->has_encounters == 0u) {
-                ImGui::TextDisabled("No wild encounters in this area.");
-            } else {
-                for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
-                    const PokebwGearHabitat &hab = gear->habitats[h];
-                    if (hab.count == 0u) {
-                        continue;
-                    }
-                    ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.76f, 0.86f, 1.00f, 1.0f), "%s", k_hab_names[h]);
-                    if (ImGui::BeginTable(k_hab_names[h], 4,
-                                          ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-                        ImGui::TableSetupColumn("Dex", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("Species", ImGuiTableColumnFlags_WidthStretch);
-                        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("Rate", ImGuiTableColumnFlags_WidthFixed);
-                        for (int e = 0; e < (int)hab.count && e < POKEBW_GEAR_MAX_ENC; e++) {
-                            const PokebwGearEncEntry &en = hab.entries[e];
-                            ImGui::TableNextRow();
-                            ImGui::TableNextColumn();
-                            if (en.dex_state == 2u) {
-                                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "[Caught]");
-                            } else if (en.dex_state == 1u) {
-                                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1.0f), "[Seen]");
-                            } else {
-                                ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.98f, 1.0f), "[New]");
-                            }
-                            ImGui::TableNextColumn();
-                            ImGui::Text("%s", en.name);
-                            ImGui::TableNextColumn();
-                            if (en.min_lv == en.max_lv) {
-                                ImGui::Text("Lv.%u", (unsigned)en.min_lv);
-                            } else {
-                                ImGui::Text("Lv.%u-%u", (unsigned)en.min_lv, (unsigned)en.max_lv);
-                            }
-                            ImGui::TableNextColumn();
-                            ImGui::Text("%u%%", (unsigned)en.chance_pct);
-                        }
-                        ImGui::EndTable();
-                    }
-                }
-            }
+    const char *bag_btn = (s_bag_sel == 0) ? "Sort All Bag Pockets" : "Sort Selected Pocket";
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.42f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.68f, 0.50f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.44f, 0.32f, 1.0f));
+    if (ImGui::Button(bag_btn, ImVec2(-1.0f, 0.0f))) {
+        int kind = (s_bag_sel == 0) ? POKEBW_SORT_KIND_BAG_ALL : POKEBW_SORT_KIND_BAG_POCKET;
+        int target = (s_bag_sel == 0) ? 0 : (s_bag_sel - 1);
+        host_sort_request_submit(kind, s_bag_mode, target,
+                                 static_cast<unsigned long long>(SDL_GetTicks()));
+    }
+    ImGui::PopStyleColor(3);
+}
+
+void draw_companion_sort_tab(const PokebwGearSnapshot *gear)
+{
+    ImGui::Spacing();
+    if (gear->valid == 0u) {
+        ImGui::TextDisabled("Enter the overworld to sort PC Boxes or Bag pockets.");
+        return;
+    }
+    if (is_wide_companion_layout()) {
+        if (ImGui::BeginTable("##sort_split", 2,
+                              ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableNextColumn();
+            draw_sort_pc_column(gear);
+            ImGui::TableNextColumn();
+            draw_sort_bag_column(gear);
+            ImGui::EndTable();
         }
+    } else {
+        draw_sort_pc_column(gear);
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        draw_sort_bag_column(gear);
     }
-
-    if (ImGui::CollapsingHeader("Overhead Area Item Map")) {
-        if (gear->valid == 0u) {
-            ImGui::TextDisabled("Enter the overworld to scan area items and terrain.");
-        } else {
-            static uint64_t s_last_map_poll_ms = 0ull;
-            static uint16_t s_last_map_zone = 0xFFFFu;
-            static bool s_show_collected = false;
-            static bool s_show_warps = true;
-            static float s_map_zoom = 1.4f;
-            static int s_selected_item_idx = -1;
-
-            uint64_t now_ms = SDL_GetTicks();
-            const PokebwMapSnapshot *amap = host_map_get();
-
-            if (amap->valid == 0u || amap->zone_id != gear->zone_id ||
-                s_last_map_zone != gear->zone_id) {
-                s_last_map_zone = static_cast<uint16_t>(gear->zone_id);
-                s_last_map_poll_ms = now_ms;
-                s_selected_item_idx = -1;
-                host_map_request_submit(1, now_ms);
-            } else if (now_ms - s_last_map_poll_ms >= 400ull) {
-                s_last_map_poll_ms = now_ms;
-                host_map_request_submit(0, now_ms);
-            }
-
-            if (amap->valid == 0u) {
-                ImGui::TextDisabled("Scanning map terrain & events...");
-            } else {
-                ImGui::Text("%s  (%d, %d)", amap->zone_name,
-                            (int)amap->player_gx, (int)amap->player_gz);
-                if (amap->uncollected_balls == 0u && amap->uncollected_hidden == 0u) {
-                    ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f),
-                                       "All Area Items Collected! (%u checked)",
-                                       (unsigned)amap->item_count);
-                } else {
-                    ImGui::TextColored(ImVec4(0.98f, 0.42f, 0.36f, 1.0f),
-                                       "%u Item Ball%s",
-                                       (unsigned)amap->uncollected_balls,
-                                       amap->uncollected_balls == 1u ? "" : "s");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("|");
-                    ImGui::SameLine();
-                    ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f),
-                                       "%u Hidden Item%s remaining",
-                                       (unsigned)amap->uncollected_hidden,
-                                       amap->uncollected_hidden == 1u ? "" : "s");
-                }
-
-                ImGui::Checkbox("Show Collected", &s_show_collected);
-                ImGui::SameLine();
-                ImGui::Checkbox("Exits", &s_show_warps);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Rescan")) {
-                    s_last_map_poll_ms = now_ms;
-                    host_map_request_submit(1, now_ms);
-                }
-                ImGui::SetNextItemWidth(-1.0f);
-                ImGui::SliderFloat("##map_zoom", &s_map_zoom, 1.0f, 2.5f, "Zoom %.1fx");
-
-                /* Top-down overhead map canvas centered on player */
-                float avail_w = ImGui::GetContentRegionAvail().x;
-                float canvas_w = std::max(220.0f, avail_w);
-                float canvas_h = std::clamp(canvas_w * 0.56f, 240.0f,
-                                            std::max(360.0f, ImGui::GetWindowHeight() * 0.50f));
-
-                draw_map_canvas("##area_map_canvas", amap, canvas_w, canvas_h, s_map_zoom,
-                                s_show_warps, s_show_collected, s_selected_item_idx);
-
-                /* Legend */
-                ImGui::TextDisabled("Legend: White=You  RedBall=Item Ball  Gold=Hidden  Purple=Daily  Cyan=Exit");
-
-                /* Sorted item list below map (nearest uncollected first) */
-                if (amap->item_count == 0u) {
-                    ImGui::TextDisabled("No item balls or hidden items in this zone.");
-                } else {
-                    int order[POKEBW_MAP_MAX_ITEMS];
-                    int ord_n = 0;
-                    for (int i = 0; i < (int)amap->item_count && i < POKEBW_MAP_MAX_ITEMS; i++) {
-                        if (amap->items[i].collected != 0u && !s_show_collected) {
-                            continue;
-                        }
-                        order[ord_n++] = i;
-                    }
-                    std::sort(order, order + ord_n, [amap](int a, int b) {
-                        const PokebwMapItem &ia = amap->items[a];
-                        const PokebwMapItem &ib = amap->items[b];
-                        if (ia.collected != ib.collected) {
-                            return ia.collected < ib.collected;
-                        }
-                        int dax = (int)ia.gx - (int)amap->player_gx;
-                        int daz = (int)ia.gz - (int)amap->player_gz;
-                        int dbx = (int)ib.gx - (int)amap->player_gx;
-                        int dbz = (int)ib.gz - (int)amap->player_gz;
-                        int da = dax * dax + daz * daz;
-                        int db = dbx * dbx + dbz * dbz;
-                        return da != db ? (da < db) : (a < b);
-                    });
-
-                    if (ord_n == 0) {
-                        ImGui::TextDisabled("Enable \"Show Collected\" to view picked-up items.");
-                    } else if (ImGui::BeginTable("##area_item_list", 4,
-                                                 ImGuiTableFlags_RowBg |
-                                                     ImGuiTableFlags_SizingFixedFit |
-                                                     ImGuiTableFlags_ScrollY,
-                                                 ImVec2(0.0f, std::min(220.0f, 34.0f * (ord_n + 1))))) {
-                        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
-                        ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableHeadersRow();
-                        for (int k = 0; k < ord_n; k++) {
-                            int idx = order[k];
-                            const PokebwMapItem &it = amap->items[idx];
-                            int dx = (int)it.gx - (int)amap->player_gx;
-                            int dz = (int)it.gz - (int)amap->player_gz;
-                            char off_buf[24];
-                            if (dx == 0 && dz == 0) {
-                                std::snprintf(off_buf, sizeof(off_buf), "Here");
-                            } else {
-                                int ax = dx < 0 ? -dx : dx;
-                                int az = dz < 0 ? -dz : dz;
-                                if (ax > 0 && az > 0) {
-                                    std::snprintf(off_buf, sizeof(off_buf), "%d%c %d%c",
-                                                  az, dz < 0 ? 'N' : 'S', ax, dx < 0 ? 'W' : 'E');
-                                } else if (az > 0) {
-                                    std::snprintf(off_buf, sizeof(off_buf), "%d%c",
-                                                  az, dz < 0 ? 'N' : 'S');
-                                } else {
-                                    std::snprintf(off_buf, sizeof(off_buf), "%d%c",
-                                                  ax, dx < 0 ? 'W' : 'E');
-                                }
-                            }
-
-                            ImGui::TableNextRow();
-                            ImGui::TableNextColumn();
-                            if (it.kind == POKEBW_ITEM_BALL) {
-                                ImGui::TextColored(ImVec4(0.98f, 0.42f, 0.36f, 1.0f), "[Ball]");
-                            } else if (it.kind == POKEBW_ITEM_HIDDEN_DAILY) {
-                                ImGui::TextColored(ImVec4(0.84f, 0.58f, 0.98f, 1.0f), "[Daily]");
-                            } else {
-                                ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f), "[Hidden]");
-                            }
-                            ImGui::TableNextColumn();
-                            char lbl[48];
-                            if (it.qty > 1u) {
-                                std::snprintf(lbl, sizeof(lbl), "%s x%u##ait_%d",
-                                              it.name, (unsigned)it.qty, idx);
-                            } else {
-                                std::snprintf(lbl, sizeof(lbl), "%s##ait_%d", it.name, idx);
-                            }
-                            if (ImGui::Selectable(lbl, s_selected_item_idx == idx,
-                                                  ImGuiSelectableFlags_SpanAllColumns)) {
-                                s_selected_item_idx = (s_selected_item_idx == idx) ? -1 : idx;
-                            }
-                            ImGui::TableNextColumn();
-                            ImGui::TextUnformatted(off_buf);
-                            ImGui::TableNextColumn();
-                            if (it.collected != 0u) {
-                                ImGui::TextDisabled("Got");
-                            } else {
-                                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "Left");
-                            }
-                        }
-                        ImGui::EndTable();
-                    }
-                }
-            }
-        }
+    if (host_sort_status()[0] != '\0') {
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", host_sort_status());
     }
+}
 
-    if (ImGui::CollapsingHeader("PC Box & Bag Auto-Sorter")) {
-        if (gear->valid == 0u) {
-            ImGui::TextDisabled("Enter the overworld to sort PC Boxes or Bag pockets.");
-        } else {
-            static int s_pc_sel = -1;
-            static int s_pc_mode = POKEBW_SORT_PC_DEX;
-            static int s_bag_sel = 0;
-            static int s_bag_mode = POKEBW_SORT_BAG_GAME;
-
-            static const char *const k_pc_mode_names[] = {
-                "Dex # (National)",
-                "Name (A-Z)",
-                "Level (High -> Low)",
-                "Type",
-                "Shiny First"
-            };
-            static const char *const k_bag_mode_names[] = {
-                "Game Order (Category)",
-                "Name (A-Z)",
-                "Quantity (High -> Low)",
-                "Item ID"
-            };
-            static const char *const k_bag_pocket_names[POKEBW_GEAR_BAG_POCKETS] = {
-                "Items", "Medicine", "TM & HM", "Berries", "Key Items"
-            };
-
-            int usable_boxes = static_cast<int>(gear->box_usable_count);
-            if (usable_boxes > POKEBW_GEAR_MAX_BOXES) {
-                usable_boxes = POKEBW_GEAR_MAX_BOXES;
-            }
-            if (s_pc_sel < 0) {
-                s_pc_sel = (usable_boxes > 0 && gear->box_current < static_cast<uint8_t>(usable_boxes))
-                               ? static_cast<int>(gear->box_current) + 1
-                               : 0;
-            }
-            if (s_pc_sel > usable_boxes) {
-                s_pc_sel = 0;
-            }
-
-            int total_box_mons = 0;
-            for (int b = 0; b < usable_boxes; b++) {
-                total_box_mons += static_cast<int>(gear->box_counts[b]);
-            }
-
-            ImGui::TextDisabled("PC Storage (%d Pokemon across %d boxes):",
-                                total_box_mons, usable_boxes);
-            if (usable_boxes > 0) {
-                char pc_preview[64];
-                if (s_pc_sel == 0) {
-                    std::snprintf(pc_preview, sizeof(pc_preview),
-                                  "All Usable Boxes (%d Pokemon)", total_box_mons);
-                } else {
-                    int bi = s_pc_sel - 1;
-                    const char *bname = gear->box_names[bi][0] != '\0' ? gear->box_names[bi] : "Box";
-                    std::snprintf(pc_preview, sizeof(pc_preview), "%s (%u/30)%s",
-                                  bname, static_cast<unsigned>(gear->box_counts[bi]),
-                                  (bi == static_cast<int>(gear->box_current)) ? " *" : "");
-                }
-
-                if (ImGui::BeginCombo("Target Box", pc_preview)) {
-                    char item_lbl[64];
-                    std::snprintf(item_lbl, sizeof(item_lbl),
-                                  "All Usable Boxes (%d Pokemon)", total_box_mons);
-                    if (ImGui::Selectable(item_lbl, s_pc_sel == 0)) {
-                        s_pc_sel = 0;
-                    }
-                    for (int b = 0; b < usable_boxes; b++) {
-                        const char *bname = gear->box_names[b][0] != '\0' ? gear->box_names[b] : "Box";
-                        std::snprintf(item_lbl, sizeof(item_lbl), "%s (%u/30)%s",
-                                      bname, static_cast<unsigned>(gear->box_counts[b]),
-                                      (b == static_cast<int>(gear->box_current)) ? " [Current]" : "");
-                        ImGui::PushID(b);
-                        if (ImGui::Selectable(item_lbl, s_pc_sel == b + 1)) {
-                            s_pc_sel = b + 1;
-                        }
-                        ImGui::PopID();
-                    }
-                    ImGui::EndCombo();
-                }
-
-                s_pc_mode = std::clamp(s_pc_mode, 0, 4);
-                ImGui::Combo("Box Order", &s_pc_mode, k_pc_mode_names, 5);
-
-                const char *pc_btn = (s_pc_sel == 0) ? "Sort All PC Boxes" : "Sort Selected Box";
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.72f, 0.92f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.54f, 0.84f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.34f, 0.58f, 1.0f));
-                if (ImGui::Button(pc_btn, ImVec2(-1.0f, 0.0f))) {
-                    int kind = (s_pc_sel == 0) ? POKEBW_SORT_KIND_PC_ALL : POKEBW_SORT_KIND_PC_BOX;
-                    int target = (s_pc_sel == 0) ? 0 : (s_pc_sel - 1);
-                    host_sort_request_submit(kind, s_pc_mode, target,
-                                             static_cast<unsigned long long>(SDL_GetTicks()));
-                }
-                ImGui::PopStyleColor(3);
-            } else {
-                ImGui::TextDisabled("PC Box data unavailable yet.");
-            }
-
+void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *dex_idx,
+                          uint16_t &s_selected_species, uint8_t &s_selected_form,
+                          uint64_t now_ms, bool show_sep)
+{
+    if (dex_det->valid != 0u) {
+        if (show_sep) {
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
-
-            int total_bag = 0;
-            for (int pk = 0; pk < POKEBW_GEAR_BAG_POCKETS; pk++) {
-                total_bag += static_cast<int>(gear->bag_pocket_counts[pk]);
-            }
-            ImGui::TextDisabled("Bag Pockets (%d total item stacks):", total_bag);
-
-            s_bag_sel = std::clamp(s_bag_sel, 0, POKEBW_GEAR_BAG_POCKETS);
-            char bag_preview[64];
-            if (s_bag_sel == 0) {
-                std::snprintf(bag_preview, sizeof(bag_preview), "All Pockets (%d stacks)", total_bag);
-            } else {
-                int pk = s_bag_sel - 1;
-                std::snprintf(bag_preview, sizeof(bag_preview), "%s (%u stacks)",
-                              k_bag_pocket_names[pk],
-                              static_cast<unsigned>(gear->bag_pocket_counts[pk]));
-            }
-
-            if (ImGui::BeginCombo("Target Pocket", bag_preview)) {
-                char pk_lbl[64];
-                std::snprintf(pk_lbl, sizeof(pk_lbl), "All Pockets (%d stacks)", total_bag);
-                if (ImGui::Selectable(pk_lbl, s_bag_sel == 0)) {
-                    s_bag_sel = 0;
-                }
-                for (int pk = 0; pk < POKEBW_GEAR_BAG_POCKETS; pk++) {
-                    std::snprintf(pk_lbl, sizeof(pk_lbl), "%s (%u stacks)",
-                                  k_bag_pocket_names[pk],
-                                  static_cast<unsigned>(gear->bag_pocket_counts[pk]));
-                    if (ImGui::Selectable(pk_lbl, s_bag_sel == pk + 1)) {
-                        s_bag_sel = pk + 1;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-
-            s_bag_mode = std::clamp(s_bag_mode, 0, 3);
-            ImGui::Combo("Bag Order", &s_bag_mode, k_bag_mode_names, 4);
-
-            const char *bag_btn = (s_bag_sel == 0) ? "Sort All Bag Pockets" : "Sort Selected Pocket";
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.42f, 0.92f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.68f, 0.50f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.44f, 0.32f, 1.0f));
-            if (ImGui::Button(bag_btn, ImVec2(-1.0f, 0.0f))) {
-                int kind = (s_bag_sel == 0) ? POKEBW_SORT_KIND_BAG_ALL : POKEBW_SORT_KIND_BAG_POCKET;
-                int target = (s_bag_sel == 0) ? 0 : (s_bag_sel - 1);
-                host_sort_request_submit(kind, s_bag_mode, target,
-                                         static_cast<unsigned long long>(SDL_GetTicks()));
-            }
-            ImGui::PopStyleColor(3);
-
-            if (host_sort_status()[0] != '\0') {
-                ImGui::Spacing();
-                ImGui::TextWrapped("%s", host_sort_status());
-            }
         }
-    }
 
-    if (ImGui::CollapsingHeader("Pokedex Lookup (A-Z / #001-649)")) {
-        static bool s_dex_auto_req = false;
-        static char s_dex_search[40] = "";
-        static int s_dex_sort_az = 1;
-        static int s_dex_letter = 0; /* 0 = All, 1..26 = A..Z */
-        static int s_dex_owned_filter = 0; /* 0=All, 1=Seen+, 2=Caught */
-        static uint16_t s_selected_species = 0u;
-        static uint8_t s_selected_form = 0u;
-
-        const PokebwDexIndex *dex_idx = host_dex_index_get();
-        const PokebwDexDetail *dex_det = host_dex_detail_get();
-
-        if (gear->valid == 0u) {
-            s_dex_auto_req = false;
-            ImGui::TextDisabled("Enter the overworld to browse ROM Pokedex data.");
-        } else {
-            uint64_t now_ms = SDL_GetTicks();
-            uint16_t default_sp = (gear->party_count > 0u && gear->party[0].species >= 1u &&
-                                   gear->party[0].species <= POKEBW_DEX_MAX_SPECIES)
-                                      ? gear->party[0].species
-                                      : 1u;
-            if (s_selected_species == 0u) {
-                s_selected_species = default_sp;
-            }
-            if ((dex_idx->valid == 0u || dex_det->valid == 0u) && !s_dex_auto_req) {
-                s_dex_auto_req = true;
-                host_dex_request_submit(1, s_selected_species, s_selected_form, now_ms);
-            }
-
-            if (gear->party_count > 0u) {
-                ImGui::TextDisabled("Party Jump:");
-                for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
-                    const PokebwGearMon &pm = gear->party[p];
-                    if (pm.is_egg || pm.species == 0u || pm.species > POKEBW_DEX_MAX_SPECIES) {
-                        continue;
-                    }
-                    ImGui::SameLine();
-                    ImGui::PushID(2000 + p);
-                    if (ImGui::SmallButton(pm.species_name[0] != '\0' ? pm.species_name : pm.name)) {
-                        s_selected_species = pm.species;
-                        s_selected_form = 0u;
-                        host_dex_request_submit(dex_idx->valid == 0u ? 1 : 0,
-                                                s_selected_species, 0u, now_ms);
-                    }
-                    ImGui::PopID();
-                }
-            }
-
-            ImGui::SetNextItemWidth(-1.0f);
-            ImGui::InputTextWithHint("##dex_search", "Search Pokemon name or # (e.g. Excadrill, 530)",
-                                     s_dex_search, sizeof(s_dex_search));
-
-            if (ImGui::RadioButton("Sort A-Z", s_dex_sort_az == 1)) {
-                s_dex_sort_az = 1;
-            }
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Sort #001-649", s_dex_sort_az == 0)) {
-                s_dex_sort_az = 0;
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Refresh")) {
-                host_dex_request_submit(1, s_selected_species, s_selected_form, now_ms);
-            }
-
-            static const char *const k_letter_items =
-                "All\0A\0B\0C\0D\0E\0F\0G\0H\0I\0J\0K\0L\0M\0N\0O\0P\0Q\0R\0S\0T\0U\0V\0W\0X\0Y\0Z\0";
-            static const char *const k_owned_items = "All\0Seen+\0Caught\0";
-            ImGui::SetNextItemWidth(110.0f);
-            ImGui::Combo("Letter", &s_dex_letter, k_letter_items);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::Combo("Status", &s_dex_owned_filter, k_owned_items);
-
-            if (host_dex_status()[0] != '\0') {
-                ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.25f, 1.0f), "%s", host_dex_status());
-            }
-
-            if (dex_idx->valid != 0u) {
-                static uint16_t s_filtered[POKEBW_DEX_MAX_SPECIES];
-                int fcount = 0;
-                int num_query = 0;
-                bool is_num_query = true;
-                for (const char *p = s_dex_search; *p != '\0'; p++) {
-                    if (*p == '#') {
-                        continue;
-                    }
-                    if (!std::isdigit(static_cast<unsigned char>(*p))) {
-                        is_num_query = false;
-                        break;
-                    }
-                    num_query = num_query * 10 + (*p - '0');
-                }
-                if (s_dex_search[0] == '\0' || num_query <= 0) {
-                    is_num_query = false;
-                }
-
-                for (int sp = 1; sp <= (int)dex_idx->count && sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
-                    const char *nm = dex_idx->names[sp];
-                    uint8_t ds = dex_idx->dex_state[sp];
-                    if (s_dex_owned_filter == 1 && ds < 1u) {
-                        continue;
-                    }
-                    if (s_dex_owned_filter == 2 && ds < 2u) {
-                        continue;
-                    }
-                    if (s_dex_letter > 0 && nm[0] != '\0') {
-                        char want = static_cast<char>('A' + (s_dex_letter - 1));
-                        char got = static_cast<char>(std::toupper(static_cast<unsigned char>(nm[0])));
-                        if (got != want) {
-                            continue;
-                        }
-                    }
-                    if (s_dex_search[0] != '\0') {
-                        if (is_num_query) {
-                            if (sp != num_query) {
-                                continue;
-                            }
-                        } else if (!dex_icontains(nm, s_dex_search)) {
-                            continue;
-                        }
-                    }
-                    s_filtered[fcount++] = static_cast<uint16_t>(sp);
-                }
-
-                if (s_dex_sort_az != 0 && fcount > 1) {
-                    std::sort(s_filtered, s_filtered + fcount, [dex_idx](uint16_t a, uint16_t b) {
-                        int c = dex_icmp(dex_idx->names[a], dex_idx->names[b]);
-                        return c != 0 ? (c < 0) : (a < b);
-                    });
-                }
-
-                ImGui::TextDisabled("%d matching species", fcount);
-                float dex_list_h = std::max(220.0f, ImGui::GetTextLineHeightWithSpacing() * 7.5f);
-                if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, dex_list_h), ImGuiChildFlags_Borders)) {
-                    ImGuiListClipper clipper;
-                    clipper.Begin(fcount);
-                    while (clipper.Step()) {
-                        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
-                            uint16_t sp = s_filtered[i];
-                            uint8_t ds = dex_idx->dex_state[sp];
-                            const char *tag = (ds == 2u) ? "[C]" : (ds == 1u ? "[S]" : "   ");
-                            char row_label[64];
-                            std::snprintf(row_label, sizeof(row_label), "%s #%03u  %s##drow_%u",
-                                          tag, (unsigned)sp, dex_idx->names[sp], (unsigned)sp);
-                            bool is_sel = (sp == s_selected_species);
-                            if (ImGui::Selectable(row_label, is_sel)) {
-                                s_selected_species = sp;
-                                s_selected_form = 0u;
-                                host_dex_request_submit(0, sp, 0u, now_ms);
-                            }
-                        }
-                    }
-                }
-                ImGui::EndChild();
-            }
-
-            if (dex_det->valid != 0u) {
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-
-                const char *st_label = dex_det->dex_state == 2u
-                                           ? "[Caught]"
-                                           : (dex_det->dex_state == 1u ? "[Seen]" : "[Unseen]");
-                ImVec4 st_col = dex_det->dex_state == 2u
-                                    ? ImVec4(0.35f, 0.90f, 0.45f, 1.0f)
-                                    : (dex_det->dex_state == 1u
-                                           ? ImVec4(0.95f, 0.78f, 0.25f, 1.0f)
-                                           : ImVec4(0.65f, 0.65f, 0.70f, 1.0f));
-                ImGui::Text("#%03u  %s", (unsigned)dex_det->species, dex_det->name);
+        const char *st_label = dex_det->dex_state == 2u
+                                   ? "[Caught]"
+                                   : (dex_det->dex_state == 1u ? "[Seen]" : "[Unseen]");
+        ImVec4 st_col = dex_det->dex_state == 2u
+                            ? ImVec4(0.35f, 0.90f, 0.45f, 1.0f)
+                            : (dex_det->dex_state == 1u
+                                   ? ImVec4(0.95f, 0.78f, 0.25f, 1.0f)
+                                   : ImVec4(0.65f, 0.65f, 0.70f, 1.0f));
+        ImGui::Text("#%03u  %s", (unsigned)dex_det->species, dex_det->name);
                 ImGui::SameLine();
                 ImGui::TextColored(st_col, "%s", st_label);
                 if (dex_det->category[0] != '\0') {
@@ -1997,60 +2039,278 @@ void draw_gear_tab(void)
                     ImGui::EndTabBar();
                 }
             }
-        }
-    }
+}
 
-    if (ImGui::CollapsingHeader("Save Backup Slots")) {
-        int active_slot = host_gear_active_save_slot();
-        ImGui::Text("Active eidos Save: Slot %d / 8", active_slot);
-        ImGui::TextDisabled("Use Title Screen Continue (< Left / Right >) to switch slots 1-8.");
-        ImGui::Spacing();
-
-        for (int s = 1; s <= 3; s++) {
-            PokebwBackupSlotInfo info;
-            host_backup_slot_info(s, &info);
-            ImGui::PushID(100 + s);
-            if (info.exists) {
-                ImGui::Text("Backup %d: %s (%.0f KiB)", s, info.timestamp,
-                            static_cast<double>(info.size_bytes) / 1024.0);
-            } else {
-                ImGui::TextDisabled("Backup %d: Empty", s);
-            }
-            if (ImGui::Button("Backup")) {
-                host_backup_slot_save(s);
-                g_confirm_restore_slot = 0;
+void draw_companion_dex_controls(const PokebwGearSnapshot *gear, const PokebwDexIndex *dex_idx,
+                                 const PokebwDexDetail *dex_det, char (&s_dex_search)[40],
+                                 int &s_dex_sort_az, int &s_dex_letter, int &s_dex_owned_filter,
+                                 uint16_t &s_selected_species, uint8_t &s_selected_form,
+                                 uint64_t now_ms)
+{
+    if (gear->party_count > 0u) {
+        ImGui::TextDisabled("Party:");
+        for (int p = 0; p < (int)gear->party_count && p < POKEBW_GEAR_MAX_PARTY; p++) {
+            const PokebwGearMon &pm = gear->party[p];
+            if (pm.is_egg || pm.species == 0u || pm.species > POKEBW_DEX_MAX_SPECIES) {
+                continue;
             }
             ImGui::SameLine();
-            if (!info.exists) {
-                ImGui::BeginDisabled();
-            }
-            if (g_confirm_restore_slot == s) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.20f, 0.20f, 1.0f));
-                if (ImGui::Button("Confirm Restore?")) {
-                    host_backup_slot_restore(s);
-                    g_confirm_restore_slot = 0;
-                }
-                ImGui::PopStyleColor();
-            } else {
-                if (ImGui::Button("Restore")) {
-                    g_confirm_restore_slot = s;
-                }
-            }
-            if (!info.exists) {
-                ImGui::EndDisabled();
+            ImGui::PushID(2000 + p);
+            if (ImGui::SmallButton(pm.species_name[0] != '\0' ? pm.species_name : pm.name)) {
+                s_selected_species = pm.species;
+                s_selected_form = 0u;
+                host_dex_request_submit(dex_idx->valid == 0u ? 1 : 0,
+                                        s_selected_species, 0u, now_ms);
             }
             ImGui::PopID();
         }
-        if (host_backup_status()[0] != '\0') {
-            ImGui::Spacing();
-            ImGui::TextWrapped("%s", host_backup_status());
+    }
+
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##dex_search", "Search name or # (e.g. Excadrill, 530)",
+                             s_dex_search, sizeof(s_dex_search));
+
+    if (ImGui::RadioButton("A-Z", s_dex_sort_az == 1)) {
+        s_dex_sort_az = 1;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("#001-649", s_dex_sort_az == 0)) {
+        s_dex_sort_az = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Refresh")) {
+        host_dex_request_submit(1, s_selected_species, s_selected_form, now_ms);
+    }
+
+    static const char *const k_letter_items =
+        "All\0A\0B\0C\0D\0E\0F\0G\0H\0I\0J\0K\0L\0M\0N\0O\0P\0Q\0R\0S\0T\0U\0V\0W\0X\0Y\0Z\0";
+    static const char *const k_owned_items = "All\0Seen+\0Caught\0";
+    ImGui::SetNextItemWidth(100.0f);
+    ImGui::Combo("AZ", &s_dex_letter, k_letter_items);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(115.0f);
+    ImGui::Combo("State", &s_dex_owned_filter, k_owned_items);
+
+    if (host_dex_status()[0] != '\0') {
+        ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.25f, 1.0f), "%s", host_dex_status());
+    }
+    (void)dex_det;
+}
+
+void draw_companion_dex_list(const PokebwDexIndex *dex_idx, const char *s_dex_search,
+                             int s_dex_sort_az, int s_dex_letter, int s_dex_owned_filter,
+                             uint16_t &s_selected_species, uint8_t &s_selected_form,
+                             uint64_t now_ms, float list_h)
+{
+    if (dex_idx->valid == 0u) {
+        return;
+    }
+
+    static uint16_t s_filtered[POKEBW_DEX_MAX_SPECIES];
+    int fcount = 0;
+    int num_query = 0;
+    bool is_num_query = true;
+    for (const char *p = s_dex_search; *p != '\0'; p++) {
+        if (*p == '#') {
+            continue;
         }
+        if (!std::isdigit(static_cast<unsigned char>(*p))) {
+            is_num_query = false;
+            break;
+        }
+        num_query = num_query * 10 + (*p - '0');
+    }
+    if (s_dex_search[0] == '\0' || num_query <= 0) {
+        is_num_query = false;
+    }
+
+    for (int sp = 1; sp <= (int)dex_idx->count && sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
+        const char *nm = dex_idx->names[sp];
+        uint8_t ds = dex_idx->dex_state[sp];
+        if (s_dex_owned_filter == 1 && ds < 1u) {
+            continue;
+        }
+        if (s_dex_owned_filter == 2 && ds < 2u) {
+            continue;
+        }
+        if (s_dex_letter > 0 && nm[0] != '\0') {
+            char want = static_cast<char>('A' + (s_dex_letter - 1));
+            char got = static_cast<char>(std::toupper(static_cast<unsigned char>(nm[0])));
+            if (got != want) {
+                continue;
+            }
+        }
+        if (s_dex_search[0] != '\0') {
+            if (is_num_query) {
+                if (sp != num_query) {
+                    continue;
+                }
+            } else if (!dex_icontains(nm, s_dex_search)) {
+                continue;
+            }
+        }
+        s_filtered[fcount++] = static_cast<uint16_t>(sp);
+    }
+
+    if (s_dex_sort_az != 0 && fcount > 1) {
+        std::sort(s_filtered, s_filtered + fcount, [dex_idx](uint16_t a, uint16_t b) {
+            int c = dex_icmp(dex_idx->names[a], dex_idx->names[b]);
+            return c != 0 ? (c < 0) : (a < b);
+        });
+    }
+
+    ImGui::TextDisabled("%d matching species", fcount);
+    if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, list_h), ImGuiChildFlags_Borders)) {
+        ImGuiListClipper clipper;
+        clipper.Begin(fcount);
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
+                uint16_t sp = s_filtered[i];
+                uint8_t ds = dex_idx->dex_state[sp];
+                const char *tag = (ds == 2u) ? "[C]" : (ds == 1u ? "[S]" : "   ");
+                char row_label[64];
+                std::snprintf(row_label, sizeof(row_label), "%s #%03u  %s##drow_%u",
+                              tag, (unsigned)sp, dex_idx->names[sp], (unsigned)sp);
+                bool is_sel = (sp == s_selected_species);
+                if (ImGui::Selectable(row_label, is_sel)) {
+                    s_selected_species = sp;
+                    s_selected_form = 0u;
+                    host_dex_request_submit(0, sp, 0u, now_ms);
+                }
+            }
+        }
+    }
+    ImGui::EndChild();
+}
+
+void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
+{
+    static bool s_dex_auto_req = false;
+    static char s_dex_search[40] = "";
+    static int s_dex_sort_az = 1;
+    static int s_dex_letter = 0; /* 0 = All, 1..26 = A..Z */
+    static int s_dex_owned_filter = 0; /* 0=All, 1=Seen+, 2=Caught */
+    static uint16_t s_selected_species = 0u;
+    static uint8_t s_selected_form = 0u;
+
+    const PokebwDexIndex *dex_idx = host_dex_index_get();
+    const PokebwDexDetail *dex_det = host_dex_detail_get();
+
+    ImGui::Spacing();
+    if (gear->valid == 0u) {
+        s_dex_auto_req = false;
+        ImGui::TextDisabled("Enter the overworld to browse ROM Pokedex data.");
+        return;
+    }
+
+    uint64_t now_ms = SDL_GetTicks();
+    uint16_t default_sp = (gear->party_count > 0u && gear->party[0].species >= 1u &&
+                           gear->party[0].species <= POKEBW_DEX_MAX_SPECIES)
+                              ? gear->party[0].species
+                              : 1u;
+    if (s_selected_species == 0u) {
+        s_selected_species = default_sp;
+    }
+    if ((dex_idx->valid == 0u || dex_det->valid == 0u) && !s_dex_auto_req) {
+        s_dex_auto_req = true;
+        host_dex_request_submit(1, s_selected_species, s_selected_form, now_ms);
+    }
+
+    if (is_wide_companion_layout()) {
+        float full_h = std::max(280.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+        if (ImGui::BeginTable("##dex_split", 2,
+                              ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("List", ImGuiTableColumnFlags_WidthStretch, 0.41f);
+            ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch, 0.59f);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            draw_companion_dex_controls(gear, dex_idx, dex_det, s_dex_search,
+                                        s_dex_sort_az, s_dex_letter, s_dex_owned_filter,
+                                        s_selected_species, s_selected_form, now_ms);
+            float list_h = std::max(140.0f, full_h - 140.0f);
+            draw_companion_dex_list(dex_idx, s_dex_search, s_dex_sort_az, s_dex_letter,
+                                    s_dex_owned_filter, s_selected_species, s_selected_form,
+                                    now_ms, list_h);
+            ImGui::TableNextColumn();
+            if (ImGui::BeginChild("##dex_detail", ImVec2(-1.0f, full_h), ImGuiChildFlags_None)) {
+                draw_dex_detail_pane(dex_det, dex_idx, s_selected_species, s_selected_form, now_ms, false);
+            }
+            ImGui::EndChild();
+            ImGui::EndTable();
+        }
+    } else {
+        draw_companion_dex_controls(gear, dex_idx, dex_det, s_dex_search,
+                                    s_dex_sort_az, s_dex_letter, s_dex_owned_filter,
+                                    s_selected_species, s_selected_form, now_ms);
+        float dex_list_h = std::max(200.0f, ImGui::GetTextLineHeightWithSpacing() * 7.0f);
+        draw_companion_dex_list(dex_idx, s_dex_search, s_dex_sort_az, s_dex_letter,
+                                s_dex_owned_filter, s_selected_species, s_selected_form,
+                                now_ms, dex_list_h);
+        draw_dex_detail_pane(dex_det, dex_idx, s_selected_species, s_selected_form, now_ms, true);
+    }
+}
+
+void draw_companion_backups_tab(const PokebwGearSnapshot *gear)
+{
+    static int g_confirm_restore_slot = 0;
+    int active_slot = host_gear_active_save_slot();
+
+    ImGui::Spacing();
+    ImGui::Text("Active eidos Save: Slot %d / 8", active_slot);
+    ImGui::TextDisabled("Use Title Screen Continue (< Left / Right >) to switch slots 1-8.");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    for (int s = 1; s <= 3; s++) {
+        PokebwBackupSlotInfo info;
+        host_backup_slot_info(s, &info);
+        ImGui::PushID(100 + s);
+        if (info.exists) {
+            ImGui::Text("Backup %d: %s (%.0f KiB)", s, info.timestamp,
+                        static_cast<double>(info.size_bytes) / 1024.0);
+        } else {
+            ImGui::TextDisabled("Backup %d: Empty", s);
+        }
+        if (ImGui::Button("Backup")) {
+            host_backup_slot_save(s);
+            g_confirm_restore_slot = 0;
+        }
+        ImGui::SameLine();
+        if (!info.exists) {
+            ImGui::BeginDisabled();
+        }
+        if (g_confirm_restore_slot == s) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.20f, 0.20f, 1.0f));
+            if (ImGui::Button("Confirm Restore?")) {
+                host_backup_slot_restore(s);
+                g_confirm_restore_slot = 0;
+            }
+            ImGui::PopStyleColor();
+        } else {
+            if (ImGui::Button("Restore")) {
+                g_confirm_restore_slot = s;
+            }
+        }
+        if (!info.exists) {
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+        if (s < 3) {
+            ImGui::Spacing();
+        }
+    }
+    if (host_backup_status()[0] != '\0') {
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", host_backup_status());
     }
 
     if (gear->valid != 0u && gear->ow_sprites_total > 0u) {
         unsigned synth = (gear->ow_sprites_total >= gear->ow_sprites_custom)
                              ? (unsigned)(gear->ow_sprites_total - gear->ow_sprites_custom)
                              : 0u;
+        ImGui::Spacing();
+        ImGui::Separator();
         ImGui::Spacing();
         ImGui::TextDisabled("Overworld Sprite Archive: %u ready (%u custom .bwsp, %u ROM synth)",
                             (unsigned)gear->ow_sprites_total,
@@ -2059,9 +2319,49 @@ void draw_gear_tab(void)
     }
 }
 
+void draw_companion_tabs(const PokebwGearSnapshot *gear)
+{
+    if (ImGui::BeginTabBar("##pokebw_companion_tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if (ImGui::BeginTabItem("Party")) {
+            draw_companion_party_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("HM/TM")) {
+            draw_companion_hmtm_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Radar")) {
+            draw_companion_radar_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Map")) {
+            draw_companion_map_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Dex")) {
+            draw_companion_dex_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Day Care")) {
+            draw_companion_daycare_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Sort")) {
+            draw_companion_sort_tab(gear);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Backups")) {
+            draw_companion_backups_tab(gear);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+}
+
 void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
 {
     bool pokedex = (cfg->ui_theme == 0);
+    bool is_settings = (g_mode == OVERLAY_SETTINGS);
     float ui_scale = std::max(g_applied_scale, 1.5f);
     float ui_mul = std::max(1.0f, g_applied_scale * 0.48f);
     float win_w = std::min(static_cast<float>(safe.w) * 0.94f, std::max(1080.0f, 480.0f * ui_scale));
@@ -2080,7 +2380,10 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
         flags |= ImGuiWindowFlags_NoTitleBar;
     }
 
-    if (ImGui::Begin("Pokemon Grayscale Settings", nullptr, flags)) {
+    const char *win_title = is_settings
+                                ? "Pokemon Grayscale Settings###pokebw_modal"
+                                : "Pokemon Grayscale Companion###pokebw_modal";
+    if (ImGui::Begin(win_title, nullptr, flags)) {
         float child_w = 0.0f;
         float child_h = -ImGui::GetFrameHeightWithSpacing() * 2.2f;
         float scr_w = 0.0f;
@@ -2105,7 +2408,9 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
             draw_pokedex_led(dl, ImVec2(wp.x + 81.0f * ui_mul, led_y), led_r,
                              IM_COL32(58, 228, 102, 255), IM_COL32(70, 245, 115, 70), IM_COL32(210, 255, 220, 230));
 
-            const char *hdr_txt = (ws.x >= 350.0f * ui_mul) ? "POKEDEX // UNOVA OS" : "POKEDEX";
+            const char *hdr_txt = is_settings
+                                      ? ((ws.x >= 350.0f * ui_mul) ? "POKEDEX // SETTINGS" : "SETTINGS")
+                                      : ((ws.x >= 350.0f * ui_mul) ? "POKEDEX // COMPANION" : "COMPANION");
             ImVec2 tx_pos(wp.x + 96.0f * ui_mul, wp.y + 7.0f * ui_mul);
             dl->AddText(ImVec2(tx_pos.x + 1.5f, tx_pos.y + 1.5f), IM_COL32(36, 4, 8, 220), hdr_txt);
             dl->AddText(tx_pos, IM_COL32(248, 245, 242, 255), hdr_txt);
@@ -2117,7 +2422,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.08f, 0.12f, 1.00f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.03f, 0.05f, 1.00f));
             if (ImGui::SmallButton("X##dex_close")) {
-                g_open = 0;
+                g_mode = OVERLAY_CLOSED;
             }
             ImGui::PopStyleColor(3);
 
@@ -2140,12 +2445,9 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
         }
 
         if (ImGui::BeginChild("##tabs_scroll", ImVec2(child_w, child_h), false)) {
-            if (ImGui::BeginTabBar("##pokebw_tabs")) {
-                if (ImGui::BeginTabItem("Gear")) {
-                    draw_gear_tab();
-                    ImGui::EndTabItem();
-                }
-
+            if (!is_settings) {
+                draw_companion_tabs(host_gear_get());
+            } else if (ImGui::BeginTabBar("##pokebw_tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
                 if (ImGui::BeginTabItem("Controls")) {
                     ImGui::Spacing();
                     setting_checkbox("Show On-Screen Controls", nullptr, &cfg->touch_visible);
@@ -2470,12 +2772,12 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     if (cfg->portable_pc != 0) {
                         if (ImGui::Button("Open PC Box (Organize)")) {
                             host_pc_request_open(2, static_cast<unsigned long long>(SDL_GetTicks()));
-                            g_open = 0;
+                            g_mode = OVERLAY_CLOSED;
                         }
                         ImGui::SameLine();
                         if (ImGui::Button("Move Items")) {
                             host_pc_request_open(3, static_cast<unsigned long long>(SDL_GetTicks()));
-                            g_open = 0;
+                            g_mode = OVERLAY_CLOSED;
                         }
                         if (host_pc_last_status() < 0) {
                             ImGui::TextDisabled("Last PC request was blocked (only available while free-roaming on the overworld).");
@@ -2484,7 +2786,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     ImGui::EndTabItem();
                 }
 
-                if (ImGui::BeginTabItem("QoL")) {
+                if (ImGui::BeginTabItem("QoL & Save")) {
                     static const char *const k_transitions[] = { "Original", "Fast", "Seamless" };
                     static const char *const k_ff_speeds[]   = { "2x", "3x", "4x", "Max (Uncapped)" };
                     static const char *const k_shiny_odds[]  = {
@@ -2621,7 +2923,21 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
             }
             if (ImGui::Button("PC Box")) {
                 host_pc_request_open(2, static_cast<unsigned long long>(SDL_GetTicks()));
-                g_open = 0;
+                g_mode = OVERLAY_CLOSED;
+            }
+            if (pokedex) {
+                ImGui::PopStyleColor(3);
+            }
+            ImGui::SameLine();
+        }
+        if (is_settings) {
+            if (pokedex) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.52f, 0.32f, 0.08f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.68f, 0.42f, 0.11f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.52f, 0.15f, 1.00f));
+            }
+            if (ImGui::Button("Reset All")) {
+                host_settings_reset_defaults();
             }
             if (pokedex) {
                 ImGui::PopStyleColor(3);
@@ -2629,12 +2945,12 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
             ImGui::SameLine();
         }
         if (pokedex) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.52f, 0.32f, 0.08f, 0.96f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.68f, 0.42f, 0.11f, 1.00f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.52f, 0.15f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.34f, 0.48f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.14f, 0.45f, 0.64f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.54f, 0.76f, 1.00f));
         }
-        if (ImGui::Button("Reset All")) {
-            host_settings_reset_defaults();
+        if (ImGui::Button(is_settings ? "Companion" : "Settings")) {
+            g_mode = is_settings ? OVERLAY_COMPANION : OVERLAY_SETTINGS;
         }
         if (pokedex) {
             ImGui::PopStyleColor(3);
@@ -2651,7 +2967,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.36f, 0.42f, 1.00f));
         }
         if (ImGui::Button("Close", ImVec2(close_w, 0.0f))) {
-            g_open = 0;
+            g_mode = OVERLAY_CLOSED;
         }
         if (pokedex) {
             ImGui::PopStyleColor(3);
@@ -3041,26 +3357,33 @@ extern "C" {
 
 void host_imgui_toggle(void)
 {
-    g_open = !g_open;
+    g_mode = (g_mode == OVERLAY_CLOSED) ? OVERLAY_COMPANION : OVERLAY_CLOSED;
+    g_pip_finger_active = 0;
+    g_pip_mouse_active = 0;
+}
+
+void host_imgui_open_settings(void)
+{
+    g_mode = OVERLAY_SETTINGS;
     g_pip_finger_active = 0;
     g_pip_mouse_active = 0;
 }
 
 void host_imgui_set_open(int open)
 {
-    g_open = open ? 1 : 0;
+    g_mode = open ? OVERLAY_COMPANION : OVERLAY_CLOSED;
     g_pip_finger_active = 0;
     g_pip_mouse_active = 0;
 }
 
 int host_imgui_is_open(void)
 {
-    return g_open;
+    return (g_mode != OVERLAY_CLOSED) ? 1 : 0;
 }
 
 int host_imgui_point_in_pip(float x, float y)
 {
-    return (!g_open && g_initialized && point_in_pip_rect(x, y)) ? 1 : 0;
+    return (g_mode == OVERLAY_CLOSED && g_initialized && point_in_pip_rect(x, y)) ? 1 : 0;
 }
 
 int host_imgui_process_event(const SDL_Event *ev)
@@ -3068,7 +3391,7 @@ int host_imgui_process_event(const SDL_Event *ev)
     if (!g_initialized || ev == nullptr) {
         return 0;
     }
-    if (!g_open) {
+    if (g_mode == OVERLAY_CLOSED) {
         if (g_pip_rect.w <= 0.0f || g_pip_rect.h <= 0.0f ||
             g_last_ww <= 0.0f || g_last_wh <= 0.0f) {
             g_pip_finger_active = 0;
@@ -3162,8 +3485,9 @@ void host_imgui_render(SDL_Window *window)
     g_last_ns = now;
 
     PokebwSettings *cfg = host_settings_get();
-    bool pip_visible = (!g_open && cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
-    if (!g_open && !cfg->show_fps && !pip_visible) {
+    bool modal_open = (g_mode != OVERLAY_CLOSED);
+    bool pip_visible = (!modal_open && cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
+    if (!modal_open && !cfg->show_fps && !pip_visible) {
         g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
         g_pip_finger_active = 0;
         g_pip_mouse_active = 0;
@@ -3205,7 +3529,7 @@ void host_imgui_render(SDL_Window *window)
     if (cfg->show_fps) {
         draw_fps_badge(safe, pip_visible, cfg->ui_theme);
     }
-    if (g_open) {
+    if (modal_open) {
         draw_settings_modal(safe, cfg);
     }
 

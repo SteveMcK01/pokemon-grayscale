@@ -15,6 +15,7 @@ extern "C" {
 #if defined(HOST_IMGUI)
 
 void host_imgui_toggle(void);
+void host_imgui_open_settings(void);
 void host_imgui_set_open(int open);
 int  host_imgui_is_open(void);
 int  host_imgui_point_in_pip(float x, float y);
@@ -25,6 +26,7 @@ void host_imgui_shutdown(void);
 #else
 
 static inline void host_imgui_toggle(void) {}
+static inline void host_imgui_open_settings(void) {}
 static inline void host_imgui_set_open(int open) { (void)open; }
 static inline int  host_imgui_is_open(void) { return 0; }
 static inline int  host_imgui_point_in_pip(float x, float y) { (void)x; (void)y; return 0; }

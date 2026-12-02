@@ -2897,7 +2897,6 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     const PokebwGearSnapshot *gear = host_gear_get();
     int screen = std::clamp(cfg->pip_screen, 0, 2);
     bool pokedex = (cfg->ui_theme == 0);
-    static const char *const k_short_titles[3] = { "Route", "Map", "DayCare" };
     static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
 
     float top_offset = std::clamp(static_cast<float>(safe.h) * 0.068f, 52.0f, 145.0f);
@@ -2911,74 +2910,8 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f * pad_mul, 4.0f * pad_mul));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
 
-    if (cfg->pip_collapsed != 0) {
-        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
-                                 ImGuiWindowFlags_NoMove |
-                                 ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoSavedSettings |
-                                 ImGuiWindowFlags_NoFocusOnAppearing |
-                                 ImGuiWindowFlags_NoNav;
-        bool egg_alert = (gear->valid != 0u && gear->daycare.egg_ready != 0u);
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.80f);
-        if (ImGui::Begin("##pokebw_pip_pill", nullptr, flags)) {
-            ImVec2 wp = ImGui::GetWindowPos();
-            ImVec2 ws = ImGui::GetWindowSize();
-            g_pip_rect = { wp.x, wp.y, ws.x, ws.y };
-
-            char pill[32];
-            if (pokedex) {
-                std::snprintf(pill, sizeof(pill), egg_alert ? "DEX: EGG! >" : "DEX: %s >",
-                              k_short_titles[screen]);
-                ImVec2 ts = ImGui::CalcTextSize(pill);
-                float icon_w = 24.0f * pad_mul;
-                float px = ImGui::GetStyle().FramePadding.x;
-                float py = ImGui::GetStyle().FramePadding.y;
-                ImVec2 bsz(icon_w + ts.x + px * 2.0f, std::max(ts.y, 14.0f * pad_mul) + py * 2.0f);
-                if (ImGui::InvisibleButton("##dex_pip_pill", bsz)) {
-                    cfg->pip_collapsed = 0;
-                    (void)host_settings_save();
-                }
-                ImVec2 b0 = ImGui::GetItemRectMin();
-                ImVec2 b1 = ImGui::GetItemRectMax();
-                ImDrawList *dl = ImGui::GetWindowDrawList();
-                bool hov = ImGui::IsItemHovered();
-                bool act = ImGui::IsItemActive();
-                ImU32 fill_col = act ? IM_COL32(130, 14, 24, 255)
-                                     : (hov ? IM_COL32(196, 26, 38, 255) : IM_COL32(166, 18, 28, 250));
-                ImU32 rim_col = egg_alert ? IM_COL32(248, 206, 62, 255) : IM_COL32(34, 4, 8, 240);
-                dl->AddRectFilled(b0, b1, fill_col, 8.0f);
-                dl->AddRect(b0, b1, rim_col, 8.0f, 0, egg_alert ? 2.0f : 1.4f);
-
-                float cy = (b0.y + b1.y) * 0.5f;
-                draw_pokedex_lens(dl, ImVec2(b0.x + px + 5.5f * pad_mul, cy), 5.2f * pad_mul);
-                float dot_r = 2.0f * pad_mul;
-                draw_pokedex_led(dl, ImVec2(b0.x + px + 14.5f * pad_mul, cy - 3.2f * pad_mul), dot_r,
-                                 IM_COL32(236, 52, 58, 255), IM_COL32(255, 70, 70, 50), IM_COL32(255, 205, 205, 220));
-                draw_pokedex_led(dl, ImVec2(b0.x + px + 18.8f * pad_mul, cy + 2.8f * pad_mul), dot_r,
-                                 egg_alert ? IM_COL32(250, 220, 62, 255) : IM_COL32(58, 228, 102, 255),
-                                 IM_COL32(90, 245, 130, 55), IM_COL32(230, 255, 235, 220));
-                ImVec2 tpos(b0.x + px + icon_w, cy - ts.y * 0.5f);
-                dl->AddText(ImVec2(tpos.x + 1.0f, tpos.y + 1.0f), IM_COL32(30, 4, 8, 220), pill);
-                dl->AddText(tpos, IM_COL32(248, 246, 244, 255), pill);
-            } else {
-                if (egg_alert) {
-                    std::snprintf(pill, sizeof(pill), "PiP: EGG! >");
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.12f, 0.95f));
-                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.98f, 0.82f, 0.28f, 1.0f));
-                } else {
-                    std::snprintf(pill, sizeof(pill), "PiP: %s >", k_short_titles[screen]);
-                }
-                if (ImGui::Button(pill)) {
-                    cfg->pip_collapsed = 0;
-                    (void)host_settings_save();
-                }
-                if (egg_alert) {
-                    ImGui::PopStyleColor(2);
-                }
-            }
-        }
-        ImGui::End();
-        ImGui::PopFont();
+    if (cfg->pip_enabled == 0 || cfg->pip_collapsed != 0) {
+        g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
         ImGui::PopStyleVar(4);
         return;
     }
@@ -3229,7 +3162,8 @@ void host_imgui_render(SDL_Window *window)
     g_last_ns = now;
 
     PokebwSettings *cfg = host_settings_get();
-    if (!g_open && !cfg->show_fps && !cfg->pip_enabled) {
+    bool pip_visible = (!g_open && cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
+    if (!g_open && !cfg->show_fps && !pip_visible) {
         g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
         g_pip_finger_active = 0;
         g_pip_mouse_active = 0;
@@ -3265,11 +3199,11 @@ void host_imgui_render(SDL_Window *window)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
-    if (!g_open && cfg->pip_enabled != 0) {
+    if (pip_visible) {
         draw_pip_hud(safe, cfg);
     }
     if (cfg->show_fps) {
-        draw_fps_badge(safe, !g_open && cfg->pip_enabled != 0, cfg->ui_theme);
+        draw_fps_badge(safe, pip_visible, cfg->ui_theme);
     }
     if (g_open) {
         draw_settings_modal(safe, cfg);

@@ -229,6 +229,7 @@ extern void  ov010_FLDMMDL_SetStatusBitAttrGetOff(void *mmdl, int flag) POKEBW_W
 extern void  ov010_FLDMMDL_SetStatusBitZoneDeleteOff(void *mmdl, int flag) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetMoveBitAttrEffectOff(void *mmdl, int flag) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetMoveBitShadowVanish(void *mmdl, int flag) POKEBW_WILD_WEAK;
+extern void  ov010_FLDMMDL_SetMoveBit(void *mmdl, uint32_t bits) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetPos(void *mmdl, const struct PokebwWildVecFx32 *pos) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetDrawOffset(void *mmdl, const struct PokebwWildVecFx32 *offset) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetDirAll(void *mmdl, uint16_t dir) POKEBW_WILD_WEAK;
@@ -256,6 +257,9 @@ extern void    *ov021_FIELDMAP_GetSubscreen(void *fieldMap) POKEBW_WILD_WEAK;
 extern void    *ov021_FIELDMAP_GetPlaceName(void *fieldMap) POKEBW_WILD_WEAK;
 extern int      ov021_FIELDMAP_IsEventActive(void *fieldMap) POKEBW_WILD_WEAK;
 extern int      ov021_FIELDMAP_IsMmdlDrawEnabled(int zoneId) POKEBW_WILD_WEAK;
+extern void    *ov021_FIELDMAP_GetEffect(void *fieldMap) POKEBW_WILD_WEAK;
+extern void    *ov021_FIELD_EFFECT_GetResource(void *effectSys, int id) POKEBW_WILD_WEAK;
+extern void     ov021_FLDEFF_SHADOW_Start(void *mmdl, void *effectSys) POKEBW_WILD_WEAK;
 extern void     ov021_FIELD_PLAYER_GetPos(void *player, struct PokebwWildVecFx32 *out) POKEBW_WILD_WEAK;
 extern uint16_t ov021_FIELD_PLAYER_GetDirDisp(void *player) POKEBW_WILD_WEAK;
 extern int      ov021_FIELD_PLAYER_GetFormSlot(void *player) POKEBW_WILD_WEAK;
@@ -693,6 +697,25 @@ static int spawn_wild_in_slot(
     }
     if (ov010_FLDMMDL_SetStatusBitZoneDeleteOff != NULL) {
         ov010_FLDMMDL_SetStatusBitZoneDeleteOff(mmdl, 1);
+    }
+    if (!submerged &&
+        sys != NULL &&
+        ov010_FLDMMDL_SysGetFieldMap != NULL &&
+        ov021_FIELDMAP_GetEffect != NULL &&
+        ov021_FLDEFF_SHADOW_Start != NULL) {
+        void *fm = ov010_FLDMMDL_SysGetFieldMap(sys);
+        void *eff = (fm != NULL) ? ov021_FIELDMAP_GetEffect(fm) : NULL;
+        if (eff != NULL &&
+            (ov021_FIELD_EFFECT_GetResource == NULL ||
+             ov021_FIELD_EFFECT_GetResource(eff, 0) != NULL)) {
+            ov021_FLDEFF_SHADOW_Start(mmdl, eff);
+            if (ov010_FLDMMDL_SetMoveBit != NULL) {
+                ov010_FLDMMDL_SetMoveBit(mmdl, 0x4000u);
+            }
+            if (ov010_FLDMMDL_SetMoveBitShadowVanish != NULL) {
+                ov010_FLDMMDL_SetMoveBitShadowVanish(mmdl, 0);
+            }
+        }
     }
 
     {

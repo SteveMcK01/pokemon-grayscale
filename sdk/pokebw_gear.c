@@ -34,16 +34,22 @@
 #define POKEBW_GEAR_WEAK
 #endif
 
-#define P_SPECIES  0x05u
-#define P_MOVE1    0x36u
-#define P_PP1      0x3Au
-#define P_MAXPP1   0x42u
-#define P_IS_EGG   0x4Cu
-#define P_NICKNAME 0x74u
-#define P_STATUS   0x9Du
-#define P_LEVEL    0x9Eu
-#define P_HP       0xA0u
-#define P_MAX_HP   0xA1u
+#define P_SPECIES        0x05u
+#define P_MOVE1          0x36u
+#define P_PP1            0x3Au
+#define P_MAXPP1         0x42u
+#define P_IS_EGG         0x4Cu
+#define P_NICKNAME       0x74u
+#define P_STATUS         0x9Du
+#define P_LEVEL          0x9Eu
+#define P_HP             0xA0u
+#define P_MAX_HP         0xA1u
+#define P_SPECIES_EXISTS 0xA9u
+
+#define GEAR_BOX_MON_SIZE      0x88u
+#define GEAR_PARTY_MON_SIZE    0xDCu
+#define GEAR_BOX_MONS_PER_BOX  30u
+#define GEAR_MAX_SPECIES       649u
 
 #define MSG_ARC_PATH     "a/0/0/2"
 #define MSG_SPECIES_BANK 70
@@ -79,12 +85,17 @@ extern uint32_t POKE_TOOL_GetPartyValue(void *pp, uint32_t paramId, uintptr_t ar
 extern uint32_t WAZA_TOOL_GetParam(uint32_t moveId, uint32_t paramId) POKEBW_GEAR_WEAK;
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_GEAR_WEAK;
 extern void *ZUKAN_SAVE_GetFromGameData(void *gd) POKEBW_GEAR_WEAK;
+extern uint32_t ZUKAN_SAVE_GetDexObtained(void *zukan) POKEBW_GEAR_WEAK;
 extern uint32_t ZUKAN_SAVE_IsCaught(void *zukan, uint16_t species) POKEBW_GEAR_WEAK;
 extern uint32_t ZUKAN_SAVE_IsSeen(void *zukan, uint16_t species) POKEBW_GEAR_WEAK;
+extern void ZUKAN_SAVE_RegisterSeen(void *zukan, void *mon) POKEBW_GEAR_WEAK;
+extern void ZUKAN_SAVE_RegisterCaught(void *zukan, void *mon) POKEBW_GEAR_WEAK;
 extern void *BOX_SAVEDATA_GetHeader(void *boxMgr) POKEBW_GEAR_WEAK;
 extern uint32_t BOX_SAVEDATA_GetCurrentBox(void *boxMgr) POKEBW_GEAR_WEAK;
 extern uint8_t BOX_SAVEDATA_GetUsableBoxCount(void *boxMgr) POKEBW_GEAR_WEAK;
 extern int BOX_SAVEDATA_CountPokemonInBox(void *boxMgr, uint32_t box) POKEBW_GEAR_WEAK;
+extern void *BOX_SAVEDATA_GetBoxPokemon(void *boxMgr, uint32_t box) POKEBW_GEAR_WEAK;
+extern uint32_t POKE_TOOL_GetBoxValue(void *box, uint32_t paramId, uintptr_t arg) POKEBW_GEAR_WEAK;
 extern uint32_t MYITEM_SAVEDATA_CountUsedSlotsInPocket(void *bag, uint32_t pocket) POKEBW_GEAR_WEAK;
 extern uint16_t ov021_FIELDMAP_GetZoneId(void *fieldMap) POKEBW_GEAR_WEAK;
 extern void pokebw_ow_sprites_stats(uint32_t *out_total, uint32_t *out_custom, uint32_t *out_forms) POKEBW_GEAR_WEAK;
@@ -103,11 +114,137 @@ static uint32_t g_frame_counter = 0u;
 static uint32_t g_last_hm_usable = 0xFFFFFFFFu;
 static uint32_t g_last_hm_slots = 0xFFFFFFFFu;
 static uint32_t g_last_egg_sig = 0xFFFFFFFFu;
+static void    *g_last_dex_zukan = NULL;
+static uint32_t g_last_dex_storage_sig = 0xFFFFFFFFu;
 static PokebwGearSnapshot g_snap;
 
 void pokebw_gear_mark_dirty(void)
 {
     g_force_refresh = 1;
+}
+
+static uint32_t compute_storage_dex_sig(void *zukan, void *party, void *boxMgr)
+{
+    uint32_t sig = (uint32_t)(uintptr_t)zukan;
+    if (party != NULL && POKEPARTY_GetCount != NULL) {
+        uint32_t pc = POKEPARTY_GetCount(party);
+        uint32_t i;
+        if (pc > POKEBW_GEAR_MAX_PARTY) pc = POKEBW_GEAR_MAX_PARTY;
+        sig = sig * 131u + pc;
+        if (POKEPARTY_GetMember != NULL && POKE_TOOL_GetPartyValue != NULL) {
+            for (i = 0u; i < pc; i++) {
+                void *pp = POKEPARTY_GetMember(party, i);
+                if (pp != NULL) {
+                    sig = (sig * 33u) ^
+                          (POKE_TOOL_GetPartyValue(pp, P_SPECIES, 0u) |
+                           (POKE_TOOL_GetPartyValue(pp, P_IS_EGG, 0u) << 12));
+                }
+            }
+        }
+    }
+    if (boxMgr != NULL && BOX_SAVEDATA_GetUsableBoxCount != NULL &&
+        BOX_SAVEDATA_CountPokemonInBox != NULL) {
+        uint32_t usable = (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr);
+        uint32_t b;
+        if (usable > POKEBW_GEAR_MAX_BOXES) usable = POKEBW_GEAR_MAX_BOXES;
+        sig = sig * 37u + usable;
+        for (b = 0u; b < usable; b++) {
+            int cnt = BOX_SAVEDATA_CountPokemonInBox(boxMgr, b);
+            sig = (sig * 17u) ^ (uint32_t)(cnt < 0 ? 0 : cnt);
+        }
+    }
+    return sig;
+}
+
+int pokebw_gear_sync_pokedex_from_storage(void *gd)
+{
+    void *zukan;
+    void *party;
+    void *boxMgr;
+    int synced = 0;
+
+    if (gd == NULL || ZUKAN_SAVE_GetFromGameData == NULL ||
+        ZUKAN_SAVE_RegisterCaught == NULL) {
+        return 0;
+    }
+    zukan = ZUKAN_SAVE_GetFromGameData(gd);
+    if (zukan == NULL) {
+        return 0;
+    }
+    if (ZUKAN_SAVE_GetDexObtained != NULL && ZUKAN_SAVE_GetDexObtained(zukan) == 0u) {
+        return 0;
+    }
+
+    party = (GAME_DATA_GetMyParty != NULL) ? GAME_DATA_GetMyParty(gd) : NULL;
+    if (party != NULL && POKEPARTY_GetCount != NULL &&
+        POKEPARTY_GetMember != NULL && POKE_TOOL_GetPartyValue != NULL) {
+        uint32_t pc = POKEPARTY_GetCount(party);
+        uint32_t i;
+        if (pc > POKEBW_GEAR_MAX_PARTY) pc = POKEBW_GEAR_MAX_PARTY;
+        for (i = 0u; i < pc; i++) {
+            void *pp = POKEPARTY_GetMember(party, i);
+            uint32_t sp;
+            if (pp == NULL || POKE_TOOL_GetPartyValue(pp, P_IS_EGG, 0u) != 0u) {
+                continue;
+            }
+            sp = POKE_TOOL_GetPartyValue(pp, P_SPECIES, 0u);
+            if (sp == 0u || sp > GEAR_MAX_SPECIES) {
+                continue;
+            }
+            if (ZUKAN_SAVE_IsCaught == NULL || !ZUKAN_SAVE_IsCaught(zukan, (uint16_t)sp)) {
+                synced++;
+            }
+            if (ZUKAN_SAVE_RegisterSeen != NULL) {
+                ZUKAN_SAVE_RegisterSeen(zukan, pp);
+            }
+            ZUKAN_SAVE_RegisterCaught(zukan, pp);
+        }
+    }
+
+    boxMgr = (GAME_DATA_GetBoxManager != NULL) ? GAME_DATA_GetBoxManager(gd) : NULL;
+    if (boxMgr != NULL && BOX_SAVEDATA_GetUsableBoxCount != NULL &&
+        BOX_SAVEDATA_GetBoxPokemon != NULL && POKE_TOOL_GetBoxValue != NULL) {
+        uint32_t usable = (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr);
+        uint32_t b;
+        uint32_t pp_buf[GEAR_PARTY_MON_SIZE / 4u];
+        if (usable > POKEBW_GEAR_MAX_BOXES) usable = POKEBW_GEAR_MAX_BOXES;
+        for (b = 0u; b < usable; b++) {
+            const uint8_t *boxMons;
+            uint32_t s;
+            if (BOX_SAVEDATA_CountPokemonInBox != NULL &&
+                BOX_SAVEDATA_CountPokemonInBox(boxMgr, b) <= 0) {
+                continue;
+            }
+            boxMons = (const uint8_t *)BOX_SAVEDATA_GetBoxPokemon(boxMgr, b);
+            if (boxMons == NULL) {
+                continue;
+            }
+            for (s = 0u; s < GEAR_BOX_MONS_PER_BOX; s++) {
+                void *mon = (void *)(boxMons + s * GEAR_BOX_MON_SIZE);
+                uint32_t sp;
+                if (POKE_TOOL_GetBoxValue(mon, P_SPECIES_EXISTS, 0u) == 0u) {
+                    continue;
+                }
+                if (POKE_TOOL_GetBoxValue(mon, P_IS_EGG, 0u) != 0u) {
+                    continue;
+                }
+                sp = POKE_TOOL_GetBoxValue(mon, P_SPECIES, 0u);
+                if (sp == 0u || sp > GEAR_MAX_SPECIES) {
+                    continue;
+                }
+                if (ZUKAN_SAVE_IsCaught == NULL || !ZUKAN_SAVE_IsCaught(zukan, (uint16_t)sp)) {
+                    synced++;
+                }
+                memset(pp_buf, 0, sizeof(pp_buf));
+                memcpy(pp_buf, mon, GEAR_BOX_MON_SIZE);
+                if (ZUKAN_SAVE_RegisterSeen != NULL) {
+                    ZUKAN_SAVE_RegisterSeen(zukan, pp_buf);
+                }
+                ZUKAN_SAVE_RegisterCaught(zukan, pp_buf);
+            }
+        }
+    }
+    return synced;
 }
 
 /* ------------------------------------------------------------------ */
@@ -408,6 +545,24 @@ void pokebw_gear_on_field_tick(void *gameSystem, void *fieldMap)
     egg_sig = pokebw_daycare_egg_step_signature(gd, fieldMap, party);
 
     g_frame_counter++;
+    {
+        void *boxMgr = (GAME_DATA_GetBoxManager != NULL) ? GAME_DATA_GetBoxManager(gd) : NULL;
+        uint32_t dex_sig = compute_storage_dex_sig(
+            (ZUKAN_SAVE_GetFromGameData != NULL) ? ZUKAN_SAVE_GetFromGameData(gd) : NULL,
+            party, boxMgr);
+        void *cur_zukan = (ZUKAN_SAVE_GetFromGameData != NULL) ? ZUKAN_SAVE_GetFromGameData(gd) : NULL;
+        if (cur_zukan != NULL &&
+            (cur_zukan != g_last_dex_zukan ||
+             dex_sig != g_last_dex_storage_sig ||
+             (g_frame_counter % 180u) == 1u)) {
+            int newly = pokebw_gear_sync_pokedex_from_storage(gd);
+            g_last_dex_zukan = cur_zukan;
+            g_last_dex_storage_sig = dex_sig;
+            if (newly > 0) {
+                g_force_refresh = 1;
+            }
+        }
+    }
     if (!g_force_refresh && !g_enc_dirty && zone_id == g_last_zone &&
         hm_usable_mask == g_last_hm_usable &&
         hm_slots_sig == g_last_hm_slots &&

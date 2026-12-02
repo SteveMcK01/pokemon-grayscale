@@ -125,7 +125,7 @@ static void parse_ini_line(const char *section, const char *key, const char *val
         else if (strcmp(key, "pip_enabled") == 0) g_settings.pip_enabled = parse_bool(val);
         else if (strcmp(key, "pip_collapsed") == 0) g_settings.pip_collapsed = parse_bool(val);
         else if (strcmp(key, "pip_screen") == 0) g_settings.pip_screen = clamp_int(atoi(val), 0, 2);
-        else if (strcmp(key, "pip_scale") == 0) g_settings.pip_scale = clamp_int(atoi(val), 60, 150);
+        else if (strcmp(key, "pip_scale") == 0) g_settings.pip_scale = clamp_int(atoi(val), 60, 180);
     } else if (strcmp(section, "Gameplay") == 0) {
         if (strcmp(key, "trade_evo_fix") == 0) g_settings.trade_evo_fix = parse_bool(val);
         else if (strcmp(key, "modern_exp_share") == 0) g_settings.modern_exp_share = parse_bool(val);
@@ -376,7 +376,7 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             s->pip_enabled ? 1 : 0,
             s->pip_collapsed ? 1 : 0,
             clamp_int(s->pip_screen, 0, 2),
-            clamp_int(s->pip_scale, 60, 150),
+            clamp_int(s->pip_scale, 60, 180),
             s->trade_evo_fix ? 1 : 0,
             s->modern_exp_share ? 1 : 0,
             s->hm_freedom ? 1 : 0,

@@ -97,10 +97,10 @@ void update_scale(SDL_Window *window)
         return;
     }
     float short_side = static_cast<float>(std::min(ww, wh));
-    float scale = std::clamp(short_side / 430.0f, 1.35f, 2.85f);
+    float scale = std::clamp(short_side / 360.0f, 1.50f, 4.20f);
     if (std::fabs(scale - g_applied_scale) > 0.05f) {
         ImGuiStyle s = g_base_style;
-        s.ScaleAllSizes(scale * 0.72f);
+        s.ScaleAllSizes(scale * 0.78f);
         s.FontScaleMain = scale;
         ImGui::GetStyle() = s;
         g_applied_scale = scale;
@@ -541,7 +541,8 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
     }
 
     ImVec2 center((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-    float tile_px = 7.0f * zoom;
+    float ui_mul = std::max(1.0f, g_applied_scale * 0.62f);
+    float tile_px = 7.5f * ui_mul * zoom;
 
     dl->PushClipRect(p0, p1, true);
 
@@ -615,8 +616,9 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
             if (it.collected == 0u) {
                 float dx = ix - center.x;
                 float dy = iy - center.y;
-                float half_w = (p1.x - p0.x) * 0.5f - 8.0f;
-                float half_h = (p1.y - p0.y) * 0.5f - 8.0f;
+                float margin = 8.0f * ui_mul;
+                float half_w = (p1.x - p0.x) * 0.5f - margin;
+                float half_h = (p1.y - p0.y) * 0.5f - margin;
                 float scale = std::min(dx != 0.0f ? half_w / std::fabs(dx) : 1e6f,
                                        dy != 0.0f ? half_h / std::fabs(dy) : 1e6f);
                 if (scale < 1.0f) {
@@ -625,9 +627,12 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
                     float len = std::sqrt(dx * dx + dy * dy);
                     float ux = (len > 0.01f) ? (dx / len) : 0.0f;
                     float uy = (len > 0.01f) ? (dy / len) : -1.0f;
-                    ImVec2 tip(ex + ux * 6.0f, ey + uy * 6.0f);
-                    ImVec2 b1(ex - ux * 5.0f - uy * 4.5f, ey - uy * 5.0f + ux * 4.5f);
-                    ImVec2 b2(ex - ux * 5.0f + uy * 4.5f, ey - uy * 5.0f - ux * 4.5f);
+                    float a_tip = 6.0f * ui_mul;
+                    float a_back = 5.0f * ui_mul;
+                    float a_wing = 4.5f * ui_mul;
+                    ImVec2 tip(ex + ux * a_tip, ey + uy * a_tip);
+                    ImVec2 b1(ex - ux * a_back - uy * a_wing, ey - uy * a_back + ux * a_wing);
+                    ImVec2 b2(ex - ux * a_back + uy * a_wing, ey - uy * a_back - ux * a_wing);
                     ImU32 arrow_col = (it.kind == POKEBW_ITEM_BALL)
                                           ? IM_COL32(255, 85, 75, 240)
                                           : IM_COL32(255, 220, 60, 240);
@@ -638,10 +643,11 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
         }
 
         if (it.collected != 0u) {
-            dl->AddCircleFilled(ImVec2(ix, iy), 4.0f, IM_COL32(150, 155, 165, 130));
-            dl->AddCircle(ImVec2(ix, iy), 4.5f, IM_COL32(95, 100, 110, 170), 0, 1.2f);
+            float cr = std::clamp(tile_px * 0.35f, 4.0f, 9.0f);
+            dl->AddCircleFilled(ImVec2(ix, iy), cr, IM_COL32(150, 155, 165, 130));
+            dl->AddCircle(ImVec2(ix, iy), cr + 0.5f, IM_COL32(95, 100, 110, 170), 0, 1.2f);
         } else if (it.kind == POKEBW_ITEM_BALL) {
-            float r = std::clamp(tile_px * 0.52f, 4.2f, 9.0f);
+            float r = std::clamp(tile_px * 0.52f, 4.5f, 16.0f);
             dl->PathArcTo(ImVec2(ix, iy), r, -3.1415926f, 0.0f, 12);
             dl->PathFillConvex(IM_COL32(235, 55, 50, 255));
             dl->PathArcTo(ImVec2(ix, iy), r, 0.0f, 3.1415926f, 12);
@@ -650,17 +656,18 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
             dl->AddLine(ImVec2(ix - r, iy), ImVec2(ix + r, iy), IM_COL32(20, 20, 24, 255), 1.4f);
             dl->AddCircleFilled(ImVec2(ix, iy), r * 0.30f, IM_COL32(255, 255, 255, 255));
         } else {
-            float r = std::clamp(tile_px * 0.56f, 4.5f, 9.5f);
+            float r = std::clamp(tile_px * 0.56f, 4.8f, 17.0f);
             ImVec2 top(ix, iy - r), right(ix + r, iy), bot(ix, iy + r), left(ix - r, iy);
             dl->AddQuadFilled(top, right, bot, left, IM_COL32(255, 214, 48, 255));
             dl->AddQuad(top, right, bot, left, IM_COL32(30, 24, 8, 255), 1.4f);
             if (it.kind == POKEBW_ITEM_HIDDEN_DAILY) {
-                dl->AddCircle(ImVec2(ix, iy), r + 2.5f, IM_COL32(205, 120, 255, 230), 0, 1.6f);
+                dl->AddCircle(ImVec2(ix, iy), r + 2.5f * ui_mul, IM_COL32(205, 120, 255, 230), 0, 1.6f);
             }
         }
 
         if (i == selected_item_idx) {
-            dl->AddCircle(ImVec2(ix, iy), 11.5f, IM_COL32(110, 245, 255, 255), 0, 2.2f);
+            dl->AddCircle(ImVec2(ix, iy), std::clamp(tile_px * 0.85f, 11.5f, 22.0f),
+                          IM_COL32(110, 245, 255, 255), 0, 2.2f);
         }
     }
 
@@ -670,8 +677,8 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
         static const float k_dir_dy[4] = { -1.0f, 1.0f, 0.0f, 0.0f };
         int d = amap->player_dir < 4u ? (int)amap->player_dir : 1;
         float ux = k_dir_dx[d], uy = k_dir_dy[d];
-        float pr = std::clamp(tile_px * 0.65f, 4.8f, 7.0f);
-        ImVec2 tip(center.x + ux * (pr + 1.8f), center.y + uy * (pr + 1.8f));
+        float pr = std::clamp(tile_px * 0.65f, 5.2f, 14.0f);
+        ImVec2 tip(center.x + ux * (pr + 2.0f * ui_mul), center.y + uy * (pr + 2.0f * ui_mul));
         ImVec2 b1(center.x - ux * pr - uy * pr * 0.8f, center.y - uy * pr + ux * pr * 0.8f);
         ImVec2 b2(center.x - ux * pr + uy * pr * 0.8f, center.y - uy * pr - ux * pr * 0.8f);
         dl->AddTriangleFilled(tip, b1, b2, IM_COL32(255, 255, 255, 255));
@@ -1128,7 +1135,8 @@ void draw_gear_tab(void)
                 /* Top-down overhead map canvas centered on player */
                 float avail_w = ImGui::GetContentRegionAvail().x;
                 float canvas_w = std::max(220.0f, avail_w);
-                float canvas_h = std::clamp(canvas_w * 0.72f, 210.0f, 320.0f);
+                float canvas_h = std::clamp(canvas_w * 0.56f, 240.0f,
+                                            std::max(360.0f, ImGui::GetWindowHeight() * 0.50f));
 
                 draw_map_canvas("##area_map_canvas", amap, canvas_w, canvas_h, s_map_zoom,
                                 s_show_warps, s_show_collected, s_selected_item_idx);
@@ -1525,7 +1533,8 @@ void draw_gear_tab(void)
                 }
 
                 ImGui::TextDisabled("%d matching species", fcount);
-                if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, 175.0f), ImGuiChildFlags_Borders)) {
+                float dex_list_h = std::max(220.0f, ImGui::GetTextLineHeightWithSpacing() * 7.5f);
+                if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, dex_list_h), ImGuiChildFlags_Borders)) {
                     ImGuiListClipper clipper;
                     clipper.Begin(fcount);
                     while (clipper.Step()) {
@@ -1851,8 +1860,9 @@ void draw_gear_tab(void)
 
 void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
 {
-    float win_w = std::min(static_cast<float>(safe.w) * 0.92f, 920.0f);
-    float win_h = std::min(static_cast<float>(safe.h) * 0.84f, 980.0f);
+    float ui_scale = std::max(g_applied_scale, 1.5f);
+    float win_w = std::min(static_cast<float>(safe.w) * 0.94f, std::max(1080.0f, 480.0f * ui_scale));
+    float win_h = std::min(static_cast<float>(safe.h) * 0.88f, std::max(1100.0f, 520.0f * ui_scale));
     ImVec2 center(static_cast<float>(safe.x) + static_cast<float>(safe.w) * 0.5f,
                   static_cast<float>(safe.y) + static_cast<float>(safe.h) * 0.5f);
 
@@ -1891,10 +1901,10 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     if (cfg->pip_enabled == 0) {
                         ImGui::BeginDisabled();
                     }
-                    if (ImGui::SliderInt("PiP Window Size (%)", &cfg->pip_scale, 60, 150)) {
+                    if (ImGui::SliderInt("PiP Window Size (%)", &cfg->pip_scale, 60, 180)) {
                         host_settings_save();
                     }
-                    help_marker("Scale the expanded top-left PiP HUD between 60% and 150%.");
+                    help_marker("Scale the expanded top-left PiP HUD between 60% and 180%.");
                     if (cfg->pip_enabled == 0) {
                         ImGui::EndDisabled();
                     }
@@ -2280,7 +2290,7 @@ void draw_pip_minimap_screen(const PokebwGearSnapshot *gear)
 {
     static uint64_t s_pip_map_poll_ms = 0ull;
     static uint16_t s_pip_map_zone = 0xFFFFu;
-    static float s_pip_map_zoom = 1.0f;
+    static float s_pip_map_zoom = 1.1f;
 
     if (gear == nullptr || gear->valid == 0u) {
         ImGui::TextDisabled("Enter overworld for live mini-map.");
@@ -2308,6 +2318,22 @@ void draw_pip_minimap_screen(const PokebwGearSnapshot *gear)
     }
 
     ImGui::Text("%s", amap->zone_name);
+    {
+        float btn_w = ImGui::CalcTextSize("- +").x + ImGui::GetStyle().FramePadding.x * 4.0f + 12.0f;
+        float right_x = ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x - btn_w;
+        if (right_x > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 4.0f) {
+            ImGui::SameLine(right_x);
+        } else {
+            ImGui::SameLine();
+        }
+        if (ImGui::SmallButton("-##pip_z")) {
+            s_pip_map_zoom = std::max(0.5f, s_pip_map_zoom - 0.2f);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+##pip_z")) {
+            s_pip_map_zoom = std::min(2.4f, s_pip_map_zoom + 0.2f);
+        }
+    }
     if (amap->uncollected_balls == 0u && amap->uncollected_hidden == 0u) {
         ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f),
                            "All items found (%u)", (unsigned)amap->item_count);
@@ -2319,27 +2345,11 @@ void draw_pip_minimap_screen(const PokebwGearSnapshot *gear)
         ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.24f, 1.0f),
                            "%u Hid", (unsigned)amap->uncollected_hidden);
     }
-    {
-        float btn_w = ImGui::CalcTextSize("- +").x + ImGui::GetStyle().FramePadding.x * 4.0f + 12.0f;
-        float right_x = ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x - btn_w;
-        if (right_x > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 4.0f) {
-            ImGui::SameLine(right_x);
-        } else {
-            ImGui::SameLine();
-        }
-        if (ImGui::SmallButton("-##pip_z")) {
-            s_pip_map_zoom = std::max(0.6f, s_pip_map_zoom - 0.2f);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("+##pip_z")) {
-            s_pip_map_zoom = std::min(2.0f, s_pip_map_zoom + 0.2f);
-        }
-    }
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
     float footer_h = ImGui::GetTextLineHeightWithSpacing();
-    float canvas_w = std::max(120.0f, avail.x);
-    float canvas_h = std::max(72.0f, avail.y - footer_h);
+    float canvas_w = std::max(140.0f, avail.x);
+    float canvas_h = std::max(110.0f, avail.y - footer_h);
     draw_map_canvas("##pip_map_canvas", amap, canvas_w, canvas_h, s_pip_map_zoom, true, false, -1);
 
     ImGui::TextDisabled("Wht=You Red=Ball Gold=Hid Cyn=Exit");
@@ -2438,14 +2448,15 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     static const char *const k_short_titles[3] = { "Route", "Map", "DayCare" };
     static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
 
-    float top_offset = std::clamp(static_cast<float>(safe.h) * 0.095f, 52.0f, 88.0f);
+    float top_offset = std::clamp(static_cast<float>(safe.h) * 0.068f, 52.0f, 145.0f);
     ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + top_offset);
     ImGui::SetNextWindowPos(anchor, ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.80f);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 6.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 4.0f));
+    float pad_mul = std::clamp(g_applied_scale * 0.48f, 1.0f, 1.9f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f * pad_mul, 6.0f * pad_mul));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f * pad_mul, 4.0f * pad_mul));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f * pad_mul, 4.0f * pad_mul));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
 
     if (cfg->pip_collapsed != 0) {
@@ -2485,13 +2496,16 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     }
 
     bool landscape = safe.w > safe.h;
-    float scale = static_cast<float>(std::clamp(cfg->pip_scale, 60, 150)) / 100.0f;
-    float base_w = std::clamp(static_cast<float>(safe.w) * (landscape ? 0.34f : 0.60f), 235.0f, 440.0f);
-    float base_h = std::clamp(static_cast<float>(safe.h) * (landscape ? 0.50f : 0.34f), 195.0f, 380.0f);
-    float pip_w = std::clamp(base_w * scale, 180.0f, std::max(180.0f, static_cast<float>(safe.w) - 16.0f));
-    float max_h = std::max(150.0f, (static_cast<float>(safe.h) - top_offset) * 0.64f);
-    float pip_h = std::clamp(base_h * scale, 140.0f, max_h);
-    float pip_font_mul = std::clamp(0.78f * (0.72f + 0.28f * scale), 0.62f, 1.02f);
+    bool is_map = (screen == 1);
+    float scale = static_cast<float>(std::clamp(cfg->pip_scale, 60, 180)) / 100.0f;
+    float frac_w = landscape ? (is_map ? 0.36f : 0.32f) : (is_map ? 0.68f : 0.60f);
+    float frac_h = landscape ? (is_map ? 0.44f : 0.38f) : (is_map ? 0.36f : 0.30f);
+    float base_w = std::max(260.0f, static_cast<float>(safe.w) * frac_w);
+    float base_h = std::max(220.0f, static_cast<float>(safe.h) * frac_h);
+    float pip_w = std::clamp(base_w * scale, 200.0f, std::max(200.0f, static_cast<float>(safe.w) - 16.0f));
+    float max_h = std::max(180.0f, (static_cast<float>(safe.h) - top_offset) * 0.72f);
+    float pip_h = std::clamp(base_h * scale, 160.0f, max_h);
+    float pip_font_mul = std::clamp(0.74f * (0.76f + 0.24f * scale), 0.58f, 0.96f);
     ImGui::SetNextWindowSize(ImVec2(pip_w, pip_h), ImGuiCond_Always);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |

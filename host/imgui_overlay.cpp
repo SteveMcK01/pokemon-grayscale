@@ -1991,15 +1991,15 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         labels[count] = "Vanilla (Default)";
                         values[count] = "vanilla";
                         count++;
-                        labels[count] = "Custom Boy (v3 Slim)";
-                        values[count] = "custom";
-                        if (std::strcmp(cfg->player_sprite_pack, "custom") == 0) {
-                            cur_idx = count;
-                        }
-                        count++;
                         labels[count] = "Custom Boy (v2 Classic)";
                         values[count] = "custom_v2";
                         if (std::strcmp(cfg->player_sprite_pack, "custom_v2") == 0) {
+                            cur_idx = count;
+                        }
+                        count++;
+                        labels[count] = "Custom Boy (v3 Slim)";
+                        values[count] = "custom";
+                        if (std::strcmp(cfg->player_sprite_pack, "custom") == 0) {
                             cur_idx = count;
                         }
                         count++;

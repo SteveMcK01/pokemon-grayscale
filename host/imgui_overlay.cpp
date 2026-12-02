@@ -2750,7 +2750,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                             cur_idx = count;
                         }
                         count++;
-                        labels[count] = "Custom Boy (v3 Slim)";
+                        labels[count] = "Custom Boy (Gen 5 Head)";
                         values[count] = "custom";
                         if (std::strcmp(cfg->player_sprite_pack, "custom") == 0) {
                             cur_idx = count;
@@ -2783,7 +2783,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         if (ImGui::Combo("Player Sprite Pack", &cur_idx, labels, count)) {
                             host_player_pack_set(values[cur_idx]);
                         }
-                        help_marker("Swap between Vanilla, Custom Boy (v3 Slim), and Custom Boy (v2 Classic), or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
+                        help_marker("Swap between Vanilla, Custom Boy (v2 Classic), and Custom Boy (Gen 5 Head), or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
                         if (ImGui::SmallButton("Rescan Player Packs")) {
                             host_player_packs_refresh();
                         }

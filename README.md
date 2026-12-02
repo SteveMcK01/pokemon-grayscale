@@ -106,7 +106,7 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
 - **Native Overworld Wild Pokémon (`sdk/pokebw_wild.c`):**
   - Spawns roaming wild Pokémon matching the current area's grass, dark grass, cave, sand, and water encounter tables (configurable density `1–6`), with size-scaled native Gen 5 shadows (for land and flying water spawns, persisted across zone transitions), bottom-30% water sprite clipping, 7-second off-screen grace delay, persistent same-zone survival across menus/battles, and synchronized shiny RNG from overworld model to battle. Touch or press **A** to initiate battle.
 - **Unified Player Sprite Packs & Skateboard Mode (`sdk/pokebw_player_pack.c`, `tools/pack_player_pack.py`):**
-  - Includes two bundled Stage B packs: **`Custom Boy (v2 Classic)`** and **`Custom Boy (v3 Slim)`**, plus support for loading custom user `.bwpp` packs from `<save_dir>/player_sprites/`.
+  - Includes two bundled Stage B packs: **`Custom Boy (v2 Classic)`** and **`Custom Boy (Gen 5 Head)`** (the Classic design rescaled to vanilla Gen 5 DS head-to-body chibi proportions), plus support for loading custom user `.bwpp` packs from `<save_dir>/player_sprites/`.
   - Overrides all 20 Nintendo DS Nitro player slots (`a/0/4/9`, `a/0/4/8`, `a/0/7/3`, `a/0/7/2`, `a/0/3/1`, `a/0/2/5`) — Walk/Run cycles, Skateboards (including vertical North–South Up/Down boards with side-on rider stances), Surfing, Fishing, Save/Trainer Card portrait (`80×80`), Battle Back (`256×128`), Battle Front (`80×80`), Skateboard Bag icon (`24×24`), and optional Vanilla Hilbert/Hilda Skateboards.
   - **Skateboard Mode:** Dynamically patches in-game text (`"Bicycle"` / `"Bike"` / `"Cycling"` → `"Skateboard"` / `"Skating"`) across messages and One-Screen menus.
 

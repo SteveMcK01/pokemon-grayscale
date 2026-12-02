@@ -44,7 +44,7 @@ enum {
     POKEBW_SET_SHINY_ODDS         = 52, /* 0=1/8192, 1=1/1024, 2=1/256, 3=1/64, 4=100% */
     POKEBW_SET_REPEL_PROMPT       = 53, /* 0 Off, 1 On (BW2-style Repel reuse prompt) */
     POKEBW_SET_BALL_CAROUSEL      = 54, /* 0 Off, 1 On (One-screen wild battle Poké Ball carousel) */
-    POKEBW_SET_PLAYER_SPRITE_PACK = 55, /* 0=Vanilla, 1=Custom (Built-in), 2+=User Pack */
+    POKEBW_SET_PLAYER_SPRITE_PACK = 55, /* 0=Vanilla, 1=Custom v3 (Built-in), 2=Custom v2 (Built-in), 3+=User Pack */
     POKEBW_SET_SKATEBOARD_MODE    = 56, /* 0=Bicycle, 1=Skateboard */
 };
 

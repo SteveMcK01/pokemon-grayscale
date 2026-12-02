@@ -135,10 +135,12 @@ static const char *const k_slot_filenames[POKEBW_PP_SLOT_COUNT] = {
 };
 
 static struct PokebwPackSet g_bundled;
+static struct PokebwPackSet g_bundled_v2;
 static struct PokebwPackSet g_user;
 
 static int      g_registered = 0;
 static uint32_t g_bundled_ow_base = 0u;
+static uint32_t g_bundled_v2_ow_base = 0u;
 static uint32_t g_user_ow_base = 0u;
 static char     g_user_path[1024] = "";
 
@@ -428,65 +430,66 @@ static uint32_t count_loaded_slots(const struct PokebwPackSet *set)
     return cnt;
 }
 
-static int try_load_bundled_path(const char *path)
+static int try_load_pack_path(const char *path, struct PokebwPackSet *out)
 {
-    if (path != NULL && path[0] != '\0' && load_bwpp_file(path, &g_bundled) == 0) {
+    if (path != NULL && path[0] != '\0' && load_bwpp_file(path, out) == 0) {
         fprintf(stderr, "eidos: player_pack: loaded %s (%u slots)\n",
-                path, (unsigned)count_loaded_slots(&g_bundled));
+                path, (unsigned)count_loaded_slots(out));
         return 1;
     }
     return 0;
 }
 
-static void find_and_load_bundled_bwpp(void)
+static void find_and_load_bundled_bwpp_named(
+    const char *env_var, const char *filename, struct PokebwPackSet *out)
 {
-    const char *env = getenv("BW_PLAYER_SPRITE_PACK");
+    const char *env = (env_var != NULL) ? getenv(env_var) : NULL;
     const char *save_dir = bw_save_dir();
     const char *root = bw_data_root();
     char cand[1024];
     char p[1152];
 
-    if (try_load_bundled_path(env)) {
+    if (try_load_pack_path(env, out)) {
         return;
     }
 #if defined(__wasm__)
     if (bw_host_os_path(BW_HOST_PATH_APP_HOME, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
-        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/%s", cand, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
     }
 #endif
     if (save_dir != NULL && save_dir[0] != '\0') {
-        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", save_dir);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/%s", save_dir, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
     }
 #if defined(__wasm__)
     if (bw_host_os_path(BW_HOST_PATH_SAVE_DIR, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
-        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/%s", cand, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
     }
 #endif
     (void)cand;
     if (root != NULL && root[0] != '\0') {
-        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", root);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/%s", root, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
-        snprintf(p, sizeof(p), "%s/../pokebw_player_sprites.bwpp", root);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/../%s", root, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
-        snprintf(p, sizeof(p), "%s/../../pokebw_player_sprites.bwpp", root);
-        if (try_load_bundled_path(p)) {
+        snprintf(p, sizeof(p), "%s/../../%s", root, filename);
+        if (try_load_pack_path(p, out)) {
             return;
         }
     }
-    fprintf(stderr, "eidos: player_pack: bundled pokebw_player_sprites.bwpp not found\n");
+    fprintf(stderr, "eidos: player_pack: bundled %s not found\n", filename);
 }
 
 static void backup_arc_member(const char *arc_path, uint32_t member, struct PokebwVfsBackup *out)
@@ -539,8 +542,11 @@ static const struct PokebwPackSlot *pick_slot(int pack_mode, uint32_t slot)
     if (slot >= POKEBW_PP_SLOT_COUNT) {
         return NULL;
     }
-    if (pack_mode >= 2 && g_user.slots[slot].data != NULL && g_user.slots[slot].size > 0u) {
+    if (pack_mode >= 3 && g_user.slots[slot].data != NULL && g_user.slots[slot].size > 0u) {
         return &g_user.slots[slot];
+    }
+    if (pack_mode == 2 && g_bundled_v2.slots[slot].data != NULL && g_bundled_v2.slots[slot].size > 0u) {
+        return &g_bundled_v2.slots[slot];
     }
     if (pack_mode >= 1 && g_bundled.slots[slot].data != NULL && g_bundled.slots[slot].size > 0u) {
         return &g_bundled.slots[slot];
@@ -767,6 +773,7 @@ int pokebw_player_pack_register(void)
     g_registered = 1;
 
     memset(&g_bundled, 0, sizeof(g_bundled));
+    memset(&g_bundled_v2, 0, sizeof(g_bundled_v2));
     memset(&g_user, 0, sizeof(g_user));
     user_path[0] = '\0';
 
@@ -776,7 +783,8 @@ int pokebw_player_pack_register(void)
     } else {
         g_bundled_ow_base = 800u;
     }
-    g_user_ow_base = g_bundled_ow_base + POKEBW_PP_OW_SLOTS;
+    g_bundled_v2_ow_base = g_bundled_ow_base + POKEBW_PP_OW_SLOTS;
+    g_user_ow_base = g_bundled_v2_ow_base + POKEBW_PP_OW_SLOTS;
 
     /* Back up vanilla assets so toggling back to Vanilla/Bicycle is lossless */
     backup_arc_member("a/0/4/8", 0u, &g_orig_table);
@@ -807,10 +815,14 @@ int pokebw_player_pack_register(void)
         }
     }
 
-    /* Load optional bundled pack (if present) and active user pack (if selected) */
-    find_and_load_bundled_bwpp();
+    /* Load optional bundled packs (v3 Slim + v2 Classic) and active user pack (if selected) */
+    find_and_load_bundled_bwpp_named("BW_PLAYER_SPRITE_PACK", "pokebw_player_sprites.bwpp", &g_bundled);
     if (g_bundled.loaded) {
         push_ow_set_to_vfs(&g_bundled, g_bundled_ow_base);
+    }
+    find_and_load_bundled_bwpp_named("BW_PLAYER_SPRITE_PACK_V2", "pokebw_player_sprites_v2.bwpp", &g_bundled_v2);
+    if (g_bundled_v2.loaded) {
+        push_ow_set_to_vfs(&g_bundled_v2, g_bundled_v2_ow_base);
     }
 
     g_applied_pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
@@ -818,7 +830,7 @@ int pokebw_player_pack_register(void)
 #if defined(__wasm__)
     (void)bw_host_player_pack_path(user_path, (unsigned)sizeof(user_path));
 #endif
-    if (g_applied_pack_mode >= 2 && user_path[0] != '\0') {
+    if (g_applied_pack_mode >= 3 && user_path[0] != '\0') {
         snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
         snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s", user_path);
         if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {
@@ -869,8 +881,8 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
 
     if (pack_mode != g_applied_pack_mode ||
         skate_mode != g_applied_skate_mode ||
-        (pack_mode >= 2 && strcmp(user_path, g_applied_user_path) != 0)) {
-        if (pack_mode >= 2 && user_path[0] != '\0' &&
+        (pack_mode >= 3 && strcmp(user_path, g_applied_user_path) != 0)) {
+        if (pack_mode >= 3 && user_path[0] != '\0' &&
             strcmp(user_path, g_user_path) != 0) {
             snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
             if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {

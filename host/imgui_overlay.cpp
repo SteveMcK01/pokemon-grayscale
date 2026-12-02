@@ -1982,8 +1982,8 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                     ImGui::TextDisabled("Player Appearance & Vehicle:");
                     ImGui::Spacing();
                     {
-                        const char *labels[35];
-                        const char *values[35];
+                        const char *labels[36];
+                        const char *values[36];
                         int count = 0;
                         int cur_idx = 0;
                         int ucnt = host_player_packs_count();
@@ -1991,14 +1991,20 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         labels[count] = "Vanilla (Default)";
                         values[count] = "vanilla";
                         count++;
-                        labels[count] = "Custom (Built-in Boy)";
+                        labels[count] = "Custom Boy (v3 Slim)";
                         values[count] = "custom";
                         if (std::strcmp(cfg->player_sprite_pack, "custom") == 0) {
                             cur_idx = count;
                         }
                         count++;
+                        labels[count] = "Custom Boy (v2 Classic)";
+                        values[count] = "custom_v2";
+                        if (std::strcmp(cfg->player_sprite_pack, "custom_v2") == 0) {
+                            cur_idx = count;
+                        }
+                        count++;
 
-                        for (int i = 0; i < ucnt && count < 34; i++) {
+                        for (int i = 0; i < ucnt && count < 35; i++) {
                             const char *nm = host_player_packs_name(i);
                             if (nm[0] == '\0') {
                                 continue;
@@ -2013,7 +2019,8 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         if (cfg->player_sprite_pack[0] != '\0' &&
                             std::strcmp(cfg->player_sprite_pack, "vanilla") != 0 &&
                             std::strcmp(cfg->player_sprite_pack, "custom") != 0 &&
-                            cur_idx == 0 && count < 35) {
+                            std::strcmp(cfg->player_sprite_pack, "custom_v2") != 0 &&
+                            cur_idx == 0 && count < 36) {
                             labels[count] = cfg->player_sprite_pack;
                             values[count] = cfg->player_sprite_pack;
                             cur_idx = count;
@@ -2023,7 +2030,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         if (ImGui::Combo("Player Sprite Pack", &cur_idx, labels, count)) {
                             host_player_pack_set(values[cur_idx]);
                         }
-                        help_marker("Swap between the Vanilla protagonist and Custom Boy sprite pack, or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
+                        help_marker("Swap between Vanilla, Custom Boy (v3 Slim), and Custom Boy (v2 Classic), or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
                         if (ImGui::SmallButton("Rescan Player Packs")) {
                             host_player_packs_refresh();
                         }

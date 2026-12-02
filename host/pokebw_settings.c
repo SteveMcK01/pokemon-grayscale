@@ -284,15 +284,18 @@ int host_settings_get_by_id(int id)
         if (strcmp(s->player_sprite_pack, "custom") == 0) {
             return 1;
         }
+        if (strcmp(s->player_sprite_pack, "custom_v2") == 0) {
+            return 2;
+        }
         if (!g_user_packs_scanned) {
             host_player_packs_refresh();
         }
         for (int i = 0; i < g_user_pack_count; i++) {
             if (strcmp(g_user_packs[i], s->player_sprite_pack) == 0) {
-                return 2 + i;
+                return 3 + i;
             }
         }
-        return 2;
+        return 3;
     }
     default:                              return 0;
     }
@@ -1138,10 +1141,20 @@ int host_player_pack_active_path(char *out, unsigned n)
         }
         return 1;
     }
+    if (strcmp(s->player_sprite_pack, "custom_v2") == 0) {
+        if (out != NULL && n > 0) {
+            if (g_profile_dir[0] != '\0') {
+                snprintf(out, n, "%s/pokebw_player_sprites_v2.bwpp", g_profile_dir);
+            } else {
+                snprintf(out, n, "pokebw_player_sprites_v2.bwpp");
+            }
+        }
+        return 2;
+    }
     if (out != NULL && n > 0) {
         snprintf(out, n, "%s/%s", host_player_packs_dir(), s->player_sprite_pack);
     }
-    return 2;
+    return 3;
 }
 
 void host_player_pack_set(const char *name)

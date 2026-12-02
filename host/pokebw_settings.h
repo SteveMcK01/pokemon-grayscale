@@ -39,7 +39,7 @@ typedef struct {
     int overworld_wilds;
     int overworld_wild_density;    /* 1..6 */
     int skateboard_mode;           /* 0 Bicycle, 1 Skateboard */
-    char player_sprite_pack[64];   /* ""/"vanilla", "custom", or user pack folder name */
+    char player_sprite_pack[64];   /* ""/"vanilla", "custom", "custom_v2", or user pack folder name */
 
     /* QoL */
     int hard_level_cap;

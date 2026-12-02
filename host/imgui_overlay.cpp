@@ -1544,8 +1544,8 @@ void draw_gear_tab(void)
                             }
                         }
                     }
-                    ImGui::EndChild();
                 }
+                ImGui::EndChild();
             }
 
             if (dex_det->valid != 0u) {

@@ -317,10 +317,11 @@ public final class OwSpritePackImporter {
     private static final class AtlasSpec {
         int rows = 4;
         int cols = 4;
-        int[] north = { 12, 13, 14, 15 };
-        int[] south = { 0, 1, 2, 3 };
-        int[] west  = { 4, 5, 6, 7 };
-        int[] east  = { 8, 9, 10, 11 };
+        // Gen 5 sBlactAnimeTable[14] frame groups: Up(0,1), Down(2,3), Left(4,5), Right(6,7)
+        int[] up    = { 12, 13, 14, 15 };
+        int[] down  = { 0, 1, 2, 3 };
+        int[] left  = { 4, 5, 6, 7 };
+        int[] right = { 8, 9, 10, 11 };
         final Map<Integer, int[]> cellMap = new HashMap<>();
     }
 
@@ -820,21 +821,23 @@ public final class OwSpritePackImporter {
                         }
                         break;
                     }
-                    case "north":
-                    case "up":
-                        spec.north = parseIndexList(v, spec.north);
-                        break;
+                    // PokeMMO's atlasdata.txt uses `north=` for row 0 (facing DOWN toward camera)
+                    // and `south=` for row 3 (facing UP away from camera).
                     case "south":
+                    case "up":
+                        spec.up = parseIndexList(v, spec.up);
+                        break;
+                    case "north":
                     case "down":
-                        spec.south = parseIndexList(v, spec.south);
+                        spec.down = parseIndexList(v, spec.down);
                         break;
                     case "west":
                     case "left":
-                        spec.west = parseIndexList(v, spec.west);
+                        spec.left = parseIndexList(v, spec.left);
                         break;
                     case "east":
                     case "right":
-                        spec.east = parseIndexList(v, spec.east);
+                        spec.right = parseIndexList(v, spec.right);
                         break;
                     default:
                         break;
@@ -1041,15 +1044,15 @@ public final class OwSpritePackImporter {
             int ch = h / atlas.rows;
             int total = atlas.rows * atlas.cols;
             if (cw >= 8 && ch >= 8 && total >= 4) {
-                int[] nIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.north);
-                int[] sIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.south);
-                int[] wIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.west);
-                int[] eIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.east);
+                int[] uIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.up);
+                int[] dIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.down);
+                int[] lIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.left);
+                int[] rIdx = pickTwoFrames(pixels, w, cw, ch, atlas.cols, atlas.rows, atlas.cellMap, atlas.right);
                 int[] order = {
-                    nIdx[0], nIdx[1],
-                    sIdx[0], sIdx[1],
-                    wIdx[0], wIdx[1],
-                    eIdx[0], eIdx[1]
+                    uIdx[0], uIdx[1],
+                    dIdx[0], dIdx[1],
+                    lIdx[0], lIdx[1],
+                    rIdx[0], rIdx[1]
                 };
                 List<Frame> out = new ArrayList<>(8);
                 for (int idx : order) {

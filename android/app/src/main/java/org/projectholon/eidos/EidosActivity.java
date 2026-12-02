@@ -73,6 +73,8 @@ public class EidosActivity extends SDLActivity {
         installCrashHandler();
         super.onCreate(savedInstanceState);
         extractBundledAsset("pokebw_ow_sprites.bwsp");
+        extractBundledAsset("pokebw_ow_sprites_pmd.bwsp");
+        extractBundledAsset("pokebw_ow_sprites_gen8.bwsp");
         extractBundledAsset("pokebw_player_sprites.bwpp");
         extractBundledAsset("pokebw_player_sprites_v2.bwpp");
     }

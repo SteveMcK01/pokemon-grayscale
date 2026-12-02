@@ -798,6 +798,30 @@ void pokebw_follower_on_a_press(void *gameSystem, void *fieldMap)
 
 void __wrap_ov010_FLDMMDL_UpdateSysProc(void *sys)
 {
+    if (pokebw_ow_sprites_needs_reload()) {
+        if (sys != NULL && follower_api_ready()) {
+            void *fieldMap = ov010_FLDMMDL_SysGetFieldMap(sys);
+            if (fieldMap != NULL && ov021_FIELDMAP_IsFieldPlayerCreated(fieldMap) == 1 &&
+                ov010_FLDMMDL_SysCheckDrawInit(sys) == 1 &&
+                ov010_FLDMMDL_SysIsDrawEnable(sys) == 1) {
+                void *gsys = ov021_FIELDMAP_GetGameSystem(fieldMap);
+                void *gd = (gsys != NULL) ? GAMESYSTEM_GetGameData(gsys) : NULL;
+                void *comm = (gsys != NULL && GAMESYSTEM_GetGameComm != NULL)
+                                 ? GAMESYSTEM_GetGameComm(gsys)
+                                 : NULL;
+                if (gsys != NULL && gd != NULL &&
+                    (GAME_DATA_IsSaving == NULL || GAME_DATA_IsSaving(gd) == 0) &&
+                    (comm == NULL || GAME_COMM_GetKind == NULL || GAME_COMM_GetKind(comm) == 0u) &&
+                    (WIPE_SYS_EndCheck == NULL || WIPE_SYS_EndCheck() != 0u)) {
+                    if (g_mmdl != NULL) {
+                        follower_despawn(sys, 0);
+                    }
+                    pokebw_wild_force_reload(sys);
+                    (void)pokebw_ow_sprites_reload(sys);
+                }
+            }
+        }
+    }
     pokebw_follower_tick(sys);
     pokebw_wild_tick(sys);
     __real_ov010_FLDMMDL_UpdateSysProc(sys);

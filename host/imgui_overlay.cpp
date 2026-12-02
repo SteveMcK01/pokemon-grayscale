@@ -2333,6 +2333,75 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                         ImGui::EndDisabled();
                     }
                     ImGui::Unindent();
+                    ImGui::Spacing();
+                    {
+                        const char *ow_labels[40];
+                        const char *ow_values[40];
+                        int ow_count = 0;
+                        int ow_cur = 0;
+                        int ow_ucnt = host_ow_packs_count();
+
+                        ow_labels[ow_count] = "HGSS / DS Overworld (Default)";
+                        ow_values[ow_count] = "hgss";
+                        if (cfg->ow_sprite_pack[0] == '\0' || std::strcmp(cfg->ow_sprite_pack, "hgss") == 0) {
+                            ow_cur = ow_count;
+                        }
+                        ow_count++;
+
+                        ow_labels[ow_count] = "Mystery Dungeon (PMD)";
+                        ow_values[ow_count] = "pmd";
+                        if (std::strcmp(cfg->ow_sprite_pack, "pmd") == 0) {
+                            ow_cur = ow_count;
+                        }
+                        ow_count++;
+
+                        ow_labels[ow_count] = "Modern Gen 8 Box (PokeSprite)";
+                        ow_values[ow_count] = "gen8";
+                        if (std::strcmp(cfg->ow_sprite_pack, "gen8") == 0) {
+                            ow_cur = ow_count;
+                        }
+                        ow_count++;
+
+                        ow_labels[ow_count] = "Gen 5 DS Mini Icons (ROM)";
+                        ow_values[ow_count] = "rom_icons";
+                        if (std::strcmp(cfg->ow_sprite_pack, "rom_icons") == 0) {
+                            ow_cur = ow_count;
+                        }
+                        ow_count++;
+
+                        for (int i = 0; i < ow_ucnt && ow_count < 39; i++) {
+                            const char *nm = host_ow_packs_name(i);
+                            if (nm[0] == '\0') {
+                                continue;
+                            }
+                            ow_labels[ow_count] = nm;
+                            ow_values[ow_count] = nm;
+                            if (std::strcmp(cfg->ow_sprite_pack, nm) == 0) {
+                                ow_cur = ow_count;
+                            }
+                            ow_count++;
+                        }
+                        if (cfg->ow_sprite_pack[0] != '\0' &&
+                            std::strcmp(cfg->ow_sprite_pack, "hgss") != 0 &&
+                            std::strcmp(cfg->ow_sprite_pack, "pmd") != 0 &&
+                            std::strcmp(cfg->ow_sprite_pack, "gen8") != 0 &&
+                            std::strcmp(cfg->ow_sprite_pack, "rom_icons") != 0 &&
+                            ow_cur == 0 && ow_count < 40) {
+                            ow_labels[ow_count] = cfg->ow_sprite_pack;
+                            ow_values[ow_count] = cfg->ow_sprite_pack;
+                            ow_cur = ow_count;
+                            ow_count++;
+                        }
+
+                        if (ImGui::Combo("Pokemon Overworld Sprite Pack", &ow_cur, ow_labels, ow_count)) {
+                            host_ow_pack_set(ow_values[ow_cur]);
+                        }
+                        help_marker("Swap live between HGSS/DS Overworld, Mystery Dungeon (PMD), Modern Gen 8 Box (PokeSprite), Gen 5 DS Mini Icons, or custom .bwsp packs placed in your save folder's ow_sprites directory.");
+                        if (ImGui::SmallButton("Rescan OW Packs")) {
+                            host_ow_packs_refresh();
+                        }
+                        ImGui::TextDisabled("User folder: %s", host_ow_packs_dir());
+                    }
                     ImGui::Separator();
                     ImGui::TextDisabled("Player Appearance & Vehicle:");
                     ImGui::Spacing();

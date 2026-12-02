@@ -118,13 +118,28 @@ jobs:
             cmake --build build-wasm --target eidos_boot --parallel 4 2>&1 | tee -a build.log
           )
 
-      - name: Fetch and bundle 649-species overworld sprite pack
+      - name: Cache 649-species overworld sprite packs
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/assets/pokebw_ow_sprites.bwsp
+            android/app/src/main/assets/pokebw_ow_sprites_pmd.bwsp
+            android/app/src/main/assets/pokebw_ow_sprites_gen8.bwsp
+          key: ow-sprites-v1-${{ hashFiles('tools/pack_ow_sprites.py', 'tools/fetch_ow_sprites.py', 'tools/fetch_ow_sprites_pmd.py', 'tools/fetch_ow_sprites_gen8.py') }}
+
+      - name: Fetch and bundle 649-species overworld sprite packs
         run: |
           (
             python3 tools/pack_ow_sprites.py self-test
-            python3 tools/fetch_ow_sprites.py --output android/app/src/main/assets/pokebw_ow_sprites.bwsp
+            python3 tools/fetch_ow_sprites_pmd.py --self-test
+            python3 tools/fetch_ow_sprites_gen8.py --self-test
+            [ -f android/app/src/main/assets/pokebw_ow_sprites.bwsp ] || python3 tools/fetch_ow_sprites.py --output android/app/src/main/assets/pokebw_ow_sprites.bwsp
+            [ -f android/app/src/main/assets/pokebw_ow_sprites_pmd.bwsp ] || python3 tools/fetch_ow_sprites_pmd.py --output android/app/src/main/assets/pokebw_ow_sprites_pmd.bwsp
+            [ -f android/app/src/main/assets/pokebw_ow_sprites_gen8.bwsp ] || python3 tools/fetch_ow_sprites_gen8.py --output android/app/src/main/assets/pokebw_ow_sprites_gen8.bwsp
             python3 tools/pack_ow_sprites.py inspect android/app/src/main/assets/pokebw_ow_sprites.bwsp
-            ls -lh android/app/src/main/assets/pokebw_ow_sprites.bwsp
+            python3 tools/pack_ow_sprites.py inspect android/app/src/main/assets/pokebw_ow_sprites_pmd.bwsp
+            python3 tools/pack_ow_sprites.py inspect android/app/src/main/assets/pokebw_ow_sprites_gen8.bwsp
+            ls -lh android/app/src/main/assets/pokebw_ow_sprites*.bwsp
           )
 
       - name: Stage 2 - Build arm64-v8a APK

@@ -1113,6 +1113,11 @@ void pokebw_wild_on_delete_sys(void *sys)
     wild_despawn_all(sys);
 }
 
+void pokebw_wild_force_reload(void *sys)
+{
+    pokebw_wild_on_delete_sys(sys);
+}
+
 void *pokebw_wild_check_encounter(void *gameSystem, void *fieldMap)
 {
     void *gd, *party, *comm, *player, *enc_sys, *subscreen;

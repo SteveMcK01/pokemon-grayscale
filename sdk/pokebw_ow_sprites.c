@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "pokebw_ow_sprites.h"
+#include "pokebw_settings_ids.h"
 #include "port.h"
 #include "save.h"
 #include "vfs.h"
@@ -105,11 +106,21 @@ static uint32_t g_custom_count = 0u;
 static uint32_t g_form_count = 0u;
 static int g_registered = 0;
 
+static uint32_t g_ow_member_base = 0u;
+static struct PokebwMmdlObjCodeParam g_tmpl;
+static uint8_t  g_tmpl_tex_by_size[3] = { 21u, 12u, 30u };
+static int      g_applied_pack_mode = -1;
+static char     g_applied_user_path[1024] = "";
+
 /* Fast lookup for normal/shiny base forms (1..649). */
 static uint16_t g_base_objcode[POKEBW_OW_SPECIES_MAX + 1u][2];
 
 extern void *G3D_SYSTEM_GetResourceFile(void *res) POKEBW_OW_WEAK;
 extern void  pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out) POKEBW_OW_WEAK;
+extern void *ov010_FLDMMDL_SysGetBlActCont(void *sys) POKEBW_OW_WEAK;
+extern int   ov021_FLDMMDL_BLACT_FindRes(void *cont, uint32_t code, uint16_t *slotIndex, uint16_t *flags) POKEBW_OW_WEAK;
+extern void  ov021_FLDMMDL_BLACT_DeleteRes(void *cont, uint16_t code) POKEBW_OW_WEAK;
+extern void  pokebw_gear_mark_dirty(void) POKEBW_OW_WEAK;
 extern void  __real_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, void *out);
 extern void  __real_ov021_FLDMMDL_BLACT_AddRes(
     void *cont, void *resHandle, uint16_t code, uint32_t mdlSize, uint8_t texSize, uint32_t flags);
@@ -200,14 +211,25 @@ static uint8_t *read_file_bytes(const char *path, uint32_t *out_size)
     return buf;
 }
 
-static uint8_t *load_bwsp_pack(uint32_t *out_size)
+static uint8_t *load_named_bwsp(
+    const char *env_name,
+    const char *filename,
+    const char *direct_path,
+    uint32_t *out_size)
 {
-    const char *env = getenv("BW_OW_SPRITE_PACK");
+    const char *env = (env_name != NULL) ? getenv(env_name) : NULL;
     const char *save_dir = bw_save_dir();
     const char *data_root = bw_data_root();
     char path[1152];
     uint8_t *buf;
 
+    if (direct_path != NULL && direct_path[0] != '\0') {
+        if ((buf = read_file_bytes(direct_path, out_size)) != NULL) {
+            fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
+                    direct_path, out_size != NULL ? (unsigned)*out_size : 0u);
+            return buf;
+        }
+    }
     if (env != NULL && env[0] != '\0') {
         if ((buf = read_file_bytes(env, out_size)) != NULL) {
             fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
@@ -215,8 +237,8 @@ static uint8_t *load_bwsp_pack(uint32_t *out_size)
             return buf;
         }
     }
-    if (save_dir != NULL && save_dir[0] != '\0') {
-        snprintf(path, sizeof(path), "%s/pokebw_ow_sprites.bwsp", save_dir);
+    if (save_dir != NULL && save_dir[0] != '\0' && filename != NULL) {
+        snprintf(path, sizeof(path), "%s/%s", save_dir, filename);
         if ((buf = read_file_bytes(path, out_size)) != NULL) {
             fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
                     path, out_size != NULL ? (unsigned)*out_size : 0u);
@@ -224,11 +246,11 @@ static uint8_t *load_bwsp_pack(uint32_t *out_size)
         }
     }
 #if defined(__wasm__)
-    {
+    if (filename != NULL) {
         char app_home[1024];
         if (bw_host_os_path(BW_HOST_PATH_APP_HOME, app_home, (unsigned)sizeof(app_home)) == 0 &&
             app_home[0] != '\0') {
-            snprintf(path, sizeof(path), "%s/pokebw_ow_sprites.bwsp", app_home);
+            snprintf(path, sizeof(path), "%s/%s", app_home, filename);
             if ((buf = read_file_bytes(path, out_size)) != NULL) {
                 fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
                         path, out_size != NULL ? (unsigned)*out_size : 0u);
@@ -237,14 +259,14 @@ static uint8_t *load_bwsp_pack(uint32_t *out_size)
         }
     }
 #endif
-    if (data_root != NULL && data_root[0] != '\0') {
-        snprintf(path, sizeof(path), "%s/../pokebw_ow_sprites.bwsp", data_root);
+    if (data_root != NULL && data_root[0] != '\0' && filename != NULL) {
+        snprintf(path, sizeof(path), "%s/../%s", data_root, filename);
         if ((buf = read_file_bytes(path, out_size)) != NULL) {
             fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
                     path, out_size != NULL ? (unsigned)*out_size : 0u);
             return buf;
         }
-        snprintf(path, sizeof(path), "%s/../../pokebw_ow_sprites.bwsp", data_root);
+        snprintf(path, sizeof(path), "%s/../../%s", data_root, filename);
         if ((buf = read_file_bytes(path, out_size)) != NULL) {
             fprintf(stderr, "eidos: ow_sprites: loaded %s (%u bytes)\n",
                     path, out_size != NULL ? (unsigned)*out_size : 0u);
@@ -525,118 +547,121 @@ static void register_entry(
     }
 }
 
-int pokebw_ow_sprites_register(void)
+static int query_active_ow_pack(char *out_path, unsigned cap)
 {
-    BwArcFile arc_tbl, arc_spr, arc_ico, arc_per;
-    struct PokebwMmdlObjCodeParam tmpl;
-    uint8_t tmpl_tex_by_size[3];
-    uint8_t *tbl_buf = NULL;
+    int mode = bw_pokebw_setting(POKEBW_SET_OW_SPRITE_PACK);
+    if (out_path != NULL && cap > 0u) {
+        out_path[0] = '\0';
+#if defined(__wasm__)
+        (void)bw_host_ow_pack_path(out_path, cap);
+#endif
+    }
+    return mode;
+}
+
+static void ingest_bwsp_buffer(
+    const uint8_t *bwsp,
+    uint32_t bwsp_size,
+    uint32_t *next_member,
+    int is_custom)
+{
+    uint32_t count, i;
+
+    if (bwsp == NULL || bwsp_size < BWSP_HEADER_SIZE ||
+        bwsp[0] != BWSP_MAGIC_0 || bwsp[1] != BWSP_MAGIC_1 ||
+        bwsp[2] != BWSP_MAGIC_2 || bwsp[3] != BWSP_MAGIC_3 ||
+        rd16_le(bwsp + 4u) != BWSP_VERSION) {
+        return;
+    }
+    count = rd32_le(bwsp + 8u);
+    if (BWSP_HEADER_SIZE + (uint64_t)count * BWSP_ENTRY_SIZE > bwsp_size) {
+        return;
+    }
+    for (i = 0u; i < count && g_entry_count < OW_MAX_SLOTS; i++) {
+        const uint8_t *ent = bwsp + BWSP_HEADER_SIZE + i * BWSP_ENTRY_SIZE;
+        uint16_t species = rd16_le(ent + 0u);
+        uint8_t form = ent[2];
+        uint8_t shiny = ent[3] ? 1u : 0u;
+        uint8_t mdl_size = (ent[4] <= 2u) ? ent[4] : 0u;
+        uint8_t anim_id = ent[5];
+        int8_t off_x = (int8_t)ent[6];
+        int8_t off_y = (int8_t)ent[7];
+        int8_t off_z = (int8_t)ent[8];
+        uint8_t shadow = ent[9];
+        uint32_t doff = rd32_le(ent + 12u);
+        uint32_t dsize = rd32_le(ent + 16u);
+        uint8_t tex_size;
+
+        if (species == 0u || species > POKEBW_OW_SPECIES_MAX ||
+            dsize == 0u || (uint64_t)doff + dsize > bwsp_size ||
+            *next_member >= BW_NARC_MAX_MEMBERS || *next_member >= 65535u) {
+            continue;
+        }
+        if (find_entry_slot(species, form, shiny) >= 0) {
+            continue;
+        }
+        tex_size = derive_btx0_tex_size(
+            bwsp + doff, dsize, mdl_size, g_tmpl_tex_by_size[mdl_size]);
+        if (bw_vfs_mem_set("", "a/0/4/9", *next_member, bwsp + doff, dsize) == 0) {
+            register_entry(&g_tmpl, *next_member, species, form, shiny, is_custom,
+                           mdl_size, tex_size, anim_id, off_x, off_y, off_z, shadow);
+            (*next_member)++;
+        }
+    }
+}
+
+static void load_active_pack_into_vfs(int pack_mode, const char *user_path)
+{
+    BwArcFile arc_ico, arc_per;
     uint8_t *pal_nclr = NULL;
-    uint8_t *bwsp = NULL;
-    uint32_t tbl_size = 0u, pal_size = 0u, bwsp_size = 0u;
-    uint32_t next_member = 0u;
+    uint32_t pal_size = 0u;
+    uint32_t next_member = g_ow_member_base;
     const uint8_t *ptab;
     int have_ico = 0, have_per = 0;
-    uint32_t sp, i;
+    uint32_t sp;
 
-    if (g_registered != 0) {
-        return g_registered > 0 ? 0 : -1;
-    }
-    g_registered = -1;
+    memset(g_entries, 0, sizeof(g_entries));
+    memset(g_water_entries, 0, sizeof(g_water_entries));
+    memset(g_base_objcode, 0, sizeof(g_base_objcode));
+    g_entry_count = 0u;
+    g_custom_count = 0u;
+    g_form_count = 0u;
 
-    uint32_t rec_count, r;
-    int found_anim14 = 0;
-    int found_drawproc1 = 0;
+    /* 1. Register selected BWSP pack (mode 3 skips external packs -> 100% ROM icons). */
+    if (pack_mode != 3) {
+        uint8_t *primary = NULL;
+        uint32_t primary_size = 0u;
 
-    tmpl_tex_by_size[0] = default_tex_size_for_mdl(0u);
-    tmpl_tex_by_size[1] = default_tex_size_for_mdl(1u);
-    tmpl_tex_by_size[2] = default_tex_size_for_mdl(2u);
-
-    if (bw_arc_open(&arc_tbl, "a/0/4/8") != 0) {
-        return -1;
-    }
-    tbl_buf = read_arc_member(&arc_tbl, 0u, &tbl_size);
-    bw_arc_close(&arc_tbl);
-    if (tbl_buf == NULL || tbl_size < 4u + (WALK_TEMPLATE_CODE + 1u) * PARAM_RECORD_SIZE) {
-        free(tbl_buf);
-        return -1;
-    }
-    rec_count = rd32_le(tbl_buf);
-    if (rec_count > (tbl_size - 4u) / PARAM_RECORD_SIZE) {
-        rec_count = (tbl_size - 4u) / PARAM_RECORD_SIZE;
-    }
-    memcpy(&tmpl, tbl_buf + 4u + WALK_TEMPLATE_CODE * PARAM_RECORD_SIZE, PARAM_RECORD_SIZE);
-    for (r = 0u; r < rec_count; r++) {
-        struct PokebwMmdlObjCodeParam cand;
-        memcpy(&cand, tbl_buf + 4u + r * PARAM_RECORD_SIZE, PARAM_RECORD_SIZE);
-        if (cand.drawType == 1u && cand.animId == ANIM_ID_8FRAME) {
-            if (!found_anim14 || (!found_drawproc1 && cand.drawProcNo == 1u)) {
-                tmpl = cand;
-                found_anim14 = 1;
-                if (cand.drawProcNo == 1u) {
-                    found_drawproc1 = 1;
+        if (pack_mode == 1) {
+            primary = load_named_bwsp("BW_OW_SPRITE_PACK_PMD", "pokebw_ow_sprites_pmd.bwsp", user_path, &primary_size);
+        } else if (pack_mode == 2) {
+            primary = load_named_bwsp("BW_OW_SPRITE_PACK_GEN8", "pokebw_ow_sprites_gen8.bwsp", user_path, &primary_size);
+        } else if (pack_mode >= 4) {
+            if (user_path != NULL && user_path[0] != '\0') {
+                primary = read_file_bytes(user_path, &primary_size);
+                if (primary != NULL) {
+                    fprintf(stderr, "eidos: ow_sprites: loaded user pack %s (%u bytes)\n",
+                            user_path, (unsigned)primary_size);
                 }
             }
-            if (cand.mdlSize <= 2u && cand.texSize < 64u) {
-                uint32_t cell_px = cell_px_for_mdl(cand.mdlSize);
-                uint32_t s_code = (uint32_t)cand.texSize >> 3;
-                uint32_t t_code = (uint32_t)cand.texSize & 7u;
-                if ((8u << s_code) >= cell_px && (8u << t_code) >= cell_px) {
-                    tmpl_tex_by_size[cand.mdlSize] = cand.texSize;
-                }
+        } else {
+            primary = load_named_bwsp("BW_OW_SPRITE_PACK", "pokebw_ow_sprites.bwsp", user_path, &primary_size);
+        }
+
+        if (primary != NULL) {
+            ingest_bwsp_buffer(primary, primary_size, &next_member, 1);
+            free(primary);
+        }
+
+        /* Fill any missing species/forms from the default HGSS pack when using PMD/Gen8/User packs. */
+        if (pack_mode != 0) {
+            uint8_t *fb = load_named_bwsp("BW_OW_SPRITE_PACK", "pokebw_ow_sprites.bwsp", NULL, &primary_size);
+            if (fb != NULL) {
+                ingest_bwsp_buffer(fb, primary_size, &next_member, 1);
+                free(fb);
             }
         }
     }
-    free(tbl_buf);
-
-    if (bw_arc_open(&arc_spr, "a/0/4/9") != 0) {
-        return -1;
-    }
-    next_member = arc_spr.count;
-    bw_arc_close(&arc_spr);
-
-    /* 1. Register optional custom BWSP sprite pack entries first (highest priority). */
-    bwsp = load_bwsp_pack(&bwsp_size);
-    if (bwsp != NULL && bwsp_size >= BWSP_HEADER_SIZE &&
-        bwsp[0] == BWSP_MAGIC_0 && bwsp[1] == BWSP_MAGIC_1 &&
-        bwsp[2] == BWSP_MAGIC_2 && bwsp[3] == BWSP_MAGIC_3 &&
-        rd16_le(bwsp + 4u) == BWSP_VERSION) {
-        uint32_t count = rd32_le(bwsp + 8u);
-        if (BWSP_HEADER_SIZE + (uint64_t)count * BWSP_ENTRY_SIZE <= bwsp_size) {
-            for (i = 0u; i < count && g_entry_count < OW_MAX_SLOTS; i++) {
-                const uint8_t *ent = bwsp + BWSP_HEADER_SIZE + i * BWSP_ENTRY_SIZE;
-                uint16_t species = rd16_le(ent + 0u);
-                uint8_t form = ent[2];
-                uint8_t shiny = ent[3] ? 1u : 0u;
-                uint8_t mdl_size = (ent[4] <= 2u) ? ent[4] : 0u;
-                uint8_t anim_id = ent[5];
-                int8_t off_x = (int8_t)ent[6];
-                int8_t off_y = (int8_t)ent[7];
-                int8_t off_z = (int8_t)ent[8];
-                uint8_t shadow = ent[9];
-                uint32_t doff = rd32_le(ent + 12u);
-                uint32_t dsize = rd32_le(ent + 16u);
-                uint8_t tex_size;
-
-                if (species == 0u || species > POKEBW_OW_SPECIES_MAX ||
-                    dsize == 0u || (uint64_t)doff + dsize > bwsp_size ||
-                    next_member >= BW_NARC_MAX_MEMBERS || next_member >= 65535u) {
-                    continue;
-                }
-                if (find_entry_slot(species, form, shiny) >= 0) {
-                    continue;
-                }
-                tex_size = derive_btx0_tex_size(
-                    bwsp + doff, dsize, mdl_size, tmpl_tex_by_size[mdl_size]);
-                if (bw_vfs_mem_set("", "a/0/4/9", next_member, bwsp + doff, dsize) == 0) {
-                    register_entry(&tmpl, next_member, species, form, shiny, 1,
-                                   mdl_size, tex_size, anim_id, off_x, off_y, off_z, shadow);
-                    next_member++;
-                }
-            }
-        }
-    }
-    free(bwsp);
 
     /* 2. Synthesize any missing species (1..649 normal+shiny) & alternate forms from ROM a/0/0/7. */
     if (bw_arc_open(&arc_ico, "a/0/0/7") == 0) {
@@ -670,9 +695,9 @@ int pokebw_ow_sprites_register(void)
                             uint8_t tex_size;
                             build_synthesized_btx0(chr, pal_nclr, pal_size, bank, sh, btx);
                             tex_size = derive_btx0_tex_size(
-                                btx, BTX_TOTAL_SIZE, 0u, tmpl_tex_by_size[0]);
+                                btx, BTX_TOTAL_SIZE, 0u, g_tmpl_tex_by_size[0]);
                             if (bw_vfs_mem_set("", "a/0/4/9", next_member, btx, BTX_TOTAL_SIZE) == 0) {
-                                register_entry(&tmpl, next_member, (uint16_t)sp, 0u, sh, 0,
+                                register_entry(&g_tmpl, next_member, (uint16_t)sp, 0u, sh, 0,
                                                0u, tex_size, ANIM_ID_8FRAME, 0, 0, 0, 1u);
                                 next_member++;
                             }
@@ -718,9 +743,9 @@ int pokebw_ow_sprites_register(void)
                                         uint8_t tex_size;
                                         build_synthesized_btx0(fchr, pal_nclr, pal_size, fm_bank, sh, btx);
                                         tex_size = derive_btx0_tex_size(
-                                            btx, BTX_TOTAL_SIZE, 0u, tmpl_tex_by_size[0]);
+                                            btx, BTX_TOTAL_SIZE, 0u, g_tmpl_tex_by_size[0]);
                                         if (bw_vfs_mem_set("", "a/0/4/9", next_member, btx, BTX_TOTAL_SIZE) == 0) {
-                                            register_entry(&tmpl, next_member, (uint16_t)sp, (uint8_t)fm, sh, 0,
+                                            register_entry(&g_tmpl, next_member, (uint16_t)sp, (uint8_t)fm, sh, 0,
                                                            0u, tex_size, ANIM_ID_8FRAME, 0, 0, 0, 1u);
                                             next_member++;
                                         }
@@ -745,14 +770,147 @@ int pokebw_ow_sprites_register(void)
     }
 
     bw_vfs_flush_path("a/0/4/9");
+    g_applied_pack_mode = pack_mode;
+    snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s",
+             user_path != NULL ? user_path : "");
+    fprintf(stderr,
+            "eidos: ow_sprites: pack=%d registered=%u (bwsp=%u, forms=%u, rom_synth=%u)\n",
+            pack_mode, (unsigned)g_entry_count, (unsigned)g_custom_count,
+            (unsigned)g_form_count, (unsigned)(g_entry_count - g_custom_count));
+}
+
+int pokebw_ow_sprites_register(void)
+{
+    BwArcFile arc_tbl, arc_spr;
+    uint8_t *tbl_buf = NULL;
+    uint32_t tbl_size = 0u;
+    uint32_t rec_count, r;
+    int found_anim14 = 0;
+    int found_drawproc1 = 0;
+    char user_path[1024];
+    int pack_mode;
+
+    if (g_registered != 0) {
+        return g_registered > 0 ? 0 : -1;
+    }
+    g_registered = -1;
+
+    g_tmpl_tex_by_size[0] = default_tex_size_for_mdl(0u);
+    g_tmpl_tex_by_size[1] = default_tex_size_for_mdl(1u);
+    g_tmpl_tex_by_size[2] = default_tex_size_for_mdl(2u);
+
+    if (bw_arc_open(&arc_tbl, "a/0/4/8") != 0) {
+        return -1;
+    }
+    tbl_buf = read_arc_member(&arc_tbl, 0u, &tbl_size);
+    bw_arc_close(&arc_tbl);
+    if (tbl_buf == NULL || tbl_size < 4u + (WALK_TEMPLATE_CODE + 1u) * PARAM_RECORD_SIZE) {
+        free(tbl_buf);
+        return -1;
+    }
+    rec_count = rd32_le(tbl_buf);
+    if (rec_count > (tbl_size - 4u) / PARAM_RECORD_SIZE) {
+        rec_count = (tbl_size - 4u) / PARAM_RECORD_SIZE;
+    }
+    memcpy(&g_tmpl, tbl_buf + 4u + WALK_TEMPLATE_CODE * PARAM_RECORD_SIZE, PARAM_RECORD_SIZE);
+    for (r = 0u; r < rec_count; r++) {
+        struct PokebwMmdlObjCodeParam cand;
+        memcpy(&cand, tbl_buf + 4u + r * PARAM_RECORD_SIZE, PARAM_RECORD_SIZE);
+        if (cand.drawType == 1u && cand.animId == ANIM_ID_8FRAME) {
+            if (!found_anim14 || (!found_drawproc1 && cand.drawProcNo == 1u)) {
+                g_tmpl = cand;
+                found_anim14 = 1;
+                if (cand.drawProcNo == 1u) {
+                    found_drawproc1 = 1;
+                }
+            }
+            if (cand.mdlSize <= 2u && cand.texSize < 64u) {
+                uint32_t cell_px = cell_px_for_mdl(cand.mdlSize);
+                uint32_t s_code = (uint32_t)cand.texSize >> 3;
+                uint32_t t_code = (uint32_t)cand.texSize & 7u;
+                if ((8u << s_code) >= cell_px && (8u << t_code) >= cell_px) {
+                    g_tmpl_tex_by_size[cand.mdlSize] = cand.texSize;
+                }
+            }
+        }
+    }
+    free(tbl_buf);
+
+    if (bw_arc_open(&arc_spr, "a/0/4/9") != 0) {
+        return -1;
+    }
+    /* Keep 48-member cushion past player_pack's 3x12 slots so live player swaps never collide. */
+    g_ow_member_base = arc_spr.count + 48u;
+    bw_arc_close(&arc_spr);
+
+    pack_mode = query_active_ow_pack(user_path, (unsigned)sizeof(user_path));
+    load_active_pack_into_vfs(pack_mode, user_path);
     g_registered = 1;
     fprintf(stderr,
-            "eidos: ow_sprites: %u registered (%u custom .bwsp, %u alt forms, %u ROM synth, tmpl drawProc=%u anim14=%d tex=[%u,%u,%u])\n",
-            (unsigned)g_entry_count, (unsigned)g_custom_count, (unsigned)g_form_count,
-            (unsigned)(g_entry_count - g_custom_count),
-            (unsigned)tmpl.drawProcNo, found_anim14,
-            (unsigned)tmpl_tex_by_size[0], (unsigned)tmpl_tex_by_size[1],
-            (unsigned)tmpl_tex_by_size[2]);
+            "eidos: ow_sprites: ready drawProc=%u anim14=%d tex=[%u,%u,%u] base=%u\n",
+            (unsigned)g_tmpl.drawProcNo, found_anim14,
+            (unsigned)g_tmpl_tex_by_size[0], (unsigned)g_tmpl_tex_by_size[1],
+            (unsigned)g_tmpl_tex_by_size[2], (unsigned)g_ow_member_base);
+    return 0;
+}
+
+int pokebw_ow_sprites_needs_reload(void)
+{
+    char user_path[1024];
+    int mode;
+
+    if (g_registered <= 0) {
+        return 0;
+    }
+    mode = query_active_ow_pack(user_path, (unsigned)sizeof(user_path));
+    if (mode != g_applied_pack_mode) {
+        return 1;
+    }
+    if (mode >= 4 && strcmp(user_path, g_applied_user_path) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+int pokebw_ow_sprites_reload(void *mmdlSys)
+{
+    char user_path[1024];
+    int mode;
+    void *cont = NULL;
+    uint32_t i;
+
+    if (g_registered <= 0) {
+        return -1;
+    }
+    if (mmdlSys != NULL && ov010_FLDMMDL_SysGetBlActCont != NULL) {
+        cont = ov010_FLDMMDL_SysGetBlActCont(mmdlSys);
+    }
+    if (cont != NULL &&
+        ov021_FLDMMDL_BLACT_FindRes != NULL &&
+        ov021_FLDMMDL_BLACT_DeleteRes != NULL) {
+        for (i = 0u; i < g_entry_count; i++) {
+            if (g_entries[i].active) {
+                uint16_t slot = 0xFFFFu, flags = 0u;
+                if (ov021_FLDMMDL_BLACT_FindRes(cont, g_entries[i].obj_code, &slot, &flags) != 0 &&
+                    slot != 0xFFFFu) {
+                    ov021_FLDMMDL_BLACT_DeleteRes(cont, g_entries[i].obj_code);
+                }
+            }
+        }
+        for (i = POKEBW_OW_WATER_OBJCODE_BASE; i < POKEBW_OW_WATER_OBJCODE_END; i++) {
+            uint16_t slot = 0xFFFFu, flags = 0u;
+            if (ov021_FLDMMDL_BLACT_FindRes(cont, i, &slot, &flags) != 0 &&
+                slot != 0xFFFFu) {
+                ov021_FLDMMDL_BLACT_DeleteRes(cont, (uint16_t)i);
+            }
+        }
+    }
+
+    mode = query_active_ow_pack(user_path, (unsigned)sizeof(user_path));
+    load_active_pack_into_vfs(mode, user_path);
+    if (pokebw_gear_mark_dirty != NULL) {
+        pokebw_gear_mark_dirty();
+    }
     return 0;
 }
 

@@ -47,6 +47,10 @@ static char g_player_packs_dir[1088] = "saves/player_sprites";
 static char g_user_packs[32][64];
 static int  g_user_pack_count = 0;
 static int  g_user_packs_scanned = 0;
+static char g_ow_packs_dir[1088] = "saves/ow_sprites";
+static char g_ow_user_packs[32][64];
+static int  g_ow_user_pack_count = 0;
+static int  g_ow_user_packs_scanned = 0;
 static int g_save_dir_dirty = 0;
 static char g_save_dir_status[160] = "";
 static PokebwGearSnapshot g_gear_snap;
@@ -85,6 +89,7 @@ static void apply_all_defaults(PokebwSettings *s)
     s->type_effectiveness = 1;
     s->repel_prompt = 1;
     s->ball_carousel = 1;
+    snprintf(s->ow_sprite_pack, sizeof(s->ow_sprite_pack), "hgss");
 }
 
 static int clamp_int(int v, int lo, int hi)
@@ -145,6 +150,9 @@ static void parse_ini_line(const char *section, const char *key, const char *val
         else if (strcmp(key, "skateboard_mode") == 0) g_settings.skateboard_mode = parse_bool(val);
         else if (strcmp(key, "player_sprite_pack") == 0) {
             snprintf(g_settings.player_sprite_pack, sizeof(g_settings.player_sprite_pack), "%s", val);
+        }
+        else if (strcmp(key, "ow_sprite_pack") == 0) {
+            snprintf(g_settings.ow_sprite_pack, sizeof(g_settings.ow_sprite_pack), "%s", val);
         }
     } else if (strcmp(section, "QoL") == 0) {
         if (strcmp(key, "hard_level_cap") == 0) g_settings.hard_level_cap = parse_bool(val);
@@ -303,6 +311,29 @@ int host_settings_get_by_id(int id)
         }
         return 3;
     }
+    case POKEBW_SET_OW_SPRITE_PACK: {
+        if (s->ow_sprite_pack[0] == '\0' || strcmp(s->ow_sprite_pack, "hgss") == 0) {
+            return 0;
+        }
+        if (strcmp(s->ow_sprite_pack, "pmd") == 0) {
+            return 1;
+        }
+        if (strcmp(s->ow_sprite_pack, "gen8") == 0) {
+            return 2;
+        }
+        if (strcmp(s->ow_sprite_pack, "rom_icons") == 0) {
+            return 3;
+        }
+        if (!g_ow_user_packs_scanned) {
+            host_ow_packs_refresh();
+        }
+        for (int i = 0; i < g_ow_user_pack_count; i++) {
+            if (strcmp(g_ow_user_packs[i], s->ow_sprite_pack) == 0) {
+                return 4 + i;
+            }
+        }
+        return 4;
+    }
     default:                              return 0;
     }
 }
@@ -360,7 +391,8 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             "overworld_wilds = %d\n"
             "overworld_wild_density = %d\n"
             "skateboard_mode = %d\n"
-            "player_sprite_pack = %s\n\n"
+            "player_sprite_pack = %s\n"
+            "ow_sprite_pack = %s\n\n"
             "[QoL]\n"
             "hard_level_cap = %d\n"
             "no_random_encounters = %d\n"
@@ -396,6 +428,7 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             clamp_int(s->overworld_wild_density, 1, 6),
             s->skateboard_mode ? 1 : 0,
             s->player_sprite_pack[0] ? s->player_sprite_pack : "vanilla",
+            s->ow_sprite_pack[0] ? s->ow_sprite_pack : "hgss",
             s->hard_level_cap ? 1 : 0,
             s->no_random_encounters ? 1 : 0,
             s->always_bite_fishing ? 1 : 0,
@@ -797,6 +830,8 @@ void host_settings_set_save_dir(const char *new_dir)
     host_crash_set_save_dir(new_eff);
 
     if (strcmp(old_eff, new_eff) != 0) {
+        g_user_packs_scanned = 0;
+        g_ow_user_packs_scanned = 0;
         char old_sav[1200];
         char new_sav[1200];
 
@@ -1245,6 +1280,129 @@ void host_player_pack_set(const char *name)
         s->player_sprite_pack[0] = '\0';
     } else {
         snprintf(s->player_sprite_pack, sizeof(s->player_sprite_pack), "%s", name);
+    }
+    (void)host_settings_save();
+}
+
+const char *host_ow_packs_dir(void)
+{
+    const char *eff = host_settings_effective_save_dir();
+    size_t len = strlen(eff);
+    if (len > 0 && (eff[len - 1] == '/' || eff[len - 1] == '\\')) {
+        snprintf(g_ow_packs_dir, sizeof(g_ow_packs_dir), "%sow_sprites", eff);
+    } else {
+        snprintf(g_ow_packs_dir, sizeof(g_ow_packs_dir), "%s/ow_sprites", eff);
+    }
+    return g_ow_packs_dir;
+}
+
+void host_ow_packs_refresh(void)
+{
+    const char *dir = host_ow_packs_dir();
+    g_ow_user_pack_count = 0;
+    g_ow_user_packs_scanned = 1;
+    make_dir_if_needed(host_settings_effective_save_dir());
+    make_dir_if_needed(dir);
+
+#if !defined(_WIN32)
+    DIR *dp = opendir(dir);
+    if (dp != NULL) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL && g_ow_user_pack_count < 32) {
+            const char *name = de->d_name;
+            char full[1200];
+            struct stat st;
+            size_t nlen;
+
+            if (name[0] == '.') {
+                continue;
+            }
+            if (strcmp(name, "hgss") == 0 || strcmp(name, "pmd") == 0 ||
+                strcmp(name, "gen8") == 0 || strcmp(name, "rom_icons") == 0) {
+                continue;
+            }
+            snprintf(full, sizeof(full), "%s/%s", dir, name);
+            if (stat(full, &st) != 0) {
+                continue;
+            }
+            nlen = strlen(name);
+            if (nlen <= 5 || strcmp(name + nlen - 5, ".bwsp") != 0 || !S_ISREG(st.st_mode)) {
+                continue;
+            }
+            snprintf(g_ow_user_packs[g_ow_user_pack_count], sizeof(g_ow_user_packs[0]), "%s", name);
+            g_ow_user_pack_count++;
+        }
+        closedir(dp);
+    }
+#endif
+    if (g_ow_user_pack_count > 1) {
+        qsort(g_ow_user_packs, (size_t)g_ow_user_pack_count, sizeof(g_ow_user_packs[0]), cmp_pack_name);
+    }
+}
+
+int host_ow_packs_count(void)
+{
+    if (!g_ow_user_packs_scanned) {
+        host_ow_packs_refresh();
+    }
+    return g_ow_user_pack_count;
+}
+
+const char *host_ow_packs_name(int index)
+{
+    if (!g_ow_user_packs_scanned) {
+        host_ow_packs_refresh();
+    }
+    if (index < 0 || index >= g_ow_user_pack_count) {
+        return "";
+    }
+    return g_ow_user_packs[index];
+}
+
+int host_ow_pack_active_path(char *out, unsigned n)
+{
+    const PokebwSettings *s = host_settings_get();
+    const char *bundled_name = NULL;
+    int kind;
+
+    if (out != NULL && n > 0) {
+        out[0] = '\0';
+    }
+    if (s->ow_sprite_pack[0] == '\0' || strcmp(s->ow_sprite_pack, "hgss") == 0) {
+        kind = 0;
+        bundled_name = "pokebw_ow_sprites.bwsp";
+    } else if (strcmp(s->ow_sprite_pack, "pmd") == 0) {
+        kind = 1;
+        bundled_name = "pokebw_ow_sprites_pmd.bwsp";
+    } else if (strcmp(s->ow_sprite_pack, "gen8") == 0) {
+        kind = 2;
+        bundled_name = "pokebw_ow_sprites_gen8.bwsp";
+    } else if (strcmp(s->ow_sprite_pack, "rom_icons") == 0) {
+        return 3;
+    } else {
+        if (out != NULL && n > 0) {
+            snprintf(out, n, "%s/%s", host_ow_packs_dir(), s->ow_sprite_pack);
+        }
+        return 4;
+    }
+
+    if (out != NULL && n > 0 && bundled_name != NULL) {
+        if (g_profile_dir[0] != '\0') {
+            snprintf(out, n, "%s/%s", g_profile_dir, bundled_name);
+        } else {
+            snprintf(out, n, "%s", bundled_name);
+        }
+    }
+    return kind;
+}
+
+void host_ow_pack_set(const char *name)
+{
+    PokebwSettings *s = host_settings_get();
+    if (name == NULL || name[0] == '\0' || strcmp(name, "hgss") == 0) {
+        snprintf(s->ow_sprite_pack, sizeof(s->ow_sprite_pack), "hgss");
+    } else {
+        snprintf(s->ow_sprite_pack, sizeof(s->ow_sprite_pack), "%s", name);
     }
     (void)host_settings_save();
 }

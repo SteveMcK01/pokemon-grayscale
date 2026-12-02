@@ -41,6 +41,7 @@ typedef struct {
     int overworld_wild_density;    /* 1..6 */
     int skateboard_mode;           /* 0 Bicycle, 1 Skateboard */
     char player_sprite_pack[64];   /* ""/"vanilla", "custom", "custom_v2", or user pack folder name */
+    char ow_sprite_pack[64];       /* ""/"hgss", "pmd", "gen8", "rom_icons", or user .bwsp filename */
 
     /* QoL */
     int hard_level_cap;
@@ -114,6 +115,14 @@ const char *host_player_packs_name(int index);
 const char *host_player_packs_dir(void);
 int         host_player_pack_active_path(char *out, unsigned n);
 void        host_player_pack_set(const char *name);
+
+/* Swappable Pokémon Overworld & Following Sprite Packs (<effective_save_dir>/ow_sprites/). */
+void        host_ow_packs_refresh(void);
+int         host_ow_packs_count(void);
+const char *host_ow_packs_name(int index);
+const char *host_ow_packs_dir(void);
+int         host_ow_pack_active_path(char *out, unsigned n);
+void        host_ow_pack_set(const char *name);
 
 /* Phase 2.3: Live Gear telemetry cache & Save Backup Slots. */
 typedef struct {

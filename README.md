@@ -38,7 +38,9 @@ Pokémon Grayscale stands on the shoulders of extraordinary reverse-engineering,
 
 - **[Project Holon — `eidos`](https://github.com/Project-Holon/eidos)** by **Oukil Ilias** ([MIT License](LICENSE)) — Created the native engine, Nintendo DS 2D/3D/audio hardware shims, One-Screen widescreen mode (`One screen` + 15 UI recipes), Remaster Battles (real-map 3D battle backdrops), WebAssembly runtime pipeline, mod loader, and Android platform foundation that make running Gen 5 natively without a traditional DS emulator possible.
 - **[Project Holon — `aletheia`](https://github.com/Project-Holon/aletheia)** and all decompilation contributors — Provided the Pokémon Black & White C decompilation compiled alongside this repository (paired via `SteveMcK01/aletheia`).
-- **[RH-Hideout — `pokeemerald-expansion`](https://github.com/rh-hideout/pokeemerald-expansion)** (`expansion/1.17.2`) — Source for the 649-species 4-direction Pokémon overworld sprites (normal, shiny, and Gen 5 alternate forms) bundled into `pokebw_ow_sprites.bwsp` during Android CI.
+- **[RH-Hideout — `pokeemerald-expansion`](https://github.com/rh-hideout/pokeemerald-expansion)** (`expansion/1.17.2`) — Source for the default 649-species HGSS/DS 4-direction Pokémon overworld sprites (normal, shiny, and Gen 5 alternate forms) bundled into `pokebw_ow_sprites.bwsp` during Android CI.
+- **[PMDCollab — `SpriteCollab`](https://github.com/PMDCollab/SpriteCollab)** ([sprites.pmdcollab.org](https://sprites.pmdcollab.org/), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)) and all community pixel artists — Source for the optional **Mystery Dungeon (PMD)** animated overworld & follower sprite pack (`pokebw_ow_sprites_pmd.bwsp`, converted to Nitro `BTX0` billboards).
+- **[Michiel Sikma — `pokesprite`](https://github.com/msikma/pokesprite)** (MIT License) — Source for the optional **Modern Gen 8 Box (PokéSprite)** crisp scaled overworld & follower sprite pack (`pokebw_ow_sprites_gen8.bwsp`).
 - **Core Open-Source Libraries & Toolchains:**
   - **[Dear ImGui](https://github.com/ocornut/imgui)** (`v1.93.0`, Omar Cornut) — Powers the touch-scaled Companion settings menu, PiP HUD, Pokédex Lookup, and Overhead Item Map.
   - **[SDL3](https://github.com/libsdl-org/SDL)** (`libsdl-org`) — Windowing, multi-touch input, audio, and OpenGL ES 3.0 swap hooks.
@@ -91,8 +93,13 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
 
 ### Overworld Living World & Player Customization
 
-- **649-Species Overworld Sprite Archive (`sdk/pokebw_ow_sprites.c`, `tools/pack_ow_sprites.py`, `tools/fetch_ow_sprites.py`):**
-  - Packs 649 normal + 649 shiny + 164 Gen 5 alternate form sprites (`pokebw_ow_sprites.bwsp`) into `android/app/src/main/assets/`, with automatic fallback synthesis from ROM icons (`a/0/0/7`) for any uncovered forms.
+- **Swappable 649-Species Overworld & Following Pokémon Sprite Packs (`sdk/pokebw_ow_sprites.{h,c}`, `tools/pack_ow_sprites.py`, `tools/fetch_ow_sprites*.py`):**
+  - Switch live in the **Gameplay** tab (`Pokemon Overworld Sprite Pack`) between 4 built-in packs—affecting both **Following Pokémon** and roaming **Overworld Wild Pokémon** with automatic `BLACT` GPU texture eviction and in-place respawn:
+    1. **HGSS / DS Overworld (Default)** (`pokebw_ow_sprites.bwsp` from `pokeemerald-expansion`)
+    2. **Mystery Dungeon (PMD)** (`pokebw_ow_sprites_pmd.bwsp` from `PMDCollab/SpriteCollab`, 4-direction PMD walk cycles with automatic HGSS fallback for uncovered species)
+    3. **Modern Gen 8 Box (PokéSprite)** (`pokebw_ow_sprites_gen8.bwsp` from `msikma/pokesprite`, dynamically scaled 32×32/64×64 sprites with bounce & facing flip)
+    4. **Gen 5 DS Mini Icons (ROM)** — zero-footprint built-in mode synthesized live from the player's own cartridge `a/0/0/7` party icons
+  - Also supports dropping custom `.bwsp` packs into `<save_dir>/ow_sprites/*.bwsp` and refreshing with **Rescan OW Packs**.
 - **Native Following Pokémon (`sdk/pokebw_follower.c`):**
   - Your lead conscious party Pokémon walks behind you using a 64-sample arc-length breadcrumb trail across grid, rail, and 3D-bridge maps.
   - Allows non-blocking 1-tile corridor swaps, hides cleanly during cutscenes, screen wipes, Surfing, and Diving, and supports pressing **A** while facing your partner for a cry and happy hop.

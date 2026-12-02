@@ -3115,11 +3115,11 @@ static int boot_run_start(EidosFrameHooks *hooks, int own_thread)
      * object codes go in before a field opens the archives
      * (engine/avatar/avatar_field.c) */
     (void)avatar_field_register();
-    if (pokebw_ow_sprites_register != NULL) {
-        (void)pokebw_ow_sprites_register();
-    }
     if (pokebw_player_pack_register != NULL) {
         (void)pokebw_player_pack_register();
+    }
+    if (pokebw_ow_sprites_register != NULL) {
+        (void)pokebw_ow_sprites_register();
     }
     /* The content limits the mods raise, and the game's per-id tables
      * extended to match (sdk/limits.h): the mod list is final and the

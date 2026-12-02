@@ -294,12 +294,12 @@ def _parse_png_raw(
             raise RuntimeError(f"{path}: unsupported indexed PNG bit depth {bit_depth}")
         stride = (w * bit_depth + 7) // 8
         bpp_filter = 1
-    elif bit_depth == 8 and color_type in (2, 6):
-        bpp_filter = 4 if color_type == 6 else 3
+    elif bit_depth == 8 and color_type in (0, 2, 4, 6):
+        bpp_filter = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
         stride = w * bpp_filter
     else:
         raise RuntimeError(
-            f"{path}: pure-Python PNG decoder supports 8-bit RGB/RGBA or 1/2/4/8-bit indexed PNG (got depth={bit_depth}, color_type={color_type})"
+            f"{path}: pure-Python PNG decoder supports 8-bit G/GA/RGB/RGBA or 1/2/4/8-bit indexed PNG (got depth={bit_depth}, color_type={color_type})"
         )
     decomp = zlib.decompress(bytes(idat))
     rows = _unfilter_scanlines(decomp, w, h, stride, bpp_filter, path)
@@ -382,6 +382,17 @@ def _load_png_pure_python(path: pathlib.Path) -> Tuple[int, int, List[Tuple[int,
                 out.append((r, g, b, 0 if idx_p == 0 and a == 255 else a))
             else:
                 out.append((0, 0, 0, 0))
+        return w, h, out
+    if color_type == 0:
+        for row in rows:
+            for g in row[:w]:
+                out.append((g, g, g, 255))
+        return w, h, out
+    if color_type == 4:
+        for row in rows:
+            for x in range(0, w * 2, 2):
+                g = row[x]
+                out.append((g, g, g, row[x + 1]))
         return w, h, out
     bpp = 4 if color_type == 6 else 3
     for row in rows:
@@ -558,6 +569,109 @@ def encode_png_sheet(
     pal_bgr, indices = quantize_palette_16(strip)
     btx = build_single_btx0(sw, sh, indices, pal_bgr)
     mdl_size = 1 if sw == 16 else (2 if sw == 64 else 0)
+    return btx, mdl_size
+
+
+def encode_rgba_frames_to_btx0(
+    frames: List[Tuple[int, int, List[Tuple[int, int, int, int]]]],
+    force_mdl_size: Optional[int] = None,
+) -> Tuple[bytes, int]:
+    """
+    Pack 8 RGBA frames [Up0, Up1, Down0, Down1, Left0, Left1, Right0, Right1]
+    into a Gen 5 animId=14 BTX0 billboard texture. Automatically crops to the
+    union opaque bounding box, preserves baseline/step alignment, downscales >64px
+    sprites cleanly with nearest-neighbor, and picks mdlSize 0 (32x32) or 2 (64x64).
+    """
+    if len(frames) != FRAME_COUNT:
+        raise ValueError(f"Expected {FRAME_COUNT} frames, got {len(frames)}")
+
+    # Check if all frames share identical dimensions -> union bbox keeps stride alignment exact.
+    dims = {(fw, fh) for fw, fh, _ in frames}
+    if len(dims) == 1:
+        fw, fh, _ = frames[0]
+        min_x, min_y, max_x, max_y = fw, fh, -1, -1
+        for _, _, px in frames:
+            for y in range(fh):
+                row_off = y * fw
+                for x in range(fw):
+                    if px[row_off + x][3] >= 128:
+                        if x < min_x:
+                            min_x = x
+                        if y < min_y:
+                            min_y = y
+                        if x > max_x:
+                            max_x = x
+                        if y > max_y:
+                            max_y = y
+        if max_x < 0:
+            min_x, min_y, max_x, max_y = 0, 0, fw - 1, fh - 1
+        uw = max_x - min_x + 1
+        uh = max_y - min_y + 1
+        cropped_frames: List[Tuple[int, int, List[Tuple[int, int, int, int]]]] = []
+        for _, _, px in frames:
+            sub: List[Tuple[int, int, int, int]] = []
+            for y in range(min_y, max_y + 1):
+                row_off = y * fw
+                sub.extend(px[row_off + min_x : row_off + max_x + 1])
+            cropped_frames.append((uw, uh, sub))
+    else:
+        uw = max(fw for fw, _, _ in frames)
+        uh = max(fh for _, fh, _ in frames)
+        cropped_frames = frames
+
+    if force_mdl_size == 1:
+        target, mdl_size = 16, 1
+    elif force_mdl_size == 2:
+        target, mdl_size = 64, 2
+    elif force_mdl_size == 0:
+        target, mdl_size = 32, 0
+    elif uw <= 32 and uh <= 32:
+        target, mdl_size = 32, 0
+    else:
+        target, mdl_size = 64, 2
+
+    strip: List[Tuple[int, int, int, int]] = []
+    empty = (0, 0, 0, 0)
+    for cw, ch, px in cropped_frames:
+        scale_num = 1
+        scale_den = 1
+        if cw > target or ch > target:
+            # Downscale preserving aspect ratio cleanly to fit inside target x target
+            if cw >= ch:
+                sw = target
+                sh = max(1, (ch * target + cw // 2) // cw)
+            else:
+                sh = target
+                sw = max(1, (cw * target + ch // 2) // ch)
+            scale_num = 1
+            scale_den = 0
+        else:
+            sw, sh = cw, ch
+
+        # Bottom-align (1px margin above bottom when height allows so shadow sits nicely)
+        pad_x = (target - sw) // 2
+        bottom_margin = 1 if sh < target else 0
+        pad_y = target - sh - bottom_margin
+
+        for ty in range(target):
+            dy = ty - pad_y
+            if dy < 0 or dy >= sh:
+                strip.extend([empty] * target)
+                continue
+            sy = (dy * ch) // sh if scale_den == 0 else dy
+            src_row = sy * cw
+            for tx in range(target):
+                dx = tx - pad_x
+                if dx < 0 or dx >= sw:
+                    strip.append(empty)
+                else:
+                    sx = (dx * cw) // sw if scale_den == 0 else dx
+                    c = px[src_row + sx]
+                    strip.append(c if c[3] >= 128 else empty)
+
+    pal_bgr, qidx = quantize_palette_16(strip)
+    btx = build_single_btx0(target, target * FRAME_COUNT, qidx, pal_bgr)
+    validate_btx0(btx)
     return btx, mdl_size
 
 
@@ -781,7 +895,18 @@ def run_self_test() -> int:
         assert len(btx8) == 4292 and mdl8 == 0
         assert (btx8[tex_off + (6 * 32 + 4) * 16 + 1] & 0xF) == 9
 
-    print("pack_ow_sprites.py self-test OK (4bpp indexed PNG, JASC-PAL, 6/8-frame pokeemerald + 4x4 BTX0 verified)")
+    # 4. Verify encode_rgba_frames_to_btx0 auto-sizing (<=32 -> mdl0 32x256, >32 -> mdl2 64x512 + downscale)
+    small_fr = [(40, 40, [(200, 50, 50, 255) if (12 <= x < 30 and 10 <= y < 32) else (0, 0, 0, 0)
+                          for y in range(40) for x in range(40)]) for _ in range(8)]
+    btx_sm, mdl_sm = encode_rgba_frames_to_btx0(small_fr)
+    assert mdl_sm == 0 and validate_btx0(btx_sm) == (32, 256, 3)
+
+    big_fr = [(88, 96, [(40, 180, 220, 255) if (8 <= x < 80 and 6 <= y < 88) else (0, 0, 0, 0)
+                        for y in range(96) for x in range(88)]) for _ in range(8)]
+    btx_bg, mdl_bg = encode_rgba_frames_to_btx0(big_fr)
+    assert mdl_bg == 2 and validate_btx0(btx_bg) == (64, 512, 3)
+
+    print("pack_ow_sprites.py self-test OK (4bpp indexed PNG, JASC-PAL, 6/8-frame pokeemerald, 4x4 & auto-bbox BTX0 verified)")
     return 0
 
 

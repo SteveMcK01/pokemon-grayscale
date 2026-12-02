@@ -24,6 +24,8 @@ extern "C" {
 #define POKEBW_OW_SPECIES_MAX        649u
 
 int pokebw_ow_sprites_register(void);
+int pokebw_ow_sprites_needs_reload(void);
+int pokebw_ow_sprites_reload(void *mmdlSys);
 uint16_t pokebw_ow_sprite_objcode(uint16_t species, uint8_t form, int shiny);
 uint16_t pokebw_ow_sprite_water_objcode(uint32_t pool_slot, uint16_t species, uint8_t form, int shiny);
 uint8_t pokebw_ow_sprite_mdl_size(uint16_t objCode);

@@ -51,6 +51,8 @@
 #include "pokebw_settings_ids.h"
 
 extern void pokebw_skateboard_patch_utf8(char *buf, size_t cap) __attribute__((weak));
+extern u32  pokebw_player_pack_version(void) __attribute__((weak));
+extern int  pokebw_player_pack_get_front_rgba80(u8 out_rgba[80 * 80 * 4]) __attribute__((weak));
 #include "port.h"
 #include "settings.h"
 #include "g2d.h"
@@ -1361,6 +1363,7 @@ static void event_message(const SaveInfo *s, char *out, int max)
 
 /* The trainer's picture (the Trainer Card's, below). */
 static int g_pic_ok, g_pic_sex;
+static u32 g_pic_pack_ver;
 static UiImage g_pic_im;
 static void pic_load(int sex);
 extern u32 MYSTATUS_GetSex(const void *mystatus) __attribute__((weak));
@@ -1409,8 +1412,9 @@ static void save_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         if (save_pic) {
             void *me = gd != NULL && GAME_DATA_GetMyStatus != NULL ? GAME_DATA_GetMyStatus(gd) : NULL;
             int sex = me != NULL && MYSTATUS_GetSex != NULL && MYSTATUS_GetSex(me) == 1;
+            u32 pver = pokebw_player_pack_version != NULL ? pokebw_player_pack_version() : 0u;
 
-            if (g_pic_ok < 0 || g_pic_sex != sex) {
+            if (g_pic_ok < 0 || g_pic_sex != sex || g_pic_pack_ver != pver) {
                 pic_load(sex);
             }
             if (g_pic_ok == 1) {
@@ -2002,6 +2006,7 @@ static void sil_draw(EidosUiCtx *c, int n, int x, int y, int w, int h, u32 fill,
 static u8 g_pic[PIC_W * PIC_H * 4];
 static int g_pic_ok = -1;       /* -1 not loaded, 0 no data, 1 loaded */
 static int g_pic_sex = -1;
+static u32 g_pic_pack_ver = 0;
 static UiImage g_pic_im = { PIC_W, PIC_H, g_pic };
 
 /* The body of a section of a Nitro file, or NULL. */
@@ -2027,9 +2032,18 @@ static const u8 *nitro_block(const u8 *d, u32 size, const char *magic, u32 *bsiz
 static void pic_load(int sex)
 {
     u32 cs = 0, ss = 0, ps = 0, cb, sb, pb;
-    u8 *cf = ui_arc_member(UI_ARC_CARD, PIC_CHARS, &cs);
-    u8 *sf = ui_arc_member(UI_ARC_CARD, PIC_SCREEN + (sex == 1), &ss);
-    u8 *pf = ui_arc_member(UI_ARC_CARD, PIC_PALETTE, &ps);
+    u8 *cf, *sf, *pf;
+
+    g_pic_pack_ver = (pokebw_player_pack_version != NULL) ? pokebw_player_pack_version() : 0u;
+    if (pokebw_player_pack_get_front_rgba80 != NULL && pokebw_player_pack_get_front_rgba80(g_pic)) {
+        g_pic_sex = sex;
+        g_pic_ok = 1;
+        return;
+    }
+
+    cf = ui_arc_member(UI_ARC_CARD, PIC_CHARS, &cs);
+    sf = ui_arc_member(UI_ARC_CARD, PIC_SCREEN + (sex == 1), &ss);
+    pf = ui_arc_member(UI_ARC_CARD, PIC_PALETTE, &ps);
     const u8 *chr = cf != NULL ? nitro_block(cf, cs, "RAHC", &cb) : NULL;
     const u8 *scr = sf != NULL ? nitro_block(sf, ss, "NRCS", &sb) : NULL;
     const u8 *pal = pf != NULL ? nitro_block(pf, ps, "TTLP", &pb) : NULL;
@@ -2631,8 +2645,9 @@ static void card_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             void *me = gd != NULL && GAME_DATA_GetMyStatus != NULL ? GAME_DATA_GetMyStatus(gd)
                                                                   : NULL;
             int sex = me != NULL && MYSTATUS_GetSex != NULL && MYSTATUS_GetSex(me) == 1;
+            u32 pver = pokebw_player_pack_version != NULL ? pokebw_player_pack_version() : 0u;
 
-            if (g_pic_ok < 0 || g_pic_sex != sex) {
+            if (g_pic_ok < 0 || g_pic_sex != sex || g_pic_pack_ver != pver) {
                 pic_load(sex);
             }
             if (g_pic_ok == 1) {

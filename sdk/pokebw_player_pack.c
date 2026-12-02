@@ -147,15 +147,18 @@ static uint16_t g_bike_icon_nclr = 0u;
 static int      g_bike_icon_known = 0;
 
 static struct PokebwVfsBackup g_orig_table;
-static struct PokebwVfsBackup g_orig_back[3];   /* a/0/7/3: 0, 1, 7 */
-static struct PokebwVfsBackup g_orig_front[3];  /* a/0/7/2: 0, 1, 7 */
+static struct PokebwVfsBackup g_orig_back[3];   /* a/0/7/3 block 0: 0, 1, 7 */
+static struct PokebwVfsBackup g_orig_back_f[3]; /* a/0/7/3 block 1: 8, 9, 15 */
+static struct PokebwVfsBackup g_orig_front[3];  /* a/0/7/2 block 0: 0, 1, 7 */
+static struct PokebwVfsBackup g_orig_front_f[3];/* a/0/7/2 block 1: 8, 9, 15 */
 static struct PokebwVfsBackup g_orig_title[2];  /* a/0/3/1: 5, 4 */
 static struct PokebwVfsBackup g_orig_icon[2];   /* a/0/2/5: lo, hi */
 
-static int  g_applied_pack_mode = -1;
-static int  g_applied_skate_mode = -1;
-static char g_applied_user_path[1024] = "";
-static int  g_need_mmdl_refresh = 0;
+static int      g_applied_pack_mode = -1;
+static int      g_applied_skate_mode = -1;
+static char     g_applied_user_path[1024] = "";
+static int      g_need_mmdl_refresh = 0;
+static uint32_t g_pack_version = 1u;
 
 static int  g_in_alloc_string = 0;
 
@@ -634,6 +637,48 @@ static void apply_vfs_member(
     }
 }
 
+/*
+ * Wrap raw uncompressed RGCN blobs into valid DS LZ10 (0x10 header + 0x00 literal
+ * flag blocks) at runtime so user-supplied uncompressed .ncgr/.ncbr packs never
+ * cause ARC_UTIL_LoadMember(..., decompress=1) to misinterpret "RGCN" as 5.1 MB.
+ */
+static void apply_vfs_member_lz10(
+    const char *arc, uint32_t member,
+    const struct PokebwPackSlot *override_slot,
+    const struct PokebwVfsBackup *backup)
+{
+    if (override_slot != NULL && override_slot->data != NULL && override_slot->size > 0u) {
+        const uint8_t *src = override_slot->data;
+        uint32_t sz = override_slot->size;
+        if (sz >= 4u && memcmp(src, "RGCN", 4) == 0 && sz < (1u << 24)) {
+            uint32_t blocks = (sz + 7u) / 8u;
+            uint32_t out_sz = 4u + sz + blocks;
+            uint8_t *lz = (uint8_t *)malloc(out_sz);
+            if (lz != NULL) {
+                uint32_t s = 0u, d = 4u;
+                lz[0] = 0x10u;
+                lz[1] = (uint8_t)(sz & 0xFFu);
+                lz[2] = (uint8_t)((sz >> 8) & 0xFFu);
+                lz[3] = (uint8_t)((sz >> 16) & 0xFFu);
+                while (s < sz) {
+                    uint32_t chunk = sz - s;
+                    if (chunk > 8u) chunk = 8u;
+                    lz[d++] = 0x00u;
+                    memcpy(lz + d, src + s, chunk);
+                    s += chunk;
+                    d += chunk;
+                }
+                (void)bw_vfs_mem_set("", arc, member, lz, d);
+                free(lz);
+                return;
+            }
+        }
+        (void)bw_vfs_mem_set("", arc, member, src, sz);
+    } else if (backup != NULL && backup->valid && backup->data != NULL) {
+        (void)bw_vfs_mem_set("", arc, member, backup->data, backup->size);
+    }
+}
+
 static void apply_non_ow_vfs(int pack_mode, int skate_mode)
 {
     static const uint16_t k_player_codes[11] = {
@@ -642,17 +687,25 @@ static void apply_non_ow_vfs(int pack_mode, int skate_mode)
     const struct PokebwPackSlot *icon_ncgr = NULL;
     const struct PokebwPackSlot *icon_nclr = NULL;
 
-    /* Battle Back (a/0/7/3: members 0, 1, 7) */
-    apply_vfs_member("a/0/7/3", 0u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCGR), &g_orig_back[0]);
-    apply_vfs_member("a/0/7/3", 1u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCBR), &g_orig_back[1]);
-    apply_vfs_member("a/0/7/3", 7u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCLR), &g_orig_back[2]);
+    /* Battle Back (a/0/7/3: block 0 members 0,1,7 + block 1 members 8,9,15) */
+    apply_vfs_member_lz10("a/0/7/3", 0u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCGR), &g_orig_back[0]);
+    apply_vfs_member_lz10("a/0/7/3", 1u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCBR), &g_orig_back[1]);
+    apply_vfs_member     ("a/0/7/3", 7u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCLR), &g_orig_back[2]);
+    apply_vfs_member_lz10("a/0/7/3", 8u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCGR), &g_orig_back_f[0]);
+    apply_vfs_member_lz10("a/0/7/3", 9u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCBR), &g_orig_back_f[1]);
+    apply_vfs_member     ("a/0/7/3", 15u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BACK_NCLR), &g_orig_back_f[2]);
     bw_vfs_flush_path("a/0/7/3");
 
-    /* Battle Front / Trainer Card (a/0/7/2: members 0, 1, 7) */
-    apply_vfs_member("a/0/7/2", 0u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR), &g_orig_front[0]);
-    apply_vfs_member("a/0/7/2", 1u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCBR), &g_orig_front[1]);
-    apply_vfs_member("a/0/7/2", 7u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR), &g_orig_front[2]);
+    /* Battle Front / Trainer Card (a/0/7/2: block 0 members 0,1,7 + block 1 members 8,9,15) */
+    apply_vfs_member_lz10("a/0/7/2", 0u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR), &g_orig_front[0]);
+    apply_vfs_member_lz10("a/0/7/2", 1u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCBR), &g_orig_front[1]);
+    apply_vfs_member     ("a/0/7/2", 7u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR), &g_orig_front[2]);
+    apply_vfs_member_lz10("a/0/7/2", 8u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR), &g_orig_front_f[0]);
+    apply_vfs_member_lz10("a/0/7/2", 9u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCBR), &g_orig_front_f[1]);
+    apply_vfs_member     ("a/0/7/2", 15u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR), &g_orig_front_f[2]);
     bw_vfs_flush_path("a/0/7/2");
+
+    g_pack_version++;
 
     /* Title / X-Menu small sprite (a/0/3/1: members 5 NCGR, 4 NCLR) */
     apply_vfs_member("a/0/3/1", 5u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCGR), &g_orig_title[0]);
@@ -727,12 +780,18 @@ int pokebw_player_pack_register(void)
 
     /* Back up vanilla assets so toggling back to Vanilla/Bicycle is lossless */
     backup_arc_member("a/0/4/8", 0u, &g_orig_table);
-    backup_arc_member("a/0/7/3", 0u, &g_orig_back[0]);
-    backup_arc_member("a/0/7/3", 1u, &g_orig_back[1]);
-    backup_arc_member("a/0/7/3", 7u, &g_orig_back[2]);
-    backup_arc_member("a/0/7/2", 0u, &g_orig_front[0]);
-    backup_arc_member("a/0/7/2", 1u, &g_orig_front[1]);
-    backup_arc_member("a/0/7/2", 7u, &g_orig_front[2]);
+    backup_arc_member("a/0/7/3", 0u,  &g_orig_back[0]);
+    backup_arc_member("a/0/7/3", 1u,  &g_orig_back[1]);
+    backup_arc_member("a/0/7/3", 7u,  &g_orig_back[2]);
+    backup_arc_member("a/0/7/3", 8u,  &g_orig_back_f[0]);
+    backup_arc_member("a/0/7/3", 9u,  &g_orig_back_f[1]);
+    backup_arc_member("a/0/7/3", 15u, &g_orig_back_f[2]);
+    backup_arc_member("a/0/7/2", 0u,  &g_orig_front[0]);
+    backup_arc_member("a/0/7/2", 1u,  &g_orig_front[1]);
+    backup_arc_member("a/0/7/2", 7u,  &g_orig_front[2]);
+    backup_arc_member("a/0/7/2", 8u,  &g_orig_front_f[0]);
+    backup_arc_member("a/0/7/2", 9u,  &g_orig_front_f[1]);
+    backup_arc_member("a/0/7/2", 15u, &g_orig_front_f[2]);
     backup_arc_member("a/0/3/1", 5u, &g_orig_title[0]);
     backup_arc_member("a/0/3/1", 4u, &g_orig_title[1]);
 
@@ -898,6 +957,213 @@ void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_sl
     }
     if (out_bundled_slots != NULL) *out_bundled_slots = bc;
     if (out_user_slots != NULL) *out_user_slots = uc;
+}
+
+uint32_t pokebw_player_pack_version(void)
+{
+    return g_pack_version;
+}
+
+static uint8_t *decompress_lz10_buf(const uint8_t *src, uint32_t src_len, uint32_t *out_len)
+{
+    uint32_t size, sp = 4u, dp = 0u;
+    uint8_t *dst;
+
+    if (src == NULL || src_len < 4u || (src[0] & 0x0Fu) != 0u) {
+        return NULL;
+    }
+    size = rd32_le(src) >> 8;
+    if (size == 0u || size > 256u * 1024u) {
+        return NULL;
+    }
+    dst = (uint8_t *)malloc(size);
+    if (dst == NULL) {
+        return NULL;
+    }
+    while (dp < size) {
+        uint8_t flags;
+        int bit;
+        if (sp >= src_len) {
+            free(dst);
+            return NULL;
+        }
+        flags = src[sp++];
+        for (bit = 0; bit < 8 && dp < size; bit++) {
+            if ((flags & 0x80u) == 0u) {
+                if (sp >= src_len) {
+                    free(dst);
+                    return NULL;
+                }
+                dst[dp++] = src[sp++];
+            } else {
+                uint32_t b0, b1, len, disp, k;
+                if (sp + 1u >= src_len) {
+                    free(dst);
+                    return NULL;
+                }
+                b0 = src[sp++];
+                b1 = src[sp++];
+                len = (b0 >> 4) + 3u;
+                disp = (((b0 & 0x0Fu) << 8) | b1) + 1u;
+                if (disp > dp) {
+                    free(dst);
+                    return NULL;
+                }
+                for (k = 0u; k < len && dp < size; k++) {
+                    dst[dp] = dst[dp - disp];
+                    dp++;
+                }
+            }
+            flags = (uint8_t)(flags << 1);
+        }
+    }
+    if (out_len != NULL) {
+        *out_len = size;
+    }
+    return dst;
+}
+
+static const uint8_t *find_nitro_section(
+    const uint8_t *buf, uint32_t size, const char *magic, uint32_t *out_sec_size)
+{
+    uint32_t off;
+
+    if (buf == NULL || size < 16u) {
+        return NULL;
+    }
+    off = rd16_le(buf + 12u);
+    if (off < 16u) {
+        off = 16u;
+    }
+    while (off + 8u <= size) {
+        uint32_t sec_sz = rd32_le(buf + off + 4u);
+        if (sec_sz < 8u || sec_sz > size - off) {
+            break;
+        }
+        if (memcmp(buf + off, magic, 4) == 0) {
+            if (out_sec_size != NULL) {
+                *out_sec_size = sec_sz;
+            }
+            return buf + off;
+        }
+        off += sec_sz;
+    }
+    return NULL;
+}
+
+int pokebw_player_pack_get_front_rgba80(uint8_t out_rgba[80 * 80 * 4])
+{
+    int pack_mode;
+    const struct PokebwPackSlot *ncgr;
+    const struct PokebwPackSlot *nclr;
+    uint8_t *dec_buf = NULL;
+    const uint8_t *char_buf = NULL;
+    uint32_t char_size = 0u;
+    const uint8_t *rahc;
+    const uint8_t *ttlp;
+    uint32_t rahc_sz = 0u, ttlp_sz = 0u;
+    uint32_t tw, linear, data_off, px_avail;
+    const uint8_t *px;
+    uint32_t cofs, col_avail, n_cols;
+    uint16_t pal[16];
+    uint32_t x, y, i;
+
+    if (!g_registered || out_rgba == NULL) {
+        return 0;
+    }
+    pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    if (pack_mode <= 0) {
+        return 0;
+    }
+    ncgr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR);
+    nclr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR);
+    if (ncgr == NULL || ncgr->data == NULL || ncgr->size < 16u ||
+        nclr == NULL || nclr->data == NULL || nclr->size < 32u) {
+        return 0;
+    }
+
+    if (memcmp(ncgr->data, "RGCN", 4) == 0) {
+        char_buf = ncgr->data;
+        char_size = ncgr->size;
+    } else if (ncgr->data[0] == 0x10u) {
+        dec_buf = decompress_lz10_buf(ncgr->data, ncgr->size, &char_size);
+        if (dec_buf == NULL || char_size < 16u || memcmp(dec_buf, "RGCN", 4) != 0) {
+            free(dec_buf);
+            return 0;
+        }
+        char_buf = dec_buf;
+    } else {
+        return 0;
+    }
+
+    rahc = find_nitro_section(char_buf, char_size, "RAHC", &rahc_sz);
+    ttlp = find_nitro_section(nclr->data, nclr->size, "TTLP", &ttlp_sz);
+    if (rahc == NULL || rahc_sz < 0x20u || ttlp == NULL || ttlp_sz < 0x18u) {
+        free(dec_buf);
+        return 0;
+    }
+
+    tw = rd16_le(rahc + 0x0Au);
+    if (tw == 0xFFFFu || tw == 0u) {
+        tw = 32u;
+    }
+    if (rd32_le(rahc + 0x0Cu) != 3u || tw * 8u < 80u) {
+        free(dec_buf);
+        return 0;
+    }
+    linear = rd32_le(rahc + 0x14u);
+    data_off = 8u + rd32_le(rahc + 0x1Cu);
+    if (data_off >= rahc_sz) {
+        free(dec_buf);
+        return 0;
+    }
+    px = rahc + data_off;
+    px_avail = rahc_sz - data_off;
+
+    cofs = 8u + rd32_le(ttlp + 0x14u);
+    if (cofs >= ttlp_sz) {
+        free(dec_buf);
+        return 0;
+    }
+    col_avail = (ttlp_sz - cofs) / 2u;
+    n_cols = col_avail < 16u ? col_avail : 16u;
+    memset(pal, 0, sizeof(pal));
+    for (i = 0u; i < n_cols; i++) {
+        pal[i] = rd16_le(ttlp + cofs + i * 2u);
+    }
+
+    for (y = 0u; y < 80u; y++) {
+        for (x = 0u; x < 80u; x++) {
+            uint32_t pid, byte_idx, pi;
+            uint8_t *dst = out_rgba + (y * 80u + x) * 4u;
+
+            if (linear != 0u) {
+                pid = y * (tw * 8u) + x;
+            } else {
+                uint32_t tx = x >> 3;
+                uint32_t ty = y >> 3;
+                uint32_t tid = ty * tw + tx;
+                pid = tid * 64u + (y & 7u) * 8u + (x & 7u);
+            }
+            byte_idx = pid >> 1;
+            pi = (byte_idx < px_avail)
+                     ? ((pid & 1u) ? (uint32_t)(px[byte_idx] >> 4)
+                                   : (uint32_t)(px[byte_idx] & 0x0Fu))
+                     : 0u;
+            if (pi == 0u || pi >= n_cols) {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0u;
+            } else {
+                uint16_t c = pal[pi];
+                dst[0] = (uint8_t)((c & 31u) * 255u / 31u);
+                dst[1] = (uint8_t)(((c >> 5) & 31u) * 255u / 31u);
+                dst[2] = (uint8_t)(((c >> 10) & 31u) * 255u / 31u);
+                dst[3] = 255u;
+            }
+        }
+    }
+
+    free(dec_buf);
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */

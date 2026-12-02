@@ -61,6 +61,8 @@ int  pokebw_player_pack_register(void);
 void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out);
 void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap);
 void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_slots);
+uint32_t pokebw_player_pack_version(void);
+int  pokebw_player_pack_get_front_rgba80(uint8_t out_rgba[80 * 80 * 4]);
 
 /* Live Skateboard text replacement helpers (safe across all scenes). */
 void pokebw_skateboard_patch_strbuf(void *strbuf);

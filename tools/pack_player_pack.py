@@ -424,6 +424,112 @@ def encode_g2d_png(
     return ncgr, ncbr, nclr
 
 
+def compress_lz10(data: bytes) -> bytes:
+    """Compress raw bytes into Nintendo DS LZ10 (`0x10` header + flag blocks)."""
+    n = len(data)
+    if n >= (1 << 24):
+        raise ValueError("Data too large for DS LZ10 header")
+    out = bytearray(struct.pack("<I", 0x10 | (n << 8)))
+    last_positions: Dict[bytes, List[int]] = {}
+    i = 0
+
+    while i < n:
+        flag_pos = len(out)
+        out.append(0)
+        flags = 0
+        for bit in range(8):
+            if i >= n:
+                break
+            best_len = 0
+            best_disp = 0
+            if i + 3 <= n:
+                key = data[i : i + 3]
+                cands = last_positions.get(key)
+                if cands:
+                    max_len = min(18, n - i)
+                    for pos in reversed(cands):
+                        disp = i - pos
+                        if disp > 4096:
+                            break
+                        if disp < 1:
+                            continue
+                        ml = 3
+                        while ml < max_len and data[pos + ml] == data[i + ml]:
+                            ml += 1
+                        if ml > best_len:
+                            best_len = ml
+                            best_disp = disp
+                            if best_len == 18:
+                                break
+            if best_len >= 3:
+                flags |= (1 << (7 - bit))
+                enc_disp = best_disp - 1
+                enc_len = best_len - 3
+                out.append(((enc_len & 0x0F) << 4) | ((enc_disp >> 8) & 0x0F))
+                out.append(enc_disp & 0xFF)
+                for k in range(i, min(i + best_len, n - 2)):
+                    tk = data[k : k + 3]
+                    lst = last_positions.setdefault(tk, [])
+                    lst.append(k)
+                    if len(lst) > 32:
+                        del lst[0]
+                i += best_len
+            else:
+                out.append(data[i])
+                if i + 3 <= n:
+                    tk = data[i : i + 3]
+                    lst = last_positions.setdefault(tk, [])
+                    lst.append(i)
+                    if len(lst) > 32:
+                        del lst[0]
+                i += 1
+        out[flag_pos] = flags
+    return bytes(out)
+
+
+def decompress_lz10(blob: bytes) -> bytes:
+    """Exact Nintendo DS LZ10 (`0x10`) decoder matching MI_UncompressLZ8."""
+    if len(blob) < 4 or (blob[0] & 0x0F) != 0:
+        raise ValueError("Not a plain DS LZ10 stream")
+    size = struct.unpack_from("<I", blob, 0)[0] >> 8
+    src = 4
+    dst = bytearray()
+    while len(dst) < size:
+        if src >= len(blob):
+            raise ValueError("Truncated LZ10 stream")
+        flags = blob[src]
+        src += 1
+        for _ in range(8):
+            if len(dst) >= size:
+                break
+            if (flags & 0x80) == 0:
+                if src >= len(blob):
+                    raise ValueError("Truncated LZ10 literal")
+                dst.append(blob[src])
+                src += 1
+            else:
+                if src + 1 >= len(blob):
+                    raise ValueError("Truncated LZ10 match")
+                b0 = blob[src]
+                b1 = blob[src + 1]
+                src += 2
+                length = (b0 >> 4) + 3
+                disp = (((b0 & 0x0F) << 8) | b1) + 1
+                for _ in range(length):
+                    dst.append(dst[-disp])
+                    if len(dst) >= size:
+                        break
+            flags = (flags << 1) & 0xFF
+    return bytes(dst[:size])
+
+
+def ensure_lz10_ncgr(blob: bytes) -> bytes:
+    """Wrap uncompressed RGCN character data in DS LZ10 compression for MCSS."""
+    if len(blob) >= 4 and blob[:4] == b"RGCN":
+        return compress_lz10(blob)
+    return blob
+
+
 def write_bwpp(entries: Dict[int, bytes], out_path: pathlib.Path) -> None:
     items = sorted(entries.items())
     count = len(items)
@@ -462,7 +568,7 @@ def cmd_pack(inp_dir: pathlib.Path, out_path: pathlib.Path) -> None:
         elif png.is_file():
             slots[slot_id] = encode_ow_png(png)
 
-    # 2. Battle Back (12=NCGR, 13=NCBR, 14=NCLR)
+    # 2. Battle Back (12=NCGR, 13=NCBR, 14=NCLR) -- NCGR/NCBR must be DS LZ10 compressed for MCSS
     bb_png = inp_dir / "hero_battle_back.png"
     if bb_png.is_file():
         slots[12], slots[13], slots[14] = encode_g2d_png(bb_png, make_linear=True)
@@ -470,8 +576,12 @@ def cmd_pack(inp_dir: pathlib.Path, out_path: pathlib.Path) -> None:
         p = inp_dir / fn
         if p.is_file():
             slots[sid] = p.read_bytes()
+    if 12 in slots:
+        slots[12] = ensure_lz10_ncgr(slots[12])
+    if 13 in slots:
+        slots[13] = ensure_lz10_ncgr(slots[13])
 
-    # 3. Battle Front / Trainer Card (15=NCGR, 16=NCBR, 17=NCLR)
+    # 3. Battle Front / Trainer Card (15=NCGR, 16=NCBR, 17=NCLR) -- NCGR/NCBR must be DS LZ10 compressed
     bf_png = inp_dir / "hero_battle_front.png"
     if bf_png.is_file():
         slots[15], slots[16], slots[17] = encode_g2d_png(bf_png, make_linear=True)
@@ -479,6 +589,10 @@ def cmd_pack(inp_dir: pathlib.Path, out_path: pathlib.Path) -> None:
         p = inp_dir / fn
         if p.is_file():
             slots[sid] = p.read_bytes()
+    if 15 in slots:
+        slots[15] = ensure_lz10_ncgr(slots[15])
+    if 16 in slots:
+        slots[16] = ensure_lz10_ncgr(slots[16])
 
     # 4. Title / X-Menu character sprite (18=NCGR, 19=NCLR)
     ht_png = inp_dir / "hero_title.png"
@@ -552,9 +666,13 @@ def selftest() -> None:
         parsed = cmd_inspect(out)
         assert sorted(parsed.keys()) == [0, 2, 10, 12, 13, 14, 20, 21]
         assert parsed[0][:4] == b"BTX0" and len(parsed[0]) == 20 + 0x90 + 16384 + 32
-        assert parsed[12][:4] == b"RGCN" and parsed[12][0x10:0x14] == b"RAHC"
-        assert struct.unpack_from("<I", parsed[12], 0x24)[0] == 0
-        assert struct.unpack_from("<I", parsed[13], 0x24)[0] == 1
+        assert parsed[12][0] == 0x10 and parsed[13][0] == 0x10
+        dec12 = decompress_lz10(parsed[12])
+        dec13 = decompress_lz10(parsed[13])
+        assert dec12[:4] == b"RGCN" and dec12[0x10:0x14] == b"RAHC"
+        assert dec13[:4] == b"RGCN" and dec13[0x10:0x14] == b"RAHC"
+        assert struct.unpack_from("<I", dec12, 0x24)[0] == 0
+        assert struct.unpack_from("<I", dec13, 0x24)[0] == 1
         assert parsed[14][:4] == b"RLCN" and len(parsed[14]) == 72
         assert parsed[20][:4] == b"RGCN" and len(parsed[20]) == 0x30 + 512
         assert parsed[21][:4] == b"RLCN" and len(parsed[21]) == 72

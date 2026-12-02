@@ -27,6 +27,7 @@ namespace {
 int g_initialized = 0;
 int g_open = 0;
 float g_applied_scale = 0.0f;
+int g_applied_theme = -1;
 ImGuiStyle g_base_style;
 
 Uint64 g_last_ns = 0;
@@ -51,18 +52,19 @@ bool point_in_pip_rect(float x, float y)
            y <= (g_pip_rect.y + g_pip_rect.h + slop);
 }
 
-void apply_theme(ImGuiStyle &s)
+void apply_theme(ImGuiStyle &s, int ui_theme)
 {
     ImGui::StyleColorsDark(&s);
-    s.WindowRounding = 14.0f;
+    s.WindowRounding = (ui_theme == 0) ? 16.0f : 14.0f;
     s.ChildRounding = 10.0f;
-    s.FrameRounding = 8.0f;
-    s.PopupRounding = 8.0f;
+    s.FrameRounding = (ui_theme == 0) ? 7.0f : 8.0f;
+    s.PopupRounding = (ui_theme == 0) ? 10.0f : 8.0f;
     s.ScrollbarRounding = 10.0f;
-    s.GrabRounding = 8.0f;
-    s.TabRounding = 8.0f;
-    s.WindowBorderSize = 1.5f;
+    s.GrabRounding = (ui_theme == 0) ? 6.0f : 8.0f;
+    s.TabRounding = (ui_theme == 0) ? 6.0f : 8.0f;
+    s.WindowBorderSize = (ui_theme == 0) ? 2.0f : 1.5f;
     s.FrameBorderSize = 1.0f;
+    s.ChildBorderSize = (ui_theme == 0) ? 1.5f : 1.0f;
     s.WindowPadding = ImVec2(14.0f, 12.0f);
     s.FramePadding = ImVec2(12.0f, 9.0f);
     s.ItemSpacing = ImVec2(10.0f, 10.0f);
@@ -71,26 +73,188 @@ void apply_theme(ImGuiStyle &s)
     s.TouchExtraPadding = ImVec2(6.0f, 6.0f);
 
     ImVec4 *c = s.Colors;
-    c[ImGuiCol_WindowBg]         = ImVec4(0.08f, 0.10f, 0.14f, 0.94f);
-    c[ImGuiCol_Border]           = ImVec4(0.32f, 0.45f, 0.65f, 0.65f);
-    c[ImGuiCol_TitleBg]          = ImVec4(0.11f, 0.15f, 0.22f, 1.00f);
-    c[ImGuiCol_TitleBgActive]    = ImVec4(0.14f, 0.22f, 0.34f, 1.00f);
-    c[ImGuiCol_FrameBg]          = ImVec4(0.15f, 0.19f, 0.26f, 0.95f);
-    c[ImGuiCol_FrameBgHovered]   = ImVec4(0.21f, 0.27f, 0.37f, 1.00f);
-    c[ImGuiCol_FrameBgActive]    = ImVec4(0.25f, 0.35f, 0.48f, 1.00f);
-    c[ImGuiCol_CheckMark]        = ImVec4(0.36f, 0.85f, 0.64f, 1.00f);
-    c[ImGuiCol_SliderGrab]       = ImVec4(0.35f, 0.68f, 0.98f, 1.00f);
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.50f, 0.78f, 1.00f, 1.00f);
-    c[ImGuiCol_Button]           = ImVec4(0.20f, 0.31f, 0.46f, 0.95f);
-    c[ImGuiCol_ButtonHovered]    = ImVec4(0.27f, 0.42f, 0.62f, 1.00f);
-    c[ImGuiCol_ButtonActive]     = ImVec4(0.34f, 0.52f, 0.75f, 1.00f);
-    c[ImGuiCol_Tab]              = ImVec4(0.13f, 0.18f, 0.26f, 0.95f);
-    c[ImGuiCol_TabHovered]       = ImVec4(0.24f, 0.37f, 0.54f, 1.00f);
-    c[ImGuiCol_TabSelected]      = ImVec4(0.22f, 0.40f, 0.62f, 1.00f);
-    c[ImGuiCol_Header]           = ImVec4(0.20f, 0.32f, 0.48f, 0.90f);
+    if (ui_theme == 0) {
+        /* Gen 1 Kanto Pokedex: Crimson Red Shell + Dark Charcoal/Teal LCD Screen */
+        c[ImGuiCol_WindowBg]            = ImVec4(0.68f, 0.08f, 0.12f, 0.97f);
+        c[ImGuiCol_ChildBg]             = ImVec4(0.06f, 0.11f, 0.13f, 0.97f);
+        c[ImGuiCol_PopupBg]             = ImVec4(0.08f, 0.14f, 0.16f, 0.98f);
+        c[ImGuiCol_Border]              = ImVec4(0.18f, 0.03f, 0.04f, 0.92f);
+        c[ImGuiCol_BorderShadow]        = ImVec4(0.92f, 0.30f, 0.32f, 0.25f);
+        c[ImGuiCol_Text]                = ImVec4(0.94f, 0.97f, 0.96f, 1.00f);
+        c[ImGuiCol_TextDisabled]        = ImVec4(0.56f, 0.69f, 0.67f, 1.00f);
+        c[ImGuiCol_TitleBg]             = ImVec4(0.46f, 0.05f, 0.08f, 1.00f);
+        c[ImGuiCol_TitleBgActive]       = ImVec4(0.58f, 0.07f, 0.10f, 1.00f);
+        c[ImGuiCol_FrameBg]             = ImVec4(0.11f, 0.18f, 0.21f, 0.96f);
+        c[ImGuiCol_FrameBgHovered]      = ImVec4(0.16f, 0.27f, 0.31f, 1.00f);
+        c[ImGuiCol_FrameBgActive]       = ImVec4(0.20f, 0.34f, 0.39f, 1.00f);
+        c[ImGuiCol_CheckMark]           = ImVec4(0.32f, 0.92f, 0.45f, 1.00f);
+        c[ImGuiCol_SliderGrab]          = ImVec4(0.20f, 0.80f, 0.96f, 1.00f);
+        c[ImGuiCol_SliderGrabActive]    = ImVec4(0.45f, 0.91f, 1.00f, 1.00f);
+        c[ImGuiCol_Button]              = ImVec4(0.15f, 0.23f, 0.27f, 0.96f);
+        c[ImGuiCol_ButtonHovered]       = ImVec4(0.21f, 0.34f, 0.40f, 1.00f);
+        c[ImGuiCol_ButtonActive]        = ImVec4(0.16f, 0.48f, 0.62f, 1.00f);
+        c[ImGuiCol_Tab]                 = ImVec4(0.10f, 0.15f, 0.18f, 0.96f);
+        c[ImGuiCol_TabHovered]          = ImVec4(0.19f, 0.36f, 0.44f, 1.00f);
+        c[ImGuiCol_TabSelected]         = ImVec4(0.14f, 0.48f, 0.60f, 1.00f);
+        c[ImGuiCol_TabDimmed]           = ImVec4(0.08f, 0.12f, 0.15f, 0.95f);
+        c[ImGuiCol_TabDimmedSelected]   = ImVec4(0.12f, 0.38f, 0.48f, 0.96f);
+        c[ImGuiCol_Header]              = ImVec4(0.15f, 0.33f, 0.39f, 0.90f);
+        c[ImGuiCol_HeaderHovered]       = ImVec4(0.20f, 0.44f, 0.52f, 0.95f);
+        c[ImGuiCol_HeaderActive]        = ImVec4(0.24f, 0.54f, 0.64f, 1.00f);
+        c[ImGuiCol_Separator]           = ImVec4(0.22f, 0.42f, 0.48f, 0.65f);
+        c[ImGuiCol_ScrollbarBg]         = ImVec4(0.04f, 0.08f, 0.10f, 0.85f);
+        c[ImGuiCol_ScrollbarGrab]       = ImVec4(0.24f, 0.44f, 0.50f, 0.90f);
+        c[ImGuiCol_ScrollbarGrabHovered]= ImVec4(0.30f, 0.62f, 0.72f, 1.00f);
+        c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.40f, 0.78f, 0.90f, 1.00f);
+    } else {
+        /* Classic Slate */
+        c[ImGuiCol_WindowBg]         = ImVec4(0.08f, 0.10f, 0.14f, 0.94f);
+        c[ImGuiCol_Border]           = ImVec4(0.32f, 0.45f, 0.65f, 0.65f);
+        c[ImGuiCol_TitleBg]          = ImVec4(0.11f, 0.15f, 0.22f, 1.00f);
+        c[ImGuiCol_TitleBgActive]    = ImVec4(0.14f, 0.22f, 0.34f, 1.00f);
+        c[ImGuiCol_FrameBg]          = ImVec4(0.15f, 0.19f, 0.26f, 0.95f);
+        c[ImGuiCol_FrameBgHovered]   = ImVec4(0.21f, 0.27f, 0.37f, 1.00f);
+        c[ImGuiCol_FrameBgActive]    = ImVec4(0.25f, 0.35f, 0.48f, 1.00f);
+        c[ImGuiCol_CheckMark]        = ImVec4(0.36f, 0.85f, 0.64f, 1.00f);
+        c[ImGuiCol_SliderGrab]       = ImVec4(0.35f, 0.68f, 0.98f, 1.00f);
+        c[ImGuiCol_SliderGrabActive] = ImVec4(0.50f, 0.78f, 1.00f, 1.00f);
+        c[ImGuiCol_Button]           = ImVec4(0.20f, 0.31f, 0.46f, 0.95f);
+        c[ImGuiCol_ButtonHovered]    = ImVec4(0.27f, 0.42f, 0.62f, 1.00f);
+        c[ImGuiCol_ButtonActive]     = ImVec4(0.34f, 0.52f, 0.75f, 1.00f);
+        c[ImGuiCol_Tab]              = ImVec4(0.13f, 0.18f, 0.26f, 0.95f);
+        c[ImGuiCol_TabHovered]       = ImVec4(0.24f, 0.37f, 0.54f, 1.00f);
+        c[ImGuiCol_TabSelected]      = ImVec4(0.22f, 0.40f, 0.62f, 1.00f);
+        c[ImGuiCol_Header]           = ImVec4(0.20f, 0.32f, 0.48f, 0.90f);
+    }
 }
 
-void update_scale(SDL_Window *window)
+void draw_pokedex_lens(ImDrawList *dl, ImVec2 center, float r)
+{
+    dl->AddCircleFilled(center, r + 1.5f, IM_COL32(28, 10, 14, 240), 28);
+    dl->AddCircleFilled(center, r, IM_COL32(236, 240, 244, 255), 28);
+    dl->AddCircleFilled(center, r * 0.78f, IM_COL32(14, 108, 178, 255), 24);
+    dl->AddCircleFilled(ImVec2(center.x - r * 0.08f, center.y - r * 0.08f), r * 0.56f,
+                        IM_COL32(42, 198, 246, 255), 20);
+    dl->AddCircleFilled(ImVec2(center.x - r * 0.24f, center.y - r * 0.24f), r * 0.22f,
+                        IM_COL32(215, 248, 255, 245), 14);
+}
+
+void draw_pokedex_led(ImDrawList *dl, ImVec2 center, float r,
+                      ImU32 core_col, ImU32 glow_col, ImU32 hi_col)
+{
+    dl->AddCircleFilled(center, r * 1.45f, glow_col, 16);
+    dl->AddCircleFilled(center, r + 1.0f, IM_COL32(28, 8, 12, 235), 16);
+    dl->AddCircleFilled(center, r, core_col, 16);
+    dl->AddCircleFilled(ImVec2(center.x - r * 0.26f, center.y - r * 0.26f),
+                        std::max(1.2f, r * 0.30f), hi_col, 10);
+}
+
+void draw_pokedex_chassis_chrome(ImDrawList *dl, ImVec2 wp, ImVec2 ws,
+                                 float ui_mul, bool draw_hinge, bool compact)
+{
+    float rnd = compact ? 10.0f : 16.0f;
+    /* Subtle molded top bevel + outer dark seam */
+    dl->AddRect(ImVec2(wp.x + 1.5f, wp.y + 1.5f),
+                ImVec2(wp.x + ws.x - 1.5f, wp.y + ws.y - 1.5f),
+                IM_COL32(246, 120, 126, 95), rnd, 0, std::max(1.2f, 1.5f * ui_mul));
+
+    float hx_right = wp.x + ws.x;
+    if (draw_hinge && ws.x > 120.0f * ui_mul) {
+        float hw = 11.0f * ui_mul;
+        float hx0 = wp.x + ws.x - hw - 3.0f;
+        float hx1 = wp.x + ws.x - 3.0f;
+        hx_right = hx0;
+        dl->AddRectFilled(ImVec2(hx0, wp.y + 8.0f), ImVec2(hx1, wp.y + ws.y - 8.0f),
+                          IM_COL32(138, 14, 24, 245), 4.0f);
+        dl->AddRectFilled(ImVec2(hx0 + hw * 0.22f, wp.y + 10.0f),
+                          ImVec2(hx0 + hw * 0.55f, wp.y + ws.y - 10.0f),
+                          IM_COL32(215, 58, 68, 145), 2.0f);
+        dl->AddLine(ImVec2(hx0, wp.y + 8.0f), ImVec2(hx0, wp.y + ws.y - 8.0f),
+                    IM_COL32(36, 4, 8, 225), std::max(1.2f, 1.5f * ui_mul));
+        /* Two Kanto Pokédex cylindrical hinge joints */
+        float jy1 = wp.y + ws.y * 0.24f;
+        float jy2 = wp.y + ws.y * 0.76f;
+        for (int j = 0; j < 2; j++) {
+            float jy = (j == 0) ? jy1 : jy2;
+            float jh = 10.0f * ui_mul;
+            dl->AddLine(ImVec2(hx0, jy - jh * 0.5f), ImVec2(hx1, jy - jh * 0.5f),
+                        IM_COL32(32, 4, 8, 235), std::max(1.4f, 1.5f * ui_mul));
+            dl->AddLine(ImVec2(hx0, jy + jh * 0.5f), ImVec2(hx1, jy + jh * 0.5f),
+                        IM_COL32(246, 128, 134, 150), std::max(1.0f, 1.1f * ui_mul));
+        }
+    }
+
+    /* Signature Kanto stepped top header band */
+    float y_hi = wp.y + (compact ? 25.0f : 44.0f) * ui_mul;
+    float y_lo = wp.y + (compact ? 19.0f : 32.0f) * ui_mul;
+    float x_step1 = wp.x + ws.x * (compact ? 0.36f : 0.32f);
+    float x_step2 = x_step1 + (compact ? 12.0f : 22.0f) * ui_mul;
+    if (x_step2 < hx_right - 12.0f) {
+        dl->AddRectFilled(ImVec2(wp.x + 2.0f, wp.y + 2.0f),
+                          ImVec2(hx_right, y_lo),
+                          IM_COL32(126, 12, 20, 170), rnd, ImDrawFlags_RoundCornersTop);
+        ImVec2 step_poly[4] = {
+            ImVec2(wp.x + 2.0f, y_lo),
+            ImVec2(x_step2, y_lo),
+            ImVec2(x_step1, y_hi),
+            ImVec2(wp.x + 2.0f, y_hi)
+        };
+        dl->AddConvexPolyFilled(step_poly, 4, IM_COL32(126, 12, 20, 170));
+
+        ImVec2 seam[4] = {
+            ImVec2(wp.x + 2.0f, y_hi),
+            ImVec2(x_step1, y_hi),
+            ImVec2(x_step2, y_lo),
+            ImVec2(hx_right, y_lo)
+        };
+        dl->AddPolyline(seam, 4, IM_COL32(34, 4, 8, 235), 0, std::max(1.5f, 2.0f * ui_mul));
+        ImVec2 seam_hi[4] = {
+            ImVec2(wp.x + 2.0f, y_hi + 1.8f),
+            ImVec2(x_step1 + 1.0f, y_hi + 1.8f),
+            ImVec2(x_step2 + 1.0f, y_lo + 1.8f),
+            ImVec2(hx_right, y_lo + 1.8f)
+        };
+        dl->AddPolyline(seam_hi, 4, IM_COL32(246, 114, 120, 140), 0, std::max(1.0f, 1.1f * ui_mul));
+    }
+}
+
+void draw_lcd_screen_bezel(ImDrawList *dl, ImVec2 b0, ImVec2 b1,
+                           float ui_mul, bool compact)
+{
+    float rnd = compact ? 7.0f : 11.0f;
+    /* Matte off-white/silver Gen 1 LCD housing */
+    dl->AddRectFilled(b0, b1, IM_COL32(214, 218, 222, 248), rnd);
+    dl->AddRect(b0, b1, IM_COL32(32, 6, 10, 235), rnd, 0, std::max(1.4f, 1.8f * ui_mul));
+    dl->AddRect(ImVec2(b0.x + 1.5f, b0.y + 1.5f), ImVec2(b1.x - 1.5f, b1.y - 1.5f),
+                IM_COL32(245, 248, 250, 200), rnd, 0, 1.0f);
+
+    /* Top twin alignment sensor dots */
+    float mid_x = (b0.x + b1.x) * 0.5f;
+    float dot_y = b0.y + (compact ? 3.2f : 5.0f) * ui_mul;
+    float dot_dx = (compact ? 6.0f : 10.0f) * ui_mul;
+    float dot_r = std::max(1.3f, (compact ? 1.5f : 2.1f) * ui_mul);
+    dl->AddCircleFilled(ImVec2(mid_x - dot_dx, dot_y), dot_r, IM_COL32(42, 46, 52, 235), 10);
+    dl->AddCircleFilled(ImVec2(mid_x + dot_dx, dot_y), dot_r, IM_COL32(42, 46, 52, 235), 10);
+
+    if (!compact && (b1.y - b0.y) > 80.0f) {
+        /* Bottom bezel: crimson power dot on left + 3-slot speaker grill on right */
+        float bot_y = b1.y - 8.5f * ui_mul;
+        float red_x = b0.x + 18.0f * ui_mul;
+        float red_r = std::max(2.6f, 4.0f * ui_mul);
+        dl->AddCircleFilled(ImVec2(red_x, bot_y), red_r + 1.0f, IM_COL32(55, 18, 22, 240), 14);
+        dl->AddCircleFilled(ImVec2(red_x, bot_y), red_r, IM_COL32(226, 46, 54, 255), 14);
+
+        float spk_x1 = b1.x - 16.0f * ui_mul;
+        float spk_x0 = spk_x1 - 24.0f * ui_mul;
+        for (int k = -1; k <= 1; k++) {
+            float sy = bot_y + static_cast<float>(k) * 3.4f * ui_mul;
+            dl->AddLine(ImVec2(spk_x0, sy), ImVec2(spk_x1, sy),
+                        IM_COL32(56, 60, 68, 235), std::max(1.5f, 1.8f * ui_mul));
+        }
+    }
+}
+
+void update_scale(SDL_Window *window, int ui_theme)
 {
     int ww = 0, wh = 0;
     if (!SDL_GetWindowSize(window, &ww, &wh) || ww <= 0 || wh <= 0) {
@@ -98,12 +262,14 @@ void update_scale(SDL_Window *window)
     }
     float short_side = static_cast<float>(std::min(ww, wh));
     float scale = std::clamp(short_side / 360.0f, 1.50f, 4.20f);
-    if (std::fabs(scale - g_applied_scale) > 0.05f) {
+    if (std::fabs(scale - g_applied_scale) > 0.05f || ui_theme != g_applied_theme) {
+        apply_theme(g_base_style, ui_theme);
         ImGuiStyle s = g_base_style;
         s.ScaleAllSizes(scale * 0.78f);
         s.FontScaleMain = scale;
         ImGui::GetStyle() = s;
         g_applied_scale = scale;
+        g_applied_theme = ui_theme;
     }
 }
 
@@ -122,7 +288,8 @@ bool ensure_init(SDL_Window *window)
     io.IniFilename = nullptr; /* Keep CWD clean on Android */
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
 
-    apply_theme(g_base_style);
+    int init_theme = host_settings_get() ? host_settings_get()->ui_theme : 0;
+    apply_theme(g_base_style, init_theme);
     ImGui::GetStyle() = g_base_style;
 
     if (!ImGui_ImplSDL3_InitForOpenGL(window, ctx)) {
@@ -135,6 +302,7 @@ bool ensure_init(SDL_Window *window)
         return false;
     }
     g_applied_scale = 0.0f;
+    g_applied_theme = init_theme;
     g_initialized = 1;
     return true;
 }
@@ -219,7 +387,7 @@ bool eidos_slider(const char *label, const char *help, int opt_id, int min_v, in
     return changed;
 }
 
-void draw_fps_badge(const SDL_Rect &safe, bool top_right)
+void draw_fps_badge(const SDL_Rect &safe, bool top_right, int ui_theme)
 {
     ImVec2 pos = top_right
                      ? ImVec2(static_cast<float>(safe.x + safe.w - 12),
@@ -228,17 +396,25 @@ void draw_fps_badge(const SDL_Rect &safe, bool top_right)
                               static_cast<float>(safe.y + 12));
     ImVec2 pivot = top_right ? ImVec2(1.0f, 0.0f) : ImVec2(0.0f, 0.0f);
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
-    ImGui::SetNextWindowBgAlpha(0.55f);
+    ImGui::SetNextWindowBgAlpha(ui_theme == 0 ? 0.92f : 0.55f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
                              ImGuiWindowFlags_NoInputs |
                              ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoFocusOnAppearing |
                              ImGuiWindowFlags_NoNav;
+    if (ui_theme == 0) {
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.11f, 0.13f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.84f, 0.14f, 0.18f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.96f, 0.72f, 1.00f));
+    }
     if (ImGui::Begin("##fps_badge", nullptr, flags)) {
         ImGui::Text("%.0f FPS", g_fps);
     }
     ImGui::End();
+    if (ui_theme == 0) {
+        ImGui::PopStyleColor(3);
+    }
 }
 
 const ImVec4 k_type_colors[18] = {
@@ -533,10 +709,15 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
     ImVec2 p0 = ImGui::GetItemRectMin();
     ImVec2 p1 = ImGui::GetItemRectMax();
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, IM_COL32(16, 18, 24, 255), 6.0f);
+    bool pokedex_mode = (host_settings_get() && host_settings_get()->ui_theme == 0);
+    dl->AddRectFilled(p0, p1,
+                      pokedex_mode ? IM_COL32(10, 22, 24, 255) : IM_COL32(16, 18, 24, 255),
+                      6.0f);
 
     if (amap == nullptr || amap->valid == 0u) {
-        dl->AddRect(p0, p1, IM_COL32(75, 85, 105, 255), 6.0f, 0, 1.2f);
+        dl->AddRect(p0, p1,
+                    pokedex_mode ? IM_COL32(72, 186, 206, 200) : IM_COL32(75, 85, 105, 255),
+                    6.0f, 0, 1.2f);
         return;
     }
 
@@ -545,6 +726,25 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
     float tile_px = 7.5f * ui_mul * zoom;
 
     dl->PushClipRect(p0, p1, true);
+
+    if (pokedex_mode) {
+        float step = tile_px * 4.0f;
+        if (step >= 10.0f) {
+            ImU32 grid_col = IM_COL32(28, 72, 74, 58);
+            for (float gx = center.x; gx >= p0.x; gx -= step) {
+                dl->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), grid_col, 1.0f);
+            }
+            for (float gx = center.x + step; gx <= p1.x; gx += step) {
+                dl->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), grid_col, 1.0f);
+            }
+            for (float gy = center.y; gy >= p0.y; gy -= step) {
+                dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), grid_col, 1.0f);
+            }
+            for (float gy = center.y + step; gy <= p1.y; gy += step) {
+                dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), grid_col, 1.0f);
+            }
+        }
+    }
 
     static const ImU32 k_tile_cols[8] = {
         IM_COL32(18, 20, 26, 255),   /* VOID */
@@ -1860,7 +2060,9 @@ void draw_gear_tab(void)
 
 void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
 {
+    bool pokedex = (cfg->ui_theme == 0);
     float ui_scale = std::max(g_applied_scale, 1.5f);
+    float ui_mul = std::max(1.0f, g_applied_scale * 0.48f);
     float win_w = std::min(static_cast<float>(safe.w) * 0.94f, std::max(1080.0f, 480.0f * ui_scale));
     float win_h = std::min(static_cast<float>(safe.h) * 0.88f, std::max(1100.0f, 520.0f * ui_scale));
     ImVec2 center(static_cast<float>(safe.x) + static_cast<float>(safe.w) * 0.5f,
@@ -1873,10 +2075,70 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                              ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings;
+    if (pokedex) {
+        flags |= ImGuiWindowFlags_NoTitleBar;
+    }
 
     if (ImGui::Begin("Pokemon Grayscale Settings", nullptr, flags)) {
-        float footer_h = ImGui::GetFrameHeightWithSpacing() * 2.2f;
-        if (ImGui::BeginChild("##tabs_scroll", ImVec2(0.0f, -footer_h), false)) {
+        float child_w = 0.0f;
+        float child_h = -ImGui::GetFrameHeightWithSpacing() * 2.2f;
+        float scr_w = 0.0f;
+        float footer_y_rel = 0.0f;
+
+        if (pokedex) {
+            ImVec2 wp = ImGui::GetWindowPos();
+            ImVec2 ws = ImGui::GetWindowSize();
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            draw_pokedex_chassis_chrome(dl, wp, ws, ui_mul, true, false);
+
+            /* Iconic Kanto big glowing blue lens + R/Y/G indicator LEDs */
+            float lens_r = 14.5f * ui_mul;
+            draw_pokedex_lens(dl, ImVec2(wp.x + 28.0f * ui_mul, wp.y + 23.0f * ui_mul), lens_r);
+
+            float led_y = wp.y + 15.0f * ui_mul;
+            float led_r = 4.2f * ui_mul;
+            draw_pokedex_led(dl, ImVec2(wp.x + 54.0f * ui_mul, led_y), led_r,
+                             IM_COL32(236, 52, 58, 255), IM_COL32(255, 70, 70, 70), IM_COL32(255, 200, 200, 230));
+            draw_pokedex_led(dl, ImVec2(wp.x + 67.5f * ui_mul, led_y), led_r,
+                             IM_COL32(246, 208, 48, 255), IM_COL32(255, 220, 60, 70), IM_COL32(255, 250, 205, 230));
+            draw_pokedex_led(dl, ImVec2(wp.x + 81.0f * ui_mul, led_y), led_r,
+                             IM_COL32(58, 228, 102, 255), IM_COL32(70, 245, 115, 70), IM_COL32(210, 255, 220, 230));
+
+            const char *hdr_txt = (ws.x >= 350.0f * ui_mul) ? "POKEDEX // UNOVA OS" : "POKEDEX";
+            ImVec2 tx_pos(wp.x + 96.0f * ui_mul, wp.y + 7.0f * ui_mul);
+            dl->AddText(ImVec2(tx_pos.x + 1.5f, tx_pos.y + 1.5f), IM_COL32(36, 4, 8, 220), hdr_txt);
+            dl->AddText(tx_pos, IM_COL32(248, 245, 242, 255), hdr_txt);
+
+            float close_bw = ImGui::CalcTextSize("X").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            float hinge_pad = 14.0f * ui_mul;
+            ImGui::SetCursorPos(ImVec2(ws.x - hinge_pad - close_bw - 8.0f * ui_mul, 4.5f * ui_mul));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.32f, 0.05f, 0.08f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.08f, 0.12f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.03f, 0.05f, 1.00f));
+            if (ImGui::SmallButton("X##dex_close")) {
+                g_open = 0;
+            }
+            ImGui::PopStyleColor(3);
+
+            ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().WindowPadding.x, 46.5f * ui_mul));
+            ImVec2 scr_p0 = ImGui::GetCursorScreenPos();
+            ImVec2 avail = ImGui::GetContentRegionAvail();
+            scr_w = std::max(140.0f, avail.x - hinge_pad);
+            float footer_h = ImGui::GetFrameHeightWithSpacing() * 2.35f;
+            float scr_h = std::max(120.0f, avail.y - footer_h);
+
+            draw_lcd_screen_bezel(dl, scr_p0, ImVec2(scr_p0.x + scr_w, scr_p0.y + scr_h), ui_mul, false);
+
+            float bx = 7.0f * ui_mul;
+            float bt = 10.0f * ui_mul;
+            float bb = 17.5f * ui_mul;
+            ImGui::SetCursorScreenPos(ImVec2(scr_p0.x + bx, scr_p0.y + bt));
+            child_w = std::max(100.0f, scr_w - bx * 2.0f);
+            child_h = std::max(80.0f, scr_h - bt - bb);
+            footer_y_rel = (scr_p0.y - wp.y) + scr_h + ImGui::GetStyle().ItemSpacing.y * 0.45f;
+        }
+
+        if (ImGui::BeginChild("##tabs_scroll", ImVec2(child_w, child_h), false)) {
             if (ImGui::BeginTabBar("##pokebw_tabs")) {
                 if (ImGui::BeginTabItem("Gear")) {
                     draw_gear_tab();
@@ -1917,12 +2179,17 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                 }
 
                 if (ImGui::BeginTabItem("Display & Audio")) {
+                    static const char *const k_ui_themes[] = { "Gen 1 Pokedex", "Classic Slate" };
                     static const char *const k_layouts[] = { "Stacked", "Side-by-Side", "One Screen" };
                     static const char *const k_themes[] = { "Kosmos", "Plasma", "Harmonia" };
                     static const char *const k_resolutions[] = { "Auto", "1x", "2x", "3x", "4x", "5x", "6x" };
                     static const char *const k_backdrops[] = { "Real Map", "Original" };
 
                     ImGui::Spacing();
+                    if (ImGui::Combo("Overlay UI Theme", &cfg->ui_theme, k_ui_themes, 2)) {
+                        host_settings_save();
+                    }
+                    help_marker("Switch between the Gen 1 Kanto Pokedex theme (red chassis, dark LCD, Poke Ball touch controls) and Classic Slate.");
                     eidos_combo("Screen Layout",
                                 "One Screen uses eidos widescreen 3D + redesigned UI; Stacked/Side-by-Side show both DS screens.",
                                 POKEBW_EIDOS_OPT_LAYOUT, k_layouts, 3);
@@ -2194,22 +2461,59 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
         }
         ImGui::EndChild();
 
-        ImGui::Separator();
+        if (pokedex) {
+            ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().WindowPadding.x, footer_y_rel));
+        } else {
+            ImGui::Separator();
+        }
         if (cfg->portable_pc != 0) {
+            if (pokedex) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.42f, 0.24f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.56f, 0.32f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.19f, 0.66f, 0.39f, 1.00f));
+            }
             if (ImGui::Button("PC Box")) {
                 host_pc_request_open(2, static_cast<unsigned long long>(SDL_GetTicks()));
                 g_open = 0;
             }
+            if (pokedex) {
+                ImGui::PopStyleColor(3);
+            }
             ImGui::SameLine();
+        }
+        if (pokedex) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.52f, 0.32f, 0.08f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.68f, 0.42f, 0.11f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.52f, 0.15f, 1.00f));
         }
         if (ImGui::Button("Reset All")) {
             host_settings_reset_defaults();
         }
+        if (pokedex) {
+            ImGui::PopStyleColor(3);
+        }
         ImGui::SameLine();
-        if (ImGui::Button("Close", ImVec2(-1.0f, 0.0f))) {
+        float close_w = -1.0f;
+        if (pokedex && scr_w > 0.0f) {
+            float used = ImGui::GetCursorPosX() - ImGui::GetStyle().WindowPadding.x;
+            close_w = std::max(80.0f, scr_w - used);
+        }
+        if (pokedex) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.18f, 0.21f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.28f, 0.33f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.36f, 0.42f, 1.00f));
+        }
+        if (ImGui::Button("Close", ImVec2(close_w, 0.0f))) {
             g_open = 0;
         }
+        if (pokedex) {
+            ImGui::PopStyleColor(3);
+            ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.96f, 0.80f, 0.80f, 0.85f));
+        }
         ImGui::TextDisabled("Saved: %s", host_settings_path());
+        if (pokedex) {
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
 }
@@ -2445,13 +2749,14 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
 {
     const PokebwGearSnapshot *gear = host_gear_get();
     int screen = std::clamp(cfg->pip_screen, 0, 2);
+    bool pokedex = (cfg->ui_theme == 0);
     static const char *const k_short_titles[3] = { "Route", "Map", "DayCare" };
     static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
 
     float top_offset = std::clamp(static_cast<float>(safe.h) * 0.068f, 52.0f, 145.0f);
     ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + top_offset);
     ImGui::SetNextWindowPos(anchor, ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.80f);
+    ImGui::SetNextWindowBgAlpha(pokedex ? 0.96f : 0.80f);
 
     float pad_mul = std::clamp(g_applied_scale * 0.48f, 1.0f, 1.9f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f * pad_mul, 6.0f * pad_mul));
@@ -2474,19 +2779,55 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
             g_pip_rect = { wp.x, wp.y, ws.x, ws.y };
 
             char pill[32];
-            if (egg_alert) {
-                std::snprintf(pill, sizeof(pill), "PiP: EGG! >");
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.12f, 0.95f));
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.98f, 0.82f, 0.28f, 1.0f));
+            if (pokedex) {
+                std::snprintf(pill, sizeof(pill), egg_alert ? "DEX: EGG! >" : "DEX: %s >",
+                              k_short_titles[screen]);
+                ImVec2 ts = ImGui::CalcTextSize(pill);
+                float icon_w = 24.0f * pad_mul;
+                float px = ImGui::GetStyle().FramePadding.x;
+                float py = ImGui::GetStyle().FramePadding.y;
+                ImVec2 bsz(icon_w + ts.x + px * 2.0f, std::max(ts.y, 14.0f * pad_mul) + py * 2.0f);
+                if (ImGui::InvisibleButton("##dex_pip_pill", bsz)) {
+                    cfg->pip_collapsed = 0;
+                    (void)host_settings_save();
+                }
+                ImVec2 b0 = ImGui::GetItemRectMin();
+                ImVec2 b1 = ImGui::GetItemRectMax();
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                bool hov = ImGui::IsItemHovered();
+                bool act = ImGui::IsItemActive();
+                ImU32 fill_col = act ? IM_COL32(130, 14, 24, 255)
+                                     : (hov ? IM_COL32(196, 26, 38, 255) : IM_COL32(166, 18, 28, 250));
+                ImU32 rim_col = egg_alert ? IM_COL32(248, 206, 62, 255) : IM_COL32(34, 4, 8, 240);
+                dl->AddRectFilled(b0, b1, fill_col, 8.0f);
+                dl->AddRect(b0, b1, rim_col, 8.0f, 0, egg_alert ? 2.0f : 1.4f);
+
+                float cy = (b0.y + b1.y) * 0.5f;
+                draw_pokedex_lens(dl, ImVec2(b0.x + px + 5.5f * pad_mul, cy), 5.2f * pad_mul);
+                float dot_r = 2.0f * pad_mul;
+                draw_pokedex_led(dl, ImVec2(b0.x + px + 14.5f * pad_mul, cy - 3.2f * pad_mul), dot_r,
+                                 IM_COL32(236, 52, 58, 255), IM_COL32(255, 70, 70, 50), IM_COL32(255, 205, 205, 220));
+                draw_pokedex_led(dl, ImVec2(b0.x + px + 18.8f * pad_mul, cy + 2.8f * pad_mul), dot_r,
+                                 egg_alert ? IM_COL32(250, 220, 62, 255) : IM_COL32(58, 228, 102, 255),
+                                 IM_COL32(90, 245, 130, 55), IM_COL32(230, 255, 235, 220));
+                ImVec2 tpos(b0.x + px + icon_w, cy - ts.y * 0.5f);
+                dl->AddText(ImVec2(tpos.x + 1.0f, tpos.y + 1.0f), IM_COL32(30, 4, 8, 220), pill);
+                dl->AddText(tpos, IM_COL32(248, 246, 244, 255), pill);
             } else {
-                std::snprintf(pill, sizeof(pill), "PiP: %s >", k_short_titles[screen]);
-            }
-            if (ImGui::Button(pill)) {
-                cfg->pip_collapsed = 0;
-                (void)host_settings_save();
-            }
-            if (egg_alert) {
-                ImGui::PopStyleColor(2);
+                if (egg_alert) {
+                    std::snprintf(pill, sizeof(pill), "PiP: EGG! >");
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.12f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.98f, 0.82f, 0.28f, 1.0f));
+                } else {
+                    std::snprintf(pill, sizeof(pill), "PiP: %s >", k_short_titles[screen]);
+                }
+                if (ImGui::Button(pill)) {
+                    cfg->pip_collapsed = 0;
+                    (void)host_settings_save();
+                }
+                if (egg_alert) {
+                    ImGui::PopStyleColor(2);
+                }
             }
         }
         ImGui::End();
@@ -2523,6 +2864,24 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
         ImVec2 ws = ImGui::GetWindowSize();
         g_pip_rect = { wp.x, wp.y, ws.x, ws.y };
 
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        float pip_ui = std::max(0.75f, pad_mul * 0.72f);
+        if (pokedex) {
+            draw_pokedex_chassis_chrome(dl, wp, ws, pip_ui, false, true);
+            float lens_r = 7.2f * pip_ui;
+            draw_pokedex_lens(dl, ImVec2(wp.x + 12.5f * pip_ui, wp.y + 12.5f * pip_ui), lens_r);
+            float lr = 2.3f * pip_ui;
+            float ly = wp.y + 9.0f * pip_ui;
+            draw_pokedex_led(dl, ImVec2(wp.x + 24.5f * pip_ui, ly), lr,
+                             IM_COL32(236, 52, 58, 255), IM_COL32(255, 70, 70, 55), IM_COL32(255, 200, 200, 220));
+            draw_pokedex_led(dl, ImVec2(wp.x + 31.5f * pip_ui, ly), lr,
+                             IM_COL32(246, 208, 48, 255), IM_COL32(255, 220, 60, 55), IM_COL32(255, 250, 205, 220));
+            draw_pokedex_led(dl, ImVec2(wp.x + 38.5f * pip_ui, ly), lr,
+                             IM_COL32(58, 228, 102, 255), IM_COL32(70, 245, 115, 55), IM_COL32(210, 255, 220, 220));
+            ImGui::Dummy(ImVec2(39.0f * pip_ui, 1.0f));
+            ImGui::SameLine();
+        }
+
         if (ImGui::SmallButton("<##pip_prev")) {
             cfg->pip_screen = (screen + 2) % 3;
             screen = cfg->pip_screen;
@@ -2552,14 +2911,43 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
             (void)host_settings_save();
         }
 
-        ImGui::Separator();
-
-        if (screen == 0) {
-            draw_pip_route_screen(gear);
-        } else if (screen == 1) {
-            draw_pip_minimap_screen(gear);
+        if (pokedex) {
+            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), 27.0f * pip_ui));
+            ImVec2 lcd_p0 = ImGui::GetCursorScreenPos();
+            ImVec2 lcd_av = ImGui::GetContentRegionAvail();
+            float lcd_w = std::max(100.0f, lcd_av.x);
+            float lcd_h = std::max(80.0f, lcd_av.y);
+            draw_lcd_screen_bezel(dl, lcd_p0, ImVec2(lcd_p0.x + lcd_w, lcd_p0.y + lcd_h), pip_ui, true);
+            float bx = 4.5f * pip_ui;
+            float bt = 6.5f * pip_ui;
+            float bb = 5.0f * pip_ui;
+            ImGui::SetCursorScreenPos(ImVec2(lcd_p0.x + bx, lcd_p0.y + bt));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5.0f * pip_ui, 4.0f * pip_ui));
+            if (ImGui::BeginChild("##pip_lcd",
+                                  ImVec2(std::max(80.0f, lcd_w - bx * 2.0f),
+                                         std::max(60.0f, lcd_h - bt - bb)),
+                                  false,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                if (screen == 0) {
+                    draw_pip_route_screen(gear);
+                } else if (screen == 1) {
+                    draw_pip_minimap_screen(gear);
+                } else {
+                    draw_pip_daycare_screen(gear);
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
         } else {
-            draw_pip_daycare_screen(gear);
+            ImGui::Separator();
+
+            if (screen == 0) {
+                draw_pip_route_screen(gear);
+            } else if (screen == 1) {
+                draw_pip_minimap_screen(gear);
+            } else {
+                draw_pip_daycare_screen(gear);
+            }
         }
     }
     ImGui::End();
@@ -2720,7 +3108,7 @@ void host_imgui_render(SDL_Window *window)
     g_last_wh = static_cast<float>(wh);
     g_pip_rect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-    update_scale(window);
+    update_scale(window, cfg->ui_theme);
 
     GLint prev_fbo = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
@@ -2734,7 +3122,7 @@ void host_imgui_render(SDL_Window *window)
         draw_pip_hud(safe, cfg);
     }
     if (cfg->show_fps) {
-        draw_fps_badge(safe, !g_open && cfg->pip_enabled != 0);
+        draw_fps_badge(safe, !g_open && cfg->pip_enabled != 0, cfg->ui_theme);
     }
     if (g_open) {
         draw_settings_modal(safe, cfg);

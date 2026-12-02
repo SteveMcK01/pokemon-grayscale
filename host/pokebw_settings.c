@@ -4,6 +4,7 @@
 
 #include "crash_handler.h"
 #include "pokebw_settings.h"
+#include "pokebw_events.h"
 #include "pokebw_settings_ids.h"
 
 #include <ctype.h>
@@ -31,6 +32,9 @@ static int g_hm_req_pending = 0;
 static int g_hm_req_skill = 0;
 static unsigned long long g_hm_req_ms = 0;
 static int g_hm_last_status = 0;
+static int g_evt_req_id = 0;
+static unsigned long long g_evt_req_ms = 0;
+static char g_evt_status[192] = "";
 static unsigned g_sort_req_word = 0u;
 static int g_sort_req_kind = 0;
 static int g_sort_req_mode = 0;
@@ -555,6 +559,79 @@ void host_hm_request_set_result(int status)
 int host_hm_last_status(void)
 {
     return g_hm_last_status;
+}
+
+void host_event_request_submit(int event_id, unsigned long long now_ms)
+{
+    if (event_id <= POKEBW_EVT_NONE || event_id > POKEBW_EVT_GENESECT) {
+        return;
+    }
+    g_evt_req_id = event_id;
+    g_evt_req_ms = now_ms;
+    snprintf(g_evt_status, sizeof(g_evt_status), "Applying event trigger...");
+}
+
+unsigned host_event_request_poll(unsigned long long now_ms)
+{
+    int req;
+
+    if (g_evt_req_id == POKEBW_EVT_NONE) {
+        return 0u;
+    }
+    if (now_ms > g_evt_req_ms && (now_ms - g_evt_req_ms) > 5000ull) {
+        g_evt_req_id = POKEBW_EVT_NONE;
+        snprintf(g_evt_status, sizeof(g_evt_status),
+                 "Event unavailable right now (free-roam overworld only).");
+        return 0u;
+    }
+    req = g_evt_req_id;
+    g_evt_req_id = POKEBW_EVT_NONE;
+    return (unsigned)req;
+}
+
+void host_event_request_set_result(int event_id, int status)
+{
+    switch (status) {
+    case POKEBW_EVT_RES_OK:
+        if (event_id == POKEBW_EVT_LIBERTY_PASS) {
+            snprintf(g_evt_status, sizeof(g_evt_status),
+                     "Liberty Pass Wonder Card added! Pick it up from the Deliveryman in any Pokemon Center, then board at Castelia Liberty Pier.");
+        } else if (event_id == POKEBW_EVT_OPP_GENIE) {
+            snprintf(g_evt_status, sizeof(g_evt_status),
+                     "Opposite roaming genie unleashed across Unova! Check route gates for storms; catch both to unlock Abundant Shrine Landorus.");
+        } else if (event_id == POKEBW_EVT_KELDEO) {
+            snprintf(g_evt_status, sizeof(g_evt_status),
+                     "Keldeo Wonder Card added! Pick up from the Deliveryman, then visit Moor of Icirrus with Cobalion/Terrakion/Virizion.");
+        } else if (event_id == POKEBW_EVT_MELOETTA) {
+            snprintf(g_evt_status, sizeof(g_evt_status),
+                     "Meloetta Wonder Card added! Pick up from the Deliveryman, then visit Castelia City Cafe Sonata for Relic Song.");
+        } else if (event_id == POKEBW_EVT_GENESECT) {
+            snprintf(g_evt_status, sizeof(g_evt_status),
+                     "Genesect Wonder Card added! Pick up from the Deliveryman, then visit P2 Laboratory for the Plasma Scientist & Drives.");
+        }
+        break;
+    case POKEBW_EVT_RES_NEED_POSTGAME:
+        snprintf(g_evt_status, sizeof(g_evt_status),
+                 "Locked: defeat the Elite Four (unlock National Dex) first.");
+        break;
+    case POKEBW_EVT_RES_ALREADY_DONE:
+        snprintf(g_evt_status, sizeof(g_evt_status),
+                 "This event card or roaming legendary has already been activated/caught.");
+        break;
+    case POKEBW_EVT_RES_ALBUM_FULL:
+        snprintf(g_evt_status, sizeof(g_evt_status),
+                 "Wonder Card album is full (max 12 cards). Delete an old card in Mystery Gift first.");
+        break;
+    default:
+        snprintf(g_evt_status, sizeof(g_evt_status),
+                 "Event unavailable right now (enter overworld with a loaded save).");
+        break;
+    }
+}
+
+const char *host_event_status(void)
+{
+    return g_evt_status;
 }
 
 void host_sort_request_submit(int kind, int mode, int target, unsigned long long now_ms)

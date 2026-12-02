@@ -7,6 +7,7 @@
 
 #include "crash_handler.h"
 #include "imgui_overlay.h"
+#include "pokebw_events.h"
 #include "pokebw_settings.h"
 #include "pokebw_settings_ids.h"
 
@@ -2235,8 +2236,85 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
                                      &cfg->hm_no_badges, cfg->hm_freedom == 0);
                     ImGui::Unindent();
                     setting_checkbox("Gotta Catch 'Em All! Mode",
-                                     "Unlocks version exclusives, National Dex spawns, and events.",
+                                     "Gen 5 Only: merges Black/White Unova exclusives & fossils, enables Castelia Zorua & Lostlorn Zoroark events, and unlocks Eastern Unova starters + Dragonspiral opposite dragon post-Elite Four.",
                                      &cfg->catch_em_all);
+                    if (ImGui::CollapsingHeader("Unova Events & Mystery Gifts")) {
+                        const PokebwGearSnapshot *eg = host_gear_get();
+                        uint32_t st = (eg != nullptr && eg->valid != 0u) ? eg->event_status_mask : 0u;
+                        bool in_world = (eg != nullptr && eg->valid != 0u);
+                        bool postgame = (st & POKEBW_EVT_ST_POSTGAME) != 0u;
+                        bool is_white = (st & POKEBW_EVT_ST_IS_WHITE) != 0u;
+                        uint64_t now_ms = SDL_GetTicks();
+
+                        if (!in_world) {
+                            ImGui::TextDisabled("Load into the overworld to inject Wonder Cards or unleash roamers.");
+                        } else if (postgame) {
+                            ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.48f, 1.0f),
+                                               "Post-Game Status: Elite Four Cleared (All Events Unlocked)");
+                        } else {
+                            ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.28f, 1.0f),
+                                               "Post-Game Status: Pre-Elite Four (Post-Game Events Locked)");
+                        }
+                        ImGui::TextWrapped("Native in-game events (Zorua in Castelia Studio & Zoroark in Lostlorn Forest) activate automatically when Gotta Catch 'Em All! Mode is enabled.");
+                        ImGui::Spacing();
+
+                        /* 1. Liberty Pass (Victini) */
+                        bool lib_sent = (st & POKEBW_EVT_ST_LIBERTY_SENT) != 0u;
+                        if (!in_world || lib_sent) ImGui::BeginDisabled();
+                        if (ImGui::Button(lib_sent ? "Liberty Pass Sent (Victini)" : "Send Liberty Pass (Victini)")) {
+                            host_event_request_submit(POKEBW_EVT_LIBERTY_PASS, now_ms);
+                        }
+                        if (!in_world || lib_sent) ImGui::EndDisabled();
+                        help_marker("Available anytime. Pick up from any Pokemon Center Deliveryman, then take the boat from Castelia Liberty Pier to Liberty Garden (Lv. 15 Victini).");
+
+                        /* 2. Opposite Roaming Genie (Tornadus / Thundurus -> Landorus) */
+                        bool gen_done = (st & (POKEBW_EVT_ST_OPP_GENIE_ACTIVE | POKEBW_EVT_ST_OPP_GENIE_CAUGHT)) != 0u;
+                        const char *gen_lbl = (st & POKEBW_EVT_ST_OPP_GENIE_CAUGHT)
+                                                  ? (is_white ? "Tornadus Caught" : "Thundurus Caught")
+                                                  : ((st & POKEBW_EVT_ST_OPP_GENIE_ACTIVE)
+                                                         ? (is_white ? "Tornadus Roaming" : "Thundurus Roaming")
+                                                         : (is_white ? "Unleash Tornadus (Lv. 40 Roamer)"
+                                                                     : "Unleash Thundurus (Lv. 40 Roamer)"));
+                        if (!in_world || !postgame || gen_done) ImGui::BeginDisabled();
+                        if (ImGui::Button(gen_lbl)) {
+                            host_event_request_submit(POKEBW_EVT_OPP_GENIE, now_ms);
+                        }
+                        if (!in_world || !postgame || gen_done) ImGui::EndDisabled();
+                        help_marker("Post-Game only. Unleash the opposite version's Lv. 40 storm roamer natively. Catching both unlocks Lv. 70 Landorus at Abundant Shrine.");
+
+                        /* 3. Keldeo Wonder Card */
+                        bool kel_sent = (st & POKEBW_EVT_ST_KELDEO_SENT) != 0u;
+                        if (!in_world || !postgame || kel_sent) ImGui::BeginDisabled();
+                        if (ImGui::Button(kel_sent ? "Keldeo Wonder Card Sent" : "Send Keldeo Wonder Card (Lv. 15)")) {
+                            host_event_request_submit(POKEBW_EVT_KELDEO, now_ms);
+                        }
+                        if (!in_world || !postgame || kel_sent) ImGui::EndDisabled();
+                        help_marker("Post-Game only. Pick up from Deliveryman, then bring Keldeo + Cobalion/Terrakion/Virizion to Moor of Icirrus for the Secret Sword event.");
+
+                        /* 4. Meloetta Wonder Card */
+                        bool mel_sent = (st & POKEBW_EVT_ST_MELOETTA_SENT) != 0u;
+                        if (!in_world || !postgame || mel_sent) ImGui::BeginDisabled();
+                        if (ImGui::Button(mel_sent ? "Meloetta Wonder Card Sent" : "Send Meloetta Wonder Card (Lv. 50)")) {
+                            host_event_request_submit(POKEBW_EVT_MELOETTA, now_ms);
+                        }
+                        if (!in_world || !postgame || mel_sent) ImGui::EndDisabled();
+                        help_marker("Post-Game only. Pick up from Deliveryman, then visit Castelia City Cafe Sonata to trigger the Relic Song event.");
+
+                        /* 5. Genesect Wonder Card */
+                        bool gen_sent = (st & POKEBW_EVT_ST_GENESECT_SENT) != 0u;
+                        if (!in_world || !postgame || gen_sent) ImGui::BeginDisabled();
+                        if (ImGui::Button(gen_sent ? "Genesect Wonder Card Sent" : "Send Genesect Wonder Card (Lv. 15)")) {
+                            host_event_request_submit(POKEBW_EVT_GENESECT, now_ms);
+                        }
+                        if (!in_world || !postgame || gen_sent) ImGui::EndDisabled();
+                        help_marker("Post-Game only. Pick up from Deliveryman, then visit P2 Laboratory for the Plasma Scientist battle and 4 Drives.");
+
+                        if (host_event_status()[0] != '\0') {
+                            ImGui::Spacing();
+                            ImGui::TextWrapped("%s", host_event_status());
+                        }
+                        ImGui::Spacing();
+                    }
                     setting_checkbox("Following Pokemon",
                                      "Your first conscious party Pokemon walks behind you on the overworld. Press A facing it to hear its cry.",
                                      &cfg->following_pokemon);

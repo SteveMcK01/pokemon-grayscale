@@ -3376,13 +3376,15 @@ if(NOT _eidos_ovls STREQUAL "")
             "-Wl,--wrap=ov091_POKELIST_DispatchMenuChoice")
     endif()
 
-    # PokeBW Fold Phase 1.4: Gotta Catch 'Em All! Mode (ov010 LoadEncountData wrap)
+    # PokeBW Fold Phase 1.4: Gotta Catch 'Em All! Mode + Native Events (ov010)
     if(NOT MSVC AND NOT APPLE AND EIDOS_BOOT AND
        (_eidos_ovls STREQUAL "ALL" OR ";${_eidos_ovls};" MATCHES ";10;"))
         target_sources(eidos_boot PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_catch_em_all.c)
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_catch_em_all.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_events.c)
         target_link_options(eidos_boot PRIVATE
-            "-Wl,--wrap=ov010_FIELD_ENCOUNT_ST_LoadEncountData")
+            "-Wl,--wrap=ov010_FIELD_ENCOUNT_ST_LoadEncountData"
+            "-Wl,--wrap=ov010_SCRCMD_EVENT_MON_FindEventMonInParty")
     endif()
 
     # PokeBW Fold Phase 1.6: Portable PC Box Access (ov021 RunGrid/RunRail wrap -> ov170)

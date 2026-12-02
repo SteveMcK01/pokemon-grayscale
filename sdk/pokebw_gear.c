@@ -89,6 +89,7 @@ extern uint32_t MYITEM_SAVEDATA_CountUsedSlotsInPocket(void *bag, uint32_t pocke
 extern uint16_t ov021_FIELDMAP_GetZoneId(void *fieldMap) POKEBW_GEAR_WEAK;
 extern void pokebw_ow_sprites_stats(uint32_t *out_total, uint32_t *out_custom, uint32_t *out_forms) POKEBW_GEAR_WEAK;
 extern void pokebw_hm_shortcut_fill(void *gameSystem, void *fieldMap, PokebwGearFieldMove out[POKEBW_GEAR_FIELD_MOVES]) POKEBW_GEAR_WEAK;
+extern uint32_t pokebw_events_get_status_mask(void *gameSystem) POKEBW_GEAR_WEAK;
 
 static struct GearEncountData g_enc_data;
 static uint32_t g_enc_zone = 0xFFFFFFFFu;
@@ -582,6 +583,10 @@ void pokebw_gear_on_field_tick(void *gameSystem, void *fieldMap)
                     (uint16_t)MYITEM_SAVEDATA_CountUsedSlotsInPocket(myItem, pk);
             }
         }
+    }
+
+    if (pokebw_events_get_status_mask != NULL) {
+        g_snap.event_status_mask = pokebw_events_get_status_mask(gameSystem);
     }
 
 #if defined(__wasm__)

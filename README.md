@@ -22,9 +22,10 @@
   - [Gen 5 Battle HUD Enhancements](#gen-5-battle-hud-enhancements)
   - [Companion Gear Suite](#companion-gear-suite)
   - [Save Flexibility, Stability & Diagnostics](#save-flexibility-stability--diagnostics)
-- [Gotta Catch 'Em All! Encounter Guide](#gotta-catch-em-all-encounter-guide)
+- [Gotta Catch 'Em All! & Unova Events Guide](#gotta-catch-em-all--unova-events-guide)
   - [How the Mode Works](#how-the-mode-works)
-  - [Quick Reference: Starters, Mythicals & Legendaries](#quick-reference-starters-mythicals--legendaries)
+  - [Unova Events & Mystery Gifts](#unova-events--mystery-gifts)
+  - [Post–Elite Four Unova Starters & Opposite Box Dragon](#postelite-four-unova-starters--opposite-box-dragon)
   - [Complete Location-by-Location Encounter Table](#complete-location-by-location-encounter-table)
 - [Building & CI](#building--ci)
 - [Documentation & Legal](#documentation--legal)
@@ -124,6 +125,8 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
 - **Overworld & Time Cheats (`sdk/pokebw_qol.c`, `sdk/pokebw_repel.c`):**
   - **"Use Another Repel?" Prompt:** Automatically offers your remaining Repel stock right when an active Repel wears off.
   - **No Random Encounters** toggle, **Always-Bite Fishing** toggle, **Season Override** (`Auto` / `Spring` / `Summer` / `Autumn` / `Winter`), and **Clock Override** (lock time of day).
+- **Gotta Catch 'Em All! (Gen 5 Only) & Native Unova Events (`sdk/pokebw_catch_em_all.c`, `sdk/pokebw_events.c`):**
+  - Strictly scoped to Gen 5 Unova Pokémon (`#494–#649`), merging Black/White version exclusives & Relic Castle fossils (`Tirtouga` & `Archen`), unlocking Eastern Unova starters & opposite Dragonspiral cover dragon after the Elite Four, and restoring authentic in-game/Deliveryman events for **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect**.
 
 ### Gen 5 Battle HUD Enhancements
 
@@ -153,190 +156,110 @@ Inside the **Gear** tab of the Pokédex Companion menu (`host/imgui_overlay.cpp`
 
 ---
 
-## Gotta Catch 'Em All! Encounter Guide
+## Gotta Catch 'Em All! & Unova Events Guide
 
-> Enable **Gotta Catch 'Em All!** in the **Gameplay** tab (`POKEBW_SET_CATCH_EM_ALL`). Changes take effect dynamically whenever a map's encounter table loads—your **Gear → Route Radar**, **PiP Route Tracker**, and **Built-in Pokédex Lookup** will also display these updated spawns live!
+> Enable **Gotta Catch 'Em All!** and trigger **Unova Events & Mystery Gifts** inside the **Gameplay** tab. Wild encounter additions apply dynamically whenever a map's encounter table loads—your **Gear → Route Radar**, **PiP Route Tracker**, and **Built-in Pokédex Lookup** also reflect them live!
 
 ### How the Mode Works
 
-Implemented in [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_all.c), this mode wraps `ov010_FIELD_ENCOUNT_ST_LoadEncountData` to:
+Implemented in [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_all.c) and [`sdk/pokebw_events.c`](sdk/pokebw_events.c), this mode is **strictly Gen 5 (`#494–#649`) only** so players transferring Gens 1–4 Pokémon from earlier games keep Unova authentic:
 
-1. **Merge Pokémon Black & White version exclusives** (e.g., Cottonee & Petilil, Gothita & Solosis, Vullaby & Rufflet, Sawk & Throh) across Unova so both versions' Pokémon appear in the same save.
-2. **Add Classic Gens 1–4 National Dex favorites** (all Kanto, Johto, Hoenn, and Sinnoh starters, fossils, pseudo-legendaries like Larvitar/Bagon/Beldum/Dratini/Gible, Eevee, Riolu/Lucario, Spiritomb, Rotom, Feebas, Lapras, etc.).
-3. **Unlock built-in Event, Mythical & Opposite-Version Legendaries** (Victini, Zorua, Zoroark, Keldeo, Meloetta, Genesect, Reshiram, Zekrom, Tornadus, and Thundurus) in thematic Unova spots without Mystery Gift or trading.
-4. **Preserve area balance & level curves:** Only already-populated encounter slots are replaced (`species != 0 && minLevel != 0`), keeping native area level ranges intact and leaving empty encounter tables untouched.
+1. **Merges Pokémon Black & White version exclusives** (Cottonee ↔ Petilil, Gothita/Gothorita ↔ Solosis/Duosion, Vullaby/Mandibuzz ↔ Rufflet/Braviary, Sawk ↔ Throh) plus both **Relic Castle fossils** (`Tirtouga` & `Archen`) across natural Unova areas *(Elemental Monkeys stay in vanilla rustling grass)*.
+2. **Post–Elite Four Eastern Unova Starters & Opposite Box Dragon:** Once you defeat the Elite Four + N & Ghetsis (unlocking the National Dex), **Snivy**, **Tepig**, and **Oshawott** unlock across Eastern Unova biomes and the opposite cover dragon (**Reshiram** in White / **Zekrom** in Black) awakens at **Dragonspiral Tower**.
+3. **Authentic Native Events & Deliveryman Wonder Cards:** Rather than placing legendaries in random grass, **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect** use their real Gen 5 in-game scripts and Pokémon Center Deliveryman Wonder Cards.
+4. **Preserves native level curves:** Only already-populated encounter slots are replaced (`species != 0 && minLevel != 0`), leaving empty encounter tables untouched.
 
 <details>
 <summary><strong>Gen 5 Habitat Slot Rates (Reference)</strong></summary>
 
 - **Ground (`Tall Grass` / `Dark Grass` / `Phenomena` / `Dust Cloud`):** Slots `0–1 = 20%` each, `2–5 = 10%` each, `6–7 = 5%` each, `8–9 = 4%` each, `10–11 = 1%` each.
 - **Water (`Surfing` / `Rippling Water`):** Slot `0 = 60%`, `1 = 30%`, `2 = 5%`, `3 = 4%`, `4 = 1%`.
-- **Fishing (`Fishing` / `Rippling Fishing`):** Slots `0–1 = 40%` each, `2 = 15%`, `3 = 4%`, `4 = 1%`.
 
 </details>
 
-> **Tip:** Enable **Trade Evolution Fixes** alongside **Gotta Catch 'Em All!** so trade-exclusive species you catch here—such as Kadabra/Alakazam, Haunter/Gengar, Graveler/Golem, Scyther/Scizor, Electabuzz/Electivire, Magmar/Magmortar, Horsea/Seadra/Kingdra, and Duskull/Dusclops/Dusknoir—can all be evolved completely offline.
+> **Tip:** Enable **Trade Evolution Fixes** alongside **Gotta Catch 'Em All!** so Gen 5 trade evolutions (Boldore → Gigalith, Gurdurr → Conkeldurr, Karrablast → Escavalier, Shelmet → Accelgor) can all be completed offline.
 
 ---
 
-### Quick Reference: Starters, Mythicals & Legendaries
+### Unova Events & Mystery Gifts
 
-#### Starters (All 5 Regions)
+Manage Wonder Cards and roaming triggers in **Settings → Gameplay → Unova Events & Mystery Gifts** (modeled after authentic Nintendo DS distributions):
 
-| Region | Pokémon | Unova Location | Habitat | Chance |
+| Pokémon | Unlock Requirement | How to Trigger & Catch / Claim |
+| --- | --- | --- |
+| **Victini (`#494`)** | Anytime | Click **Send Liberty Pass (Victini)** → pick up the **Liberty Pass** from the **Deliveryman in Blue** at any Pokémon Center → board the ship at **Castelia City Liberty Pier** → defeat Team Plasma on **Liberty Garden** → catch **Lv. 15 Victini** inside the Lighthouse basement. |
+| **Zorua (`#570`)** | Gotta Catch 'Em All! ON | Automatically unlocked in-game: visit the **Game Freak / Studio building in Castelia City** and talk to the boy to trigger the real cutscene and receive **Lv. 10 Zorua** in a Poké Ball of your choice. |
+| **Zoroark (`#571`)** | Gotta Catch 'Em All! ON | Automatically unlocked in-game: walk toward the camper van in **Lostlorn Forest** to trigger the real illusion cutscene and battle/catch static **Lv. 25 Zoroark**. |
+| **Tornadus (`#641`) / Thundurus (`#642`) → Landorus (`#645`)** | Post–Elite Four | Click **Unleash Tornadus** *(White)* or **Unleash Thundurus** *(Black)* to spawn the opposite version's **Lv. 40 storm roamer** across Unova via native route weather. Having both lets you trigger **Lv. 70 Landorus** at **Abundant Shrine**. |
+| **Keldeo (`#647`)** | Post–Elite Four | Click **Send Keldeo Wonder Card (Lv. 15)** → claim **Lv. 15 Keldeo** (Fateful Encounter) from the Pokémon Center Deliveryman → bring it with Cobalion, Terrakion, and Virizion to **Moor of Icirrus** for the **Secret Sword** event. |
+| **Meloetta (`#648`)** | Post–Elite Four | Click **Send Meloetta Wonder Card (Lv. 50)** → claim **Lv. 50 Meloetta** (Fateful Encounter) from the Deliveryman → visit **Café Sonata (Castelia City)** for the **Relic Song** event. |
+| **Genesect (`#649`)** | Post–Elite Four | Click **Send Genesect Wonder Card (Lv. 15)** → claim **Lv. 15 Genesect** (Fateful Encounter) from the Deliveryman → visit **P2 Laboratory** for the Plasma Scientist battle and all 4 **Drives**. |
+
+---
+
+### Post–Elite Four Unova Starters & Opposite Box Dragon
+
+*(Unlocked automatically after beating the Elite Four + N & Ghetsis with **Gotta Catch 'Em All! Mode** enabled.)*
+
+| Pokémon | Version | Unova Location(s) | Habitat | Chance |
 | --- | --- | --- | --- | --- |
-| **Kanto** | **Bulbasaur** | Route 1 | Phenomena (Rustling Grass) | `10%` |
-| **Kanto** | **Charmander** | Route 1 | Phenomena (Rustling Grass) | `10%` |
-| **Kanto** | **Squirtle** | Route 1 | Phenomena (Rustling Grass) | `5%` |
-| **Johto** | **Chikorita** | Route 3 | Phenomena (Rustling Grass) | `10%` |
-| **Johto** | **Cyndaquil** | Route 3 | Phenomena (Rustling Grass) | `10%` |
-| **Johto** | **Totodile** | Route 3 | Phenomena (Rustling Grass) | `5%` |
-| **Hoenn** | **Treecko** | Pinwheel Forest *(Outside & Inside)* | Phenomena (Rustling Grass) | `10%` |
-| **Hoenn** | **Torchic** | Pinwheel Forest *(Outside & Inside)* | Phenomena (Rustling Grass) | `10%` |
-| **Hoenn** | **Mudkip** | Pinwheel Forest *(Outside & Inside)* | Phenomena (Rustling Grass) | `5%` |
-| **Sinnoh** | **Turtwig** | Route 5 / Route 16 | Phenomena (Rustling Grass) | `10%` |
-| **Sinnoh** | **Chimchar** | Route 5 / Route 16 | Phenomena (Rustling Grass) | `10%` |
-| **Sinnoh** | **Piplup** | Route 5 / Route 16 | Phenomena (Rustling Grass) | `5%` |
-| **Unova** | **Snivy** | Route 1 | Tall Grass | `5%` |
-| **Unova** | **Tepig** | Route 2 | Tall Grass | `5%` |
-| **Unova** | **Oshawott** | Route 3 | Tall Grass | `5%` |
-
-#### Event, Mythical & Opposite-Version Legendaries
-
-| Pokémon | Type / Role | Unova Location(s) | Habitat | Chance |
-| --- | --- | --- | --- | --- |
-| **Victini** | Mythical (#494) | Liberty Garden *(or Desert Resort / Relic Castle if Phenomena table is populated)* | Tall Grass / Phenomena | `5%` (Grass) / `10%` (Liberty Spot) / `1%` (Desert & Castle Spot) |
-| **Zorua** | Event Illusion (#570) | Lostlorn Forest; Pinwheel Forest | Tall Grass / Phenomena | `5%` Grass & `5%` Spot (Lostlorn) · `4%` Spot (Pinwheel) |
-| **Zoroark** | Event Illusion (#571) | Lostlorn Forest | Dark Grass / Phenomena | `5%` (Dark Grass) · `4%` (Phenomena) |
-| **Keldeo** | Mythical (#647) | Moor of Icirrus | Surfing / Rippling Water | `4%` (Surf) · `4%` (Rippling Water) |
-| **Meloetta** | Mythical (#648) | Village Bridge | Phenomena (Rustling Grass) | `1%` |
-| **Genesect** | Mythical (#649) | P2 Laboratory | Phenomena (Rustling Grass) | `1%` |
-| **Reshiram** | Box Legendary (#643) | Dragonspiral Tower | Phenomena (Rustling Grass) | `4%` |
-| **Zekrom** | Box Legendary (#644) | Dragonspiral Tower | Phenomena (Rustling Grass) | `4%` |
-| **Tornadus** | Force of Nature (#641) | Route 10 | Phenomena (Rustling Grass) | `4%` |
-| **Thundurus** | Force of Nature (#642) | Route 10 | Phenomena (Rustling Grass) | `4%` |
+| **Snivy** | Black & White | **Route 12**; **Abundant Shrine** | Tall Grass · Dark Grass | `5%` (Grass) · `5%` (Dark Grass) |
+| **Tepig** | Black & White | **Route 15**; **Challenger's Cave** | Tall Grass / Cave Floor · Dark Grass / Dust Cloud | `5%` (Grass/Floor) · `5%` (Dark Grass/Dust Cloud) |
+| **Oshawott** | Black & White | **Route 13**; **Undella Bay** | Tall Grass / Dark Grass · Surfing / Rippling Water | `5%` (Grass/Dark) · `5%` (Surf/Rippling) |
+| **Reshiram** | Pokémon White | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
+| **Zekrom** | Pokémon Black | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
 
 ---
 
 ### Complete Location-by-Location Encounter Table
 
-Every area modified by `sdk/pokebw_catch_em_all.c` is listed below in Unova progression order:
+Every wild area modified by [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_all.c) is listed below in Unova progression order:
 
-| Unova Location | Pokémon | Habitat | Chance | Notes / Category |
+| Unova Location | Pokémon | Habitat | Chance | Unlock / Notes |
 | --- | --- | --- | --- | --- |
-| **Route 1** | **Snivy** | Tall Grass | `5%` | Unova Grass Starter |
-| **Route 1** | **Pidgey** | Tall Grass | `4%` | Classic Kanto Bird |
-| **Route 1** | **Eevee** | Dark Grass | `5%` | Classic Evolution Hub |
-| **Route 1** | **Bulbasaur** | Phenomena *(Rustling Grass)* | `10%` | Kanto Starter |
-| **Route 1** | **Charmander** | Phenomena *(Rustling Grass)* | `10%` | Kanto Starter |
-| **Route 1** | **Squirtle** | Phenomena *(Rustling Grass)* | `5%` | Kanto Starter |
-| **Route 2** | **Tepig** | Tall Grass | `5%` | Unova Fire Starter |
-| **Route 2** | **Pikachu** | Tall Grass | `5%` | Kanto Classic |
-| **Route 2** | **Growlithe** | Tall Grass | `4%` | Kanto Classic |
-| **Route 2** | **Vulpix** | Tall Grass | `4%` | Kanto Classic |
-| **Route 3** | **Oshawott** | Tall Grass | `5%` | Unova Water Starter |
-| **Route 3** | **Shinx** | Tall Grass | `4%` | Sinnoh Favorite |
-| **Route 3** | **Riolu** | Dark Grass | `5%` | Sinnoh Favorite |
-| **Route 3** | **Chikorita** | Phenomena *(Rustling Grass)* | `10%` | Johto Starter |
-| **Route 3** | **Cyndaquil** | Phenomena *(Rustling Grass)* | `10%` | Johto Starter |
-| **Route 3** | **Totodile** | Phenomena *(Rustling Grass)* | `5%` | Johto Starter |
-| **Wellspring Cave** | **Zubat** | Cave Floor | `5%` | Classic Cave |
-| **Wellspring Cave** | **Geodude** | Cave Floor | `5%` | Classic Cave *(Trade Evo ready)* |
-| **Wellspring Cave** | **Aron** | Cave Floor | `4%` | Hoenn Favorite |
-| **Wellspring Cave** | **Gible** | Phenomena *(Dust Cloud)* | `10%` | Sinnoh Pseudo-Legendary |
-| **Dreamyard** | **Pansage** | Tall Grass | `10%` | Elemental Monkey Trio |
-| **Dreamyard** | **Pansear** | Tall Grass | `10%` | Elemental Monkey Trio |
-| **Dreamyard** | **Panpour** | Tall Grass | `5%` | Elemental Monkey Trio |
-| **Dreamyard** | **Abra** | Tall Grass | `5%` | Classic Kanto *(Trade Evo ready)* |
-| **Dreamyard** | **Ralts** | Tall Grass | `4%` | Hoenn Favorite |
-| **Dreamyard** | **Eevee** | Tall Grass | `4%` | Classic Evolution Hub |
-| **Pinwheel Forest** *(Outside & Inside)* | **Cottonee** | Tall Grass | `10%` | Black Version Exclusive |
-| **Pinwheel Forest** *(Outside & Inside)* | **Petilil** | Tall Grass | `10%` | White Version Exclusive |
-| **Pinwheel Forest** *(Outside & Inside)* | **Sawk** | Tall Grass | `5%` | Black/White Exclusive Swap |
-| **Pinwheel Forest** *(Outside & Inside)* | **Throh** | Tall Grass | `5%` | Black/White Exclusive Swap |
-| **Pinwheel Forest** *(Outside & Inside)* | **Scyther** | Tall Grass | `4%` | Classic Johto Evo *(Trade Evo ready)* |
-| **Pinwheel Forest** *(Outside & Inside)* | **Shroomish** | Tall Grass | `4%` | Hoenn Favorite |
-| **Pinwheel Forest** *(Outside & Inside)* | **Heracross** | Dark Grass | `5%` | Johto Favorite |
-| **Pinwheel Forest** *(Outside & Inside)* | **Treecko** | Phenomena *(Rustling Grass)* | `10%` | Hoenn Starter |
-| **Pinwheel Forest** *(Outside & Inside)* | **Torchic** | Phenomena *(Rustling Grass)* | `10%` | Hoenn Starter |
-| **Pinwheel Forest** *(Outside & Inside)* | **Mudkip** | Phenomena *(Rustling Grass)* | `5%` | Hoenn Starter |
-| **Pinwheel Forest** *(Outside & Inside)* | **Zorua** | Phenomena *(Rustling Grass)* | `4%` | Built-in Unova Event |
-| **Desert Resort** | **Trapinch** | Sand | `5%` | Hoenn Favorite |
-| **Desert Resort** | **Gligar** | Sand | `5%` | Sinnoh Evo Line |
-| **Desert Resort** | **Larvitar** | Sand | `4%` | Johto Pseudo-Legendary |
-| **Desert Resort** | **Tirtouga** | Sand | `4%` | Unova Cover Fossil |
-| **Desert Resort** | **Archen** | Sand | `1%` | Unova Plume Fossil |
-| **Desert Resort** | **Victini** | Phenomena *(if populated)* | `1%` | Mythical Backup Slot |
-| **Relic Castle** | **Tirtouga** | Floor | `5%` | Unova Cover Fossil |
-| **Relic Castle** | **Archen** | Floor | `5%` | Unova Plume Fossil |
-| **Relic Castle** | **Larvitar** | Floor | `4%` | Johto Pseudo-Legendary |
-| **Relic Castle** | **Victini** | Phenomena *(if populated)* | `1%` | Mythical Backup Slot |
-| **Route 5 & Route 16** | **Gothita** | Tall Grass | `10%` | Black Version Exclusive |
-| **Route 5 & Route 16** | **Solosis** | Tall Grass | `10%` | White Version Exclusive |
-| **Route 5 & Route 16** | **Electabuzz** | Tall Grass | `5%` | Classic *(Trade Evo ready)* |
-| **Route 5 & Route 16** | **Magmar** | Tall Grass | `4%` | Classic *(Trade Evo ready)* |
-| **Route 5 & Route 16** | **Snorlax** | Dark Grass | `5%` | Kanto Favorite |
-| **Route 5 & Route 16** | **Turtwig** | Phenomena *(Rustling Grass)* | `10%` | Sinnoh Starter |
-| **Route 5 & Route 16** | **Chimchar** | Phenomena *(Rustling Grass)* | `10%` | Sinnoh Starter |
-| **Route 5 & Route 16** | **Piplup** | Phenomena *(Rustling Grass)* | `5%` | Sinnoh Starter |
-| **Lostlorn Forest** | **Gothita** | Tall Grass | `10%` | Black Version Exclusive |
-| **Lostlorn Forest** | **Solosis** | Tall Grass | `10%` | White Version Exclusive |
-| **Lostlorn Forest** | **Zorua** | Tall Grass | `5%` | Built-in Unova Event |
-| **Lostlorn Forest** | **Zoroark** | Dark Grass | `5%` | Built-in Unova Event |
-| **Lostlorn Forest** | **Zorua** | Phenomena *(Rustling Grass)* | `5%` | Built-in Unova Event |
-| **Lostlorn Forest** | **Zoroark** | Phenomena *(Rustling Grass)* | `4%` | Built-in Unova Event |
-| **Chargestone Cave** | **Magnemite** | Cave Floor | `5%` | Classic Electric/Steel |
-| **Chargestone Cave** | **Elekid** | Cave Floor | `5%` | Johto Baby |
-| **Chargestone Cave** | **Beldum** | Cave Floor | `4%` | Hoenn Pseudo-Legendary |
-| **Chargestone Cave** | **Rotom** | Phenomena *(Dust Cloud)* | `10%` | Sinnoh Form-Changer |
-| **Celestial Tower** | **Gastly** | Tower Floor | `5%` | Kanto Ghost *(Trade Evo ready)* |
-| **Celestial Tower** | **Duskull** | Tower Floor | `5%` | Hoenn Ghost *(Trade Evo ready)* |
-| **Celestial Tower** | **Misdreavus** | Tower Floor | `4%` | Johto Ghost |
-| **Celestial Tower** | **Spiritomb** | Tower Floor | `4%` | Sinnoh Rare Ghost/Dark |
-| **Moor of Icirrus** | **Keldeo** | Surfing | `4%` | Unova Mythical |
-| **Moor of Icirrus** | **Keldeo** | Rippling Water | `4%` | Unova Mythical |
-| **Twist Mountain** | **Swinub** | Cave Floor | `5%` | Johto Ice/Ground |
-| **Twist Mountain** | **Sneasel** | Cave Floor | `5%` | Johto Dark/Ice |
-| **Twist Mountain** | **Snorunt** | Cave Floor | `4%` | Hoenn Ice |
-| **Twist Mountain** | **Rhyhorn** | Cave Floor | `4%` | Kanto *(Trade Evo ready)* |
-| **Dragonspiral Tower** | **Dratini** | Floor / Grass | `5%` | Kanto Pseudo-Legendary |
-| **Dragonspiral Tower** | **Bagon** | Floor / Grass | `5%` | Hoenn Pseudo-Legendary |
-| **Dragonspiral Tower** | **Gible** | Floor / Grass | `4%` | Sinnoh Pseudo-Legendary |
-| **Dragonspiral Tower** | **Reshiram** | Phenomena *(Rustling Grass)* | `4%` | Pokémon Black Cover Legendary |
-| **Dragonspiral Tower** | **Zekrom** | Phenomena *(Rustling Grass)* | `4%` | Pokémon White Cover Legendary |
-| **Route 9** | **Gothorita** | Tall Grass | `10%` | Black Version Exclusive |
-| **Route 9** | **Duosion** | Tall Grass | `10%` | White Version Exclusive |
-| **Route 10** | **Vullaby** | Tall Grass | `10%` | Black Version Exclusive |
-| **Route 10** | **Rufflet** | Tall Grass | `10%` | White Version Exclusive |
-| **Route 10** | **Tornadus** | Phenomena *(Rustling Grass)* | `4%` | Black Roaming Legendary |
-| **Route 10** | **Thundurus** | Phenomena *(Rustling Grass)* | `4%` | White Roaming Legendary |
-| **Route 11** | **Vullaby** | Tall Grass | `10%` | Black Version Exclusive |
-| **Route 11** | **Rufflet** | Tall Grass | `10%` | White Version Exclusive |
-| **Village Bridge** | **Mandibuzz** | Tall Grass | `10%` | Black Version Exclusive |
-| **Village Bridge** | **Braviary** | Tall Grass | `10%` | White Version Exclusive |
-| **Village Bridge** | **Meloetta** | Phenomena *(Rustling Grass)* | `1%` | Unova Mythical |
-| **Route 14 & Abundant Shrine** | **Misdreavus** | Tall Grass | `10%` | White Version Exclusive |
-| **Route 14 & Abundant Shrine** | **Murkrow** | Tall Grass | `10%` | Black Version Exclusive |
-| **Route 14 & Abundant Shrine** | **Houndour** | Tall Grass | `5%` | Black Version Exclusive |
-| **Route 14 & Abundant Shrine** | **Poochyena** | Tall Grass | `5%` | White Version Exclusive |
-| **Route 14 & Abundant Shrine** | **Vulpix** | Tall Grass | `4%` | Kanto Classic |
-| **Route 14 & Abundant Shrine** | **Growlithe** | Tall Grass | `4%` | Kanto Classic |
-| **Liberty Garden** | **Victini** | Tall Grass *(if populated)* | `5%` | Unova Mythical |
-| **Liberty Garden** | **Victini** | Phenomena *(if populated)* | `10%` | Unova Mythical |
-| **P2 Laboratory** | **Genesect** | Phenomena *(Rustling Grass)* | `1%` | Unova Mythical |
-| **Undella Bay / Route 17 / Route 18** | **Lapras** | Surfing | `5%` | Kanto Rare Water/Ice |
-| **Undella Bay / Route 17 / Route 18** | **Staryu** | Surfing | `4%` | Kanto Classic |
-| **Undella Bay / Route 17 / Route 18** | **Feebas** | Rippling Water | `5%` | Hoenn Rare *(Trade Evo ready)* |
-| **Undella Bay / Route 17 / Route 18** | **Magikarp** | Fishing | `15%` | Kanto Classic |
-| **Undella Bay / Route 17 / Route 18** | **Horsea** | Rippling Fishing | `15%` | Classic *(Trade Evo ready)* |
-| **Victory Road** | **Metang** | Cave Floor | `5%` | Hoenn Pseudo-Legendary Evo |
-| **Victory Road** | **Pupitar** | Cave Floor | `5%` | Johto Pseudo-Legendary Evo |
-| **Victory Road** | **Gabite** | Cave Floor | `4%` | Sinnoh Pseudo-Legendary Evo |
-| **Victory Road** | **Shelgon** | Cave Floor | `4%` | Hoenn Pseudo-Legendary Evo |
-| **Giant Chasm** | **Dragonair** | Tall Grass / Cave | `5%` | Kanto Pseudo-Legendary Evo |
-| **Giant Chasm** | **Metang** | Tall Grass / Cave | `5%` | Hoenn Pseudo-Legendary Evo |
-| **Giant Chasm** | **Lucario** | Tall Grass / Cave | `4%` | Sinnoh Evolution |
-| **Giant Chasm** | **Pupitar** | Dark Grass | `5%` | Johto Pseudo-Legendary Evo |
+| **Pinwheel Forest** *(Outside & Inside)* | **Cottonee** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Pinwheel Forest** *(Outside & Inside)* | **Petilil** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Pinwheel Forest** *(Outside & Inside)* | **Sawk** | Tall Grass | `5%` | Anytime (Black Common) |
+| **Pinwheel Forest** *(Outside & Inside)* | **Throh** | Tall Grass | `5%` | Anytime (White Common) |
+| **Relic Castle** | **Tirtouga** | Floor | `5%` | Anytime (Unova Cover Fossil) |
+| **Relic Castle** | **Archen** | Floor | `5%` | Anytime (Unova Plume Fossil) |
+| **Route 5 & Route 16** | **Gothita** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Route 5 & Route 16** | **Solosis** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Lostlorn Forest** | **Gothita** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Lostlorn Forest** | **Solosis** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Lostlorn Forest** | **Cottonee** | Tall Grass | `5%` | Anytime (Black Exclusive) |
+| **Lostlorn Forest** | **Petilil** | Tall Grass | `5%` | Anytime (White Exclusive) |
+| **Route 9** | **Gothorita** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Route 9** | **Duosion** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Route 10** | **Vullaby** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Route 10** | **Rufflet** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Route 10** | **Sawk** | Tall Grass | `5%` | Anytime (Black Common) |
+| **Route 10** | **Throh** | Tall Grass | `5%` | Anytime (White Common) |
+| **Route 11** | **Vullaby** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Route 11** | **Rufflet** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Village Bridge** | **Mandibuzz** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Village Bridge** | **Braviary** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Route 18** | **Sawk** | Tall Grass | `10%` | Anytime (Black Common) |
+| **Route 18** | **Throh** | Tall Grass | `10%` | Anytime (White Common) |
+| **Route 12** | **Snivy** | Tall Grass | `5%` | Post–Elite Four |
+| **Route 12** | **Snivy** | Dark Grass | `5%` | Post–Elite Four |
+| **Abundant Shrine** | **Cottonee** | Tall Grass | `10%` | Anytime (Black Exclusive) |
+| **Abundant Shrine** | **Petilil** | Tall Grass | `10%` | Anytime (White Exclusive) |
+| **Abundant Shrine** | **Snivy** | Tall Grass | `5%` | Post–Elite Four |
+| **Abundant Shrine** | **Snivy** | Dark Grass | `5%` | Post–Elite Four |
+| **Route 15** | **Sawk** | Tall Grass | `10%` | Anytime (Black Common) |
+| **Route 15** | **Throh** | Tall Grass | `10%` | Anytime (White Common) |
+| **Route 15** | **Tepig** | Tall Grass | `5%` | Post–Elite Four |
+| **Route 15** | **Tepig** | Dark Grass | `5%` | Post–Elite Four |
+| **Challenger's Cave** | **Tepig** | Cave Floor | `5%` | Post–Elite Four |
+| **Challenger's Cave** | **Tepig** | Dust Cloud | `5%` | Post–Elite Four |
+| **Route 13** | **Oshawott** | Tall Grass | `5%` | Post–Elite Four |
+| **Route 13** | **Oshawott** | Dark Grass | `5%` | Post–Elite Four |
+| **Undella Bay** | **Oshawott** | Surfing | `5%` | Post–Elite Four |
+| **Undella Bay** | **Oshawott** | Rippling Water | `5%` | Post–Elite Four |
+| **Dragonspiral Tower** *(Exterior)* | **Reshiram / Zekrom** | Phenomena *(Rustling Grass)* | `4%+4%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
+| **Dragonspiral Tower** *(Exterior)* | **Reshiram / Zekrom** | Dark Grass | `1%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
+| **Dragonspiral Tower** *(Interior)* | **Reshiram / Zekrom** | Tower Floor | `1%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
 
 ---
 

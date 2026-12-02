@@ -159,6 +159,7 @@ typedef struct {
     uint16_t            pad_bag;
     char                box_names[POKEBW_GEAR_MAX_BOXES][20];
     PokebwGearDaycare   daycare;
+    uint32_t            event_status_mask;
 } PokebwGearSnapshot;
 
 #ifdef __cplusplus

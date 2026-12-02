@@ -86,6 +86,12 @@ unsigned host_hm_request_poll(unsigned long long now_ms);
 void host_hm_request_set_result(int status);
 int  host_hm_last_status(void);
 
+/* Native Unova Events & Wonder Cards (host -> wasm). */
+void host_event_request_submit(int event_id, unsigned long long now_ms);
+unsigned host_event_request_poll(unsigned long long now_ms);
+void host_event_request_set_result(int event_id, int status);
+const char *host_event_status(void);
+
 /* Phase 4.6: One-shot PC Box / Bag Auto-Sort request (host -> wasm). */
 void host_sort_request_submit(int kind, int mode, int target, unsigned long long now_ms);
 unsigned host_sort_request_poll(unsigned long long now_ms);

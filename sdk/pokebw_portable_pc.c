@@ -18,6 +18,7 @@
 
 #include "pokebw_area_map.h"
 #include "pokebw_dex_lookup.h"
+#include "pokebw_events.h"
 #include "pokebw_follower.h"
 #include "pokebw_gear.h"
 #include "pokebw_hm_shortcut.h"
@@ -312,6 +313,7 @@ void *__wrap_ov021_FIELD_EVENT_CHECK_RunGrid(void *gameSystem, void *fieldMapArg
         return ev;
     }
     pokebw_gear_on_field_tick(gameSystem, fieldMapArg);
+    pokebw_events_on_field_tick(gameSystem, fieldMapArg);
     pokebw_sorter_on_field_tick(gameSystem, fieldMapArg);
     pokebw_dex_lookup_on_field_tick(gameSystem, fieldMapArg);
     pokebw_area_map_on_field_tick(gameSystem, fieldMapArg);
@@ -339,6 +341,7 @@ void *__wrap_ov021_FIELD_EVENT_CHECK_RunRail(void *gameSystem, void *fieldMapArg
         return ev;
     }
     pokebw_gear_on_field_tick(gameSystem, fieldMapArg);
+    pokebw_events_on_field_tick(gameSystem, fieldMapArg);
     pokebw_sorter_on_field_tick(gameSystem, fieldMapArg);
     pokebw_dex_lookup_on_field_tick(gameSystem, fieldMapArg);
     pokebw_area_map_on_field_tick(gameSystem, fieldMapArg);

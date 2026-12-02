@@ -150,6 +150,18 @@ void w2c_eidos_hm_request_result(struct w2c_eidos *e, u32 status)
     host_hm_request_set_result((int)status);
 }
 
+u32 w2c_eidos_event_request_poll(struct w2c_eidos *e)
+{
+    (void)e;
+    return (u32)host_event_request_poll((unsigned long long)SDL_GetTicks());
+}
+
+void w2c_eidos_event_request_result(struct w2c_eidos *e, u32 event_id, u32 status)
+{
+    (void)e;
+    host_event_request_set_result((int)event_id, (int)status);
+}
+
 u32 w2c_eidos_sort_request_poll(struct w2c_eidos *e)
 {
     (void)e;

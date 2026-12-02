@@ -179,6 +179,10 @@ extern uint32_t ov021_FIELD_PLAYER_CheckMoveBusy(void *player) POKEBW_PP_WEAK;
 extern uint16_t ov010_FLDMMDL_GetObjCode(void *mmdl) POKEBW_PP_WEAK;
 extern void     ov010_FLDMMDL_ChangeObjCode(void *mmdl, uint32_t objCode) POKEBW_PP_WEAK;
 extern void     ov010_FLDMMDL_SysWaitBlActResLoad(void *sys) POKEBW_PP_WEAK;
+extern void    *ov010_FLDMMDL_SysGetBlActCont(void *sys) POKEBW_PP_WEAK;
+extern int      ov010_FLDMMDL_CheckSameObjCodeOther(void *mmdl, uint32_t objCode) POKEBW_PP_WEAK;
+extern int      ov021_FLDMMDL_BLACT_FindRes(void *cont, uint32_t code, uint16_t *slotIndex, uint16_t *flags) POKEBW_PP_WEAK;
+extern void     ov021_FLDMMDL_BLACT_DeleteRes(void *cont, uint16_t code) POKEBW_PP_WEAK;
 
 extern void *STRBUF_Create(uint32_t capacity, uint32_t heapId) POKEBW_PP_WEAK;
 extern void  STRBUF_Delete(void *strbuf) POKEBW_PP_WEAK;
@@ -207,30 +211,37 @@ static void wr16_le(uint8_t *p, uint16_t v)
 
 static int parse_btx_tex_size(const uint8_t *btx, uint32_t n, uint8_t *out_tex_size)
 {
-    uint32_t blk_off, nblk, i, tex_off = 0u, info_off, num_tex, rec_off;
+    uint32_t tex_off = 0u, tex0_avail, td_off, td_avail, ofs_entries;
     uint16_t params;
-    uint8_t s_code, t_code;
+    uint32_t s_code, t_code;
 
-    if (btx == NULL || n < 0x14u + 0x3Cu) {
+    if (btx == NULL || n < 0x54u) {
         return 0;
     }
     if (memcmp(btx, "TEX0", 4) == 0) {
         tex_off = 0u;
     } else if (memcmp(btx, "BTX0", 4) == 0) {
-        uint16_t hdr_size = rd16_le(btx + 0x0Cu);
-        nblk = rd16_le(btx + 0x0Eu);
-        if (hdr_size < 0x10u || nblk == 0u) {
-            return 0;
-        }
-        for (i = 0u; i < nblk && hdr_size + (i + 1u) * 4u <= n; i++) {
-            blk_off = rd32_le(btx + hdr_size + i * 4u);
-            if (blk_off + 4u <= n && memcmp(btx + blk_off, "TEX0", 4) == 0) {
-                tex_off = blk_off;
-                break;
+        uint32_t sec_off = rd32_le(btx + 0x10u);
+        if (sec_off >= 0x10u && sec_off + 0x3Cu <= n &&
+            memcmp(btx + sec_off, "TEX0", 4) == 0) {
+            tex_off = sec_off;
+        } else {
+            uint16_t hdr_size = rd16_le(btx + 0x0Cu);
+            uint32_t nblk = rd16_le(btx + 0x0Eu);
+            uint32_t i;
+            if (hdr_size < 0x10u || nblk == 0u) {
+                return 0;
             }
-        }
-        if (tex_off == 0u) {
-            return 0;
+            for (i = 0u; i < nblk && hdr_size + (i + 1u) * 4u <= n; i++) {
+                uint32_t blk_off = rd32_le(btx + hdr_size + i * 4u);
+                if (blk_off + 4u <= n && memcmp(btx + blk_off, "TEX0", 4) == 0) {
+                    tex_off = blk_off;
+                    break;
+                }
+            }
+            if (tex_off == 0u) {
+                return 0;
+            }
         }
     } else {
         return 0;
@@ -239,18 +250,22 @@ static int parse_btx_tex_size(const uint8_t *btx, uint32_t n, uint8_t *out_tex_s
     if (tex_off + 0x3Cu > n) {
         return 0;
     }
-    info_off = tex_off + 0x3Cu;
-    if (info_off + 12u > n) {
+    tex0_avail = n - tex_off;
+    td_off = rd16_le(btx + tex_off + 0x0Eu);
+    if (td_off < 0x3Cu || td_off + 24u > tex0_avail) {
         return 0;
     }
-    num_tex = btx[info_off + 1u];
-    rec_off = info_off + 12u + num_tex * 4u;
-    if (num_tex == 0u || rec_off + 8u > n) {
+    td_avail = tex0_avail - td_off;
+    ofs_entries = rd16_le(btx + tex_off + td_off + 6u);
+    if (ofs_entries < 8u || ofs_entries + 8u > td_avail) {
         return 0;
     }
-    params = rd16_le(btx + rec_off + 2u);
-    s_code = (uint8_t)((params >> 4) & 7u);
-    t_code = (uint8_t)((params >> 7) & 7u);
+    params = rd16_le(btx + tex_off + td_off + ofs_entries + 6u);
+    s_code = (params >> 4) & 7u;
+    t_code = (params >> 7) & 7u;
+    if ((8u << s_code) < 32u || (8u << t_code) < 32u) {
+        return 0;
+    }
     *out_tex_size = (uint8_t)(s_code * 8u + t_code);
     return 1;
 }
@@ -399,45 +414,76 @@ static int load_pack_from_dir_or_file(const char *path, struct PokebwPackSet *se
     return set->loaded ? 0 : -1;
 }
 
+static uint32_t count_loaded_slots(const struct PokebwPackSet *set)
+{
+    uint32_t i, cnt = 0u;
+    for (i = 0u; i < POKEBW_PP_SLOT_COUNT; i++) {
+        if (set->slots[i].data != NULL && set->slots[i].size > 0u) {
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+static int try_load_bundled_path(const char *path)
+{
+    if (path != NULL && path[0] != '\0' && load_bwpp_file(path, &g_bundled) == 0) {
+        fprintf(stderr, "eidos: player_pack: loaded %s (%u slots)\n",
+                path, (unsigned)count_loaded_slots(&g_bundled));
+        return 1;
+    }
+    return 0;
+}
+
 static void find_and_load_bundled_bwpp(void)
 {
     const char *env = getenv("BW_PLAYER_SPRITE_PACK");
+    const char *save_dir = bw_save_dir();
+    const char *root = bw_data_root();
     char cand[1024];
+    char p[1152];
 
-    if (env != NULL && env[0] != '\0' && load_bwpp_file(env, &g_bundled) == 0) {
+    if (try_load_bundled_path(env)) {
         return;
     }
 #if defined(__wasm__)
     if (bw_host_os_path(BW_HOST_PATH_APP_HOME, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
-        char p[1100];
         snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
-        if (load_bwpp_file(p, &g_bundled) == 0) {
+        if (try_load_bundled_path(p)) {
             return;
         }
     }
+#endif
+    if (save_dir != NULL && save_dir[0] != '\0') {
+        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", save_dir);
+        if (try_load_bundled_path(p)) {
+            return;
+        }
+    }
+#if defined(__wasm__)
     if (bw_host_os_path(BW_HOST_PATH_SAVE_DIR, cand, sizeof(cand)) == 0 && cand[0] != '\0') {
-        char p[1100];
         snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", cand);
-        if (load_bwpp_file(p, &g_bundled) == 0) {
+        if (try_load_bundled_path(p)) {
             return;
         }
     }
 #endif
     (void)cand;
-    {
-        const char *root = bw_data_root();
-        if (root != NULL && root[0] != '\0') {
-            char p[1100];
-            snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", root);
-            if (load_bwpp_file(p, &g_bundled) == 0) {
-                return;
-            }
-            snprintf(p, sizeof(p), "%s/../pokebw_player_sprites.bwpp", root);
-            if (load_bwpp_file(p, &g_bundled) == 0) {
-                return;
-            }
+    if (root != NULL && root[0] != '\0') {
+        snprintf(p, sizeof(p), "%s/pokebw_player_sprites.bwpp", root);
+        if (try_load_bundled_path(p)) {
+            return;
+        }
+        snprintf(p, sizeof(p), "%s/../pokebw_player_sprites.bwpp", root);
+        if (try_load_bundled_path(p)) {
+            return;
+        }
+        snprintf(p, sizeof(p), "%s/../../pokebw_player_sprites.bwpp", root);
+        if (try_load_bundled_path(p)) {
+            return;
         }
     }
+    fprintf(stderr, "eidos: player_pack: bundled pokebw_player_sprites.bwpp not found\n");
 }
 
 static void backup_arc_member(const char *arc_path, uint32_t member, struct PokebwVfsBackup *out)
@@ -506,6 +552,7 @@ static const struct PokebwPackSlot *pick_ow_slot_for_objcode(
 
     switch (objCode) {
     case 1u: /* Male Walk / Run */
+    case 4u: /* Female Walk / Run (uses Custom Boy when pack_mode > 0) */
         if (pack_mode > 0) {
             s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_WALK);
         }
@@ -530,8 +577,18 @@ static const struct PokebwPackSlot *pick_ow_slot_for_objcode(
         }
         break;
     case 5u: /* Female Cycle / Skateboard */
-        if (skate_mode) {
-            if (pack_mode >= 2 && g_user.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
+        if (pack_mode > 0 && skate_mode) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_SKATEBOARD);
+            if (s == NULL && g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
+                s = &g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE];
+            }
+            if (s == NULL) {
+                s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BIKE);
+            }
+        } else if (pack_mode > 0) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_BIKE);
+        } else if (skate_mode) {
+            if (g_user.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
                 s = &g_user.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE];
             } else if (g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE].data != NULL) {
                 s = &g_bundled.slots[POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE];
@@ -579,8 +636,8 @@ static void apply_vfs_member(
 
 static void apply_non_ow_vfs(int pack_mode, int skate_mode)
 {
-    static const uint16_t k_player_codes[10] = {
-        1u, 2u, 3u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Eu, 0xA0u, 0x9Cu
+    static const uint16_t k_player_codes[11] = {
+        1u, 2u, 3u, 4u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Eu, 0xA0u, 0x9Cu
     };
     const struct PokebwPackSlot *icon_ncgr = NULL;
     const struct PokebwPackSlot *icon_nclr = NULL;
@@ -785,8 +842,44 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
             if (mmdl != NULL) {
                 uint16_t cur = ov010_FLDMMDL_GetObjCode(mmdl);
                 uint16_t tmp = (cur == 1u) ? 4u : 1u;
+                void *cont = (mmdlSys != NULL && ov010_FLDMMDL_SysGetBlActCont != NULL)
+                                 ? ov010_FLDMMDL_SysGetBlActCont(mmdlSys)
+                                 : NULL;
+
                 ov010_FLDMMDL_ChangeObjCode(mmdl, tmp);
+                if (cont != NULL &&
+                    ov021_FLDMMDL_BLACT_FindRes != NULL &&
+                    ov021_FLDMMDL_BLACT_DeleteRes != NULL) {
+                    const uint16_t k_evict_codes[6] = { cur, 1u, 2u, 3u, 4u, 5u };
+                    size_t ei;
+                    for (ei = 0u; ei < sizeof(k_evict_codes) / sizeof(k_evict_codes[0]); ei++) {
+                        uint16_t code = k_evict_codes[ei];
+                        uint16_t slot = 0xFFFFu, flags = 0u;
+                        if (code == tmp) {
+                            continue;
+                        }
+                        if (ov010_FLDMMDL_CheckSameObjCodeOther != NULL &&
+                            ov010_FLDMMDL_CheckSameObjCodeOther(mmdl, code) != 0) {
+                            continue;
+                        }
+                        if (ov021_FLDMMDL_BLACT_FindRes(cont, code, &slot, &flags) != 0 &&
+                            slot != 0xFFFFu) {
+                            ov021_FLDMMDL_BLACT_DeleteRes(cont, code);
+                        }
+                    }
+                }
                 ov010_FLDMMDL_ChangeObjCode(mmdl, cur);
+                if (cont != NULL && tmp != cur &&
+                    ov021_FLDMMDL_BLACT_FindRes != NULL &&
+                    ov021_FLDMMDL_BLACT_DeleteRes != NULL &&
+                    (ov010_FLDMMDL_CheckSameObjCodeOther == NULL ||
+                     ov010_FLDMMDL_CheckSameObjCodeOther(mmdl, tmp) == 0)) {
+                    uint16_t tslot = 0xFFFFu, tflags = 0u;
+                    if (ov021_FLDMMDL_BLACT_FindRes(cont, tmp, &tslot, &tflags) != 0 &&
+                        tslot != 0xFFFFu) {
+                        ov021_FLDMMDL_BLACT_DeleteRes(cont, tmp);
+                    }
+                }
                 if (mmdlSys != NULL && ov010_FLDMMDL_SysWaitBlActResLoad != NULL) {
                     ov010_FLDMMDL_SysWaitBlActResLoad(mmdlSys);
                 }

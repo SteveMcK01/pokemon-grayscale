@@ -55,6 +55,7 @@ w2c_game g_game;
 struct w2c_wasi__snapshot__preview1 g_wasi;
 struct w2c_eidos g_eidos;
 struct w2c_env g_env;
+static char g_mobile_home[1024] = "";
 
 /* clock(): the process's processor time, which WASI does not have; the
  * module only times its own work with it. */
@@ -304,7 +305,13 @@ u32 w2c_eidos_os_path(struct w2c_eidos *e, u32 kind, u32 out, u32 n)
 
     (void)e;
     switch (kind) {
-    case 0:  rc = bw_os_app_home(buf, sizeof buf); break;
+    case 0:
+        rc = bw_os_app_home(buf, sizeof buf);
+        if (rc != 0 && g_mobile_home[0] != '\0') {
+            snprintf(buf, sizeof buf, "%s", g_mobile_home);
+            rc = 0;
+        }
+        break;
     case 1:  rc = bw_os_exe_dir(buf, sizeof buf); break;
     case 2:  rc = bw_plat_default_save_dir(buf, sizeof buf); break;
     default: rc = -1; break;
@@ -516,6 +523,13 @@ static char **mobile_args(int *argc)
 
     if (pref == NULL) {
         pref = "./";
+    }
+    snprintf(g_mobile_home, sizeof g_mobile_home, "%s", pref);
+    {
+        size_t hl = strlen(g_mobile_home);
+        while (hl > 1 && g_mobile_home[hl - 1] == '/') {
+            g_mobile_home[--hl] = '\0';
+        }
     }
     snprintf(stderr_path, sizeof stderr_path, "%sstderr.txt", pref);
     if (getenv("EIDOS_MOBILE_CONSOLE") == NULL) {

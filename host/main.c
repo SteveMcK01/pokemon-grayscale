@@ -43,6 +43,7 @@
 
 #include "crash_handler.h"
 #include "host.h"
+#include "imgui_overlay.h"
 #include "picker.h"
 #include "plat_save.h"
 #include "pokebw_settings.h"

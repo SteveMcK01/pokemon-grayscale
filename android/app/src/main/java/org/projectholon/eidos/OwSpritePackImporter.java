@@ -1101,18 +1101,23 @@ public final class OwSpritePackImporter {
             return out;
         }
         if (w == h && (w % 4) == 0) {
-            // 4x4 RPGM / Essentials / PokeMMO: rows Down(0), Left(1), Right(2), Up(3); cols 0,1
+            // 4x4 RPGM / Essentials / PokeMMO: rows Down(0), Left(1), Right(2), Up(3)
             int cw = w / 4;
             int ch = h / 4;
-            int[][] coords = {
-                {0, 3}, {1, 3},
-                {0, 0}, {1, 0},
-                {0, 1}, {1, 1},
-                {0, 2}, {1, 2}
+            int[] uIdx = pickTwoFrames(pixels, w, cw, ch, 4, 4, null, new int[] {12, 13, 14, 15});
+            int[] dIdx = pickTwoFrames(pixels, w, cw, ch, 4, 4, null, new int[] {0, 1, 2, 3});
+            int[] lIdx = pickTwoFrames(pixels, w, cw, ch, 4, 4, null, new int[] {4, 5, 6, 7});
+            int[] rIdx = pickTwoFrames(pixels, w, cw, ch, 4, 4, null, new int[] {8, 9, 10, 11});
+            int[] order = {
+                uIdx[0], uIdx[1],
+                dIdx[0], dIdx[1],
+                lIdx[0], lIdx[1],
+                rIdx[0], rIdx[1]
             };
             List<Frame> out = new ArrayList<>(8);
-            for (int[] c : coords) {
-                out.add(cropCell(pixels, w, c[0], c[1], cw, ch, false));
+            for (int idx : order) {
+                int[] xy = resolveCellXY(null, idx, 4, 4);
+                out.add(cropCell(pixels, w, xy[0], xy[1], cw, ch, false));
             }
             return out;
         }
@@ -1206,20 +1211,40 @@ public final class OwSpritePackImporter {
         if (candidates.length == 1) {
             return new int[] { f0, f0 };
         }
-        int f1 = candidates[1];
-        if (!cellsEqual(sheet, sheetW, cw, ch, cols, rows, cellMap, f0, f1)) {
-            return new int[] { f0, f1 };
+        if (candidates.length == 2) {
+            return new int[] { f0, candidates[1] };
         }
-        for (int i = 2; i < candidates.length; i++) {
-            int alt = candidates[i];
-            if (!cellsEqual(sheet, sheetW, cw, ch, cols, rows, cellMap, f0, alt)) {
-                return new int[] { f0, alt };
+        // Evaluate poseDiff (shift-invariant) + rawDiff so PokeMMO [PoseA, PoseA_bob, PoseB, PoseB_bob]
+        // picks actual striding leg frames rather than a 1px-shifted duplicate.
+        int n = candidates.length;
+        int[] poseDiffs = new int[n];
+        int[] rawDiffs = new int[n];
+        int maxPose = 0;
+        for (int i = 1; i < n; i++) {
+            int[] d = measureCellDiffs(sheet, sheetW, cw, ch, cols, rows, cellMap, f0, candidates[i]);
+            poseDiffs[i] = d[0];
+            rawDiffs[i] = d[1];
+            if (d[0] > maxPose) {
+                maxPose = d[0];
             }
         }
-        return new int[] { f0, f1 };
+        int poseThresh = (maxPose * 9) / 10;
+        int bestIdx = candidates[1];
+        int bestPose = -1;
+        int bestRaw = -1;
+        for (int i = 1; i < n; i++) {
+            if (poseDiffs[i] >= poseThresh) {
+                if (rawDiffs[i] > bestRaw || (rawDiffs[i] == bestRaw && poseDiffs[i] > bestPose)) {
+                    bestRaw = rawDiffs[i];
+                    bestPose = poseDiffs[i];
+                    bestIdx = candidates[i];
+                }
+            }
+        }
+        return new int[] { f0, bestIdx };
     }
 
-    private static boolean cellsEqual(
+    private static int[] measureCellDiffs(
         int[] sheet, int sheetW, int cw, int ch, int cols, int rows, Map<Integer, int[]> cellMap, int idxA, int idxB
     ) {
         int[] a = resolveCellXY(cellMap, idxA, cols, rows);
@@ -1228,10 +1253,13 @@ public final class OwSpritePackImporter {
         int ay = a[1] * ch;
         int bx = b[0] * cw;
         int by = b[1] * ch;
-        for (int y = 0; y < ch; y++) {
+        int step = (cw > 32 || ch > 32) ? 2 : 1;
+
+        int rawDiff = 0;
+        for (int y = 0; y < ch; y += step) {
             int ra = (ay + y) * sheetW + ax;
             int rb = (by + y) * sheetW + bx;
-            for (int x = 0; x < cw; x++) {
+            for (int x = 0; x < cw; x += step) {
                 int pa = sheet[ra + x];
                 int pb = sheet[rb + x];
                 int aa = (pa >>> 24) & 0xFF;
@@ -1240,11 +1268,54 @@ public final class OwSpritePackImporter {
                     continue;
                 }
                 if (pa != pb) {
-                    return false;
+                    rawDiff++;
                 }
             }
         }
-        return true;
+
+        int bestPose = rawDiff;
+        if (bestPose == 0) {
+            return new int[] { 0, 0 };
+        }
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                int d = 0;
+                for (int y = 0; y < ch; y += step) {
+                    int ny = y + dy;
+                    int ra = (ay + y) * sheetW + ax;
+                    int rb = (ny >= 0 && ny < ch) ? ((by + ny) * sheetW + bx) : -1;
+                    for (int x = 0; x < cw; x += step) {
+                        int pa = sheet[ra + x];
+                        int aa = (pa >>> 24) & 0xFF;
+                        int nx = x + dx;
+                        int pb = (rb >= 0 && nx >= 0 && nx < cw) ? sheet[rb + nx] : 0;
+                        int ab = (pb >>> 24) & 0xFF;
+                        if (aa < 128 && ab < 128) {
+                            continue;
+                        }
+                        if (pa != pb) {
+                            d++;
+                            if (d >= bestPose) {
+                                break;
+                            }
+                        }
+                    }
+                    if (d >= bestPose) {
+                        break;
+                    }
+                }
+                if (d < bestPose) {
+                    bestPose = d;
+                    if (bestPose == 0) {
+                        return new int[] { 0, rawDiff };
+                    }
+                }
+            }
+        }
+        return new int[] { bestPose, rawDiff };
     }
 
     private static Frame cropCell(

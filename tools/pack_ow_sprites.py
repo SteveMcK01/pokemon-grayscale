@@ -448,6 +448,73 @@ def _crop_cell(
     return out
 
 
+def _measure_4x4_diffs(
+    pixels: List[Tuple[int, int, int, int]], w: int, cw: int, ch: int, row: int, c0: int, c1: int
+) -> Tuple[int, int]:
+    """Return (pose_diff, raw_diff) between 4x4 cells (c0, row) and (c1, row)."""
+    step = 2 if (cw > 32 or ch > 32) else 1
+    x0, y0 = c0 * cw, row * ch
+    x1, y1 = c1 * cw, row * ch
+
+    raw_diff = 0
+    for y in range(0, ch, step):
+        r0 = (y0 + y) * w + x0
+        r1 = (y1 + y) * w + x1
+        for x in range(0, cw, step):
+            pa = pixels[r0 + x]
+            pb = pixels[r1 + x]
+            if pa[3] < 128 and pb[3] < 128:
+                continue
+            if pa != pb:
+                raw_diff += 1
+
+    best_pose = raw_diff
+    if best_pose == 0:
+        return 0, 0
+
+    for dy in (-2, -1, 0, 1, 2):
+        for dx in (-1, 0, 1):
+            if dx == 0 and dy == 0:
+                continue
+            d = 0
+            for y in range(0, ch, step):
+                ny = y + dy
+                r0 = (y0 + y) * w + x0
+                r1 = (y1 + ny) * w + x1 if (0 <= ny < ch) else -1
+                for x in range(0, cw, step):
+                    pa = pixels[r0 + x]
+                    nx = x + dx
+                    pb = pixels[r1 + nx] if (r1 >= 0 and 0 <= nx < cw) else (0, 0, 0, 0)
+                    if pa[3] < 128 and pb[3] < 128:
+                        continue
+                    if pa != pb:
+                        d += 1
+                        if d >= best_pose:
+                            break
+                if d >= best_pose:
+                    break
+            if d < best_pose:
+                best_pose = d
+                if best_pose == 0:
+                    return 0, raw_diff
+    return best_pose, raw_diff
+
+
+def _pick_two_4x4(
+    pixels: List[Tuple[int, int, int, int]], w: int, cw: int, ch: int, row: int
+) -> Tuple[int, int]:
+    """Select (stand_col, step_col) from a 4x4 direction row avoiding shift-duplicate bobs."""
+    metrics = [(c, *_measure_4x4_diffs(pixels, w, cw, ch, row, 0, c)) for c in (1, 2, 3)]
+    max_pose = max(p for _, p, _ in metrics)
+    pose_thresh = (max_pose * 9) // 10
+    best_c, best_pose, best_raw = 1, -1, -1
+    for c, pose_d, raw_d in metrics:
+        if pose_d >= pose_thresh:
+            if raw_d > best_raw or (raw_d == best_raw and pose_d > best_pose):
+                best_c, best_pose, best_raw = c, pose_d, raw_d
+    return 0, best_c
+
+
 def extract_8_frames(
     w: int, h: int, pixels: List[Tuple[int, int, int, int]], layout: str
 ) -> Tuple[int, int, List[Tuple[int, int, int, int]]]:
@@ -471,9 +538,12 @@ def extract_8_frames(
         cw, ch = w, h // 8
         frames = [_crop_cell(pixels, w, h, 0, i, cw, ch) for i in range(8)]
     elif layout == "4x4":
-        # RPGM / PokeMMO / TooManyLuigis: rows Down(0), Left(1), Right(2), Up(3); cols 0,1 = stand, step
+        # RPGM / PokeMMO / TooManyLuigis: rows Down(0), Left(1), Right(2), Up(3)
         cw, ch = w // 4, h // 4
-        coords = [(0, 3), (1, 3), (0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]
+        coords = []
+        for row in (3, 0, 1, 2):
+            c0, c1 = _pick_two_4x4(pixels, w, cw, ch, row)
+            coords.extend([(c0, row), (c1, row)])
         frames = [_crop_cell(pixels, w, h, cx, cy, cw, ch) for cx, cy in coords]
     elif layout == "4x2":
         cw, ch = w // 2, h // 4

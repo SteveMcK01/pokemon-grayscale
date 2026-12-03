@@ -11,6 +11,10 @@
 #include <stdbool.h>
 #include <SDL3/SDL.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #if defined(__ANDROID__)
 
 void host_touch_on_event(const SDL_Event *ev);
@@ -20,6 +24,8 @@ void host_touch_apply_keys(bool *keys, int numkeys);
 void host_touch_get_insets(int out5[5]);
 void host_touch_render(SDL_Window *window);
 void host_touch_gl_reset(void);
+void host_touch_set_battle(int in_battle);
+void host_touch_sync_visible(int visible);
 
 #else
 
@@ -41,7 +47,13 @@ static inline void host_touch_get_insets(int out5[5])
 }
 static inline void host_touch_render(SDL_Window *window) { (void)window; }
 static inline void host_touch_gl_reset(void) {}
+static inline void host_touch_set_battle(int in_battle) { (void)in_battle; }
+static inline void host_touch_sync_visible(int visible) { (void)visible; }
 
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif /* EIDOS_HOST_TOUCH_CONTROLS_H */

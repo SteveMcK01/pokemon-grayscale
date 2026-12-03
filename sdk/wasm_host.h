@@ -96,6 +96,7 @@ BW_WASM_IMPORT(dex_icons_push) void bw_host_dex_icons_push(const void *data, uns
 BW_WASM_IMPORT(map_request_poll) unsigned bw_host_map_request_poll(void);
 BW_WASM_IMPORT(map_push) void bw_host_map_push(const void *data, unsigned size);
 BW_WASM_IMPORT(touch_insets) void bw_host_touch_insets(int *out5);
+BW_WASM_IMPORT(battle_state) void bw_host_battle_state(int in_battle);
 BW_WASM_IMPORT(player_pack_path) int bw_host_player_pack_path(char *out, unsigned n);
 BW_WASM_IMPORT(ow_pack_path) int bw_host_ow_pack_path(char *out, unsigned n);
 BW_WASM_IMPORT(ui_font_push) void bw_host_ui_font_push(const void *data, unsigned size);

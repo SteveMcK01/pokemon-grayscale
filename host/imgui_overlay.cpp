@@ -11,6 +11,7 @@
 #include "pokebw_events.h"
 #include "pokebw_settings.h"
 #include "pokebw_settings_ids.h"
+#include "touch_controls.h"
 
 #include <GLES3/gl3.h>
 #include <SDL3/SDL.h>
@@ -4684,7 +4685,13 @@ void draw_settings_controls_tab(PokebwSettings *cfg)
     } else {
         ImGui::Spacing();
     }
-    setting_checkbox("Show On-Screen Controls", nullptr, &cfg->touch_visible);
+    {
+        int prev_touch_vis = cfg->touch_visible;
+        setting_checkbox("Show On-Screen Controls", nullptr, &cfg->touch_visible);
+        if (cfg->touch_visible != prev_touch_vis) {
+            host_touch_sync_visible(cfg->touch_visible);
+        }
+    }
     if (ImGui::SliderInt("Opacity (%)", &cfg->touch_opacity, 15, 100)) {
         host_settings_save();
     }
@@ -4713,6 +4720,7 @@ void draw_settings_controls_tab(PokebwSettings *cfg)
             ? eidos_button_ex("Reset Controls", ImVec2(0, 0), 0xFFBD29u, false, true, false, et)
             : ImGui::Button("Reset Controls")) {
         host_settings_reset_controls();
+        host_touch_sync_visible(cfg->touch_visible);
     }
 }
 

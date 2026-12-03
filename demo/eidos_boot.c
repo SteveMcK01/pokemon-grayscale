@@ -243,6 +243,9 @@ static int parse_shots(const char *list)
 #include "input.h"
 #include "os.h"
 #include "overlay.h"
+#if defined(__wasm__)
+#include "wasm_host.h"
+#endif
 
 #if EIDOS_BOOT_SDL
 #include "font.h"
@@ -2639,6 +2642,17 @@ static void boot_frame(void *user)
      * ARM7's XY halfword written, the touch panel's automatic samples. */
     t_step = eidos_prof_begin();
     g_render_ns = 0;
+#if defined(__wasm__)
+    {
+        static int last_battle_state = -1;
+        int in_battle = bw_overlay_is_loaded(93) ? 1 : 0;
+
+        if (in_battle != last_battle_state) {
+            last_battle_state = in_battle;
+            bw_host_battle_state(in_battle);
+        }
+    }
+#endif
     bw_input_frame();
     if (g_trace_on) {
         g3d_hw_trace(eidos_frame_count(&run->loop) + 1u == g_trace_frame);

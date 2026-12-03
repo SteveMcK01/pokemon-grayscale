@@ -186,6 +186,12 @@ void w2c_eidos_touch_insets(struct w2c_eidos *e, u32 out_ptr)
     }
 }
 
+void w2c_eidos_battle_state(struct w2c_eidos *e, u32 in_battle)
+{
+    (void)e;
+    host_touch_set_battle((int)in_battle);
+}
+
 /* The heap's lock (sdk/wasm_heap.c): one recursive mutex for the module's
  * malloc, from the module's threads and the host's alike.  malloc is the
  * only code that grows the memory, so the lock also keeps a worker's copy

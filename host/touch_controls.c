@@ -90,6 +90,8 @@ static int g_hw_mouse_active = 0;
 static int g_stylus_release_frames = 0;
 static float g_stylus_last_nx = -1.0f;
 static float g_stylus_last_ny = -1.0f;
+static int g_in_battle = 0;
+static int g_battle_touch_visible = 0;
 
 static float g_win_w = 1080.0f;
 static float g_win_h = 1920.0f;
@@ -299,13 +301,21 @@ static int point_hits_vpad(const TouchLayout *L, float x, float y)
     return 0;
 }
 
+static int effective_touch_visible(void)
+{
+    if (g_in_battle) {
+        return g_battle_touch_visible != 0;
+    }
+    return host_settings_get()->touch_visible != 0;
+}
+
 static void recompute_pad_mask(void)
 {
     TouchLayout L;
     unsigned mask = 0;
     int i;
 
-    if (!host_settings_get()->touch_visible || host_imgui_is_open()) {
+    if (!effective_touch_visible() || host_imgui_is_open()) {
         g_pad_mask = 0;
         return;
     }
@@ -407,10 +417,14 @@ void host_touch_on_event(const SDL_Event *ev)
             g_fingers[slot].role = FINGER_ROLE_PIP;
             g_last_down_claimed = 1;
         } else if (hit_rect(&L.toggle_btn, x, y, 12.0f)) {
-            PokebwSettings *cfg = host_settings_get();
             g_fingers[slot].role = FINGER_ROLE_TOGGLE;
-            cfg->touch_visible = !cfg->touch_visible;
-            host_settings_save();
+            if (g_in_battle) {
+                g_battle_touch_visible = !g_battle_touch_visible;
+            } else {
+                PokebwSettings *cfg = host_settings_get();
+                cfg->touch_visible = !cfg->touch_visible;
+                host_settings_save();
+            }
             g_last_down_claimed = 1;
         } else if (hit_rect(&L.pip_btn, x, y, 12.0f)) {
             PokebwSettings *cfg = host_settings_get();
@@ -428,7 +442,7 @@ void host_touch_on_event(const SDL_Event *ev)
             g_fingers[slot].role = FINGER_ROLE_FF;
             cfg->fast_forward = !cfg->fast_forward;
             g_last_down_claimed = 1;
-        } else if (host_settings_get()->touch_visible && point_hits_vpad(&L, x, y)) {
+        } else if (effective_touch_visible() && point_hits_vpad(&L, x, y)) {
             g_fingers[slot].role = FINGER_ROLE_VPAD;
             g_last_down_claimed = 1;
         } else {
@@ -497,7 +511,7 @@ int host_touch_should_swallow_event(const SDL_Event *ev)
             hit_rect(&L.toggle_btn, ev->button.x, ev->button.y, 12.0f) ||
             hit_rect(&L.pip_btn, ev->button.x, ev->button.y, 12.0f) ||
             hit_rect(&L.ff_btn, ev->button.x, ev->button.y, 12.0f) ||
-            (host_settings_get()->touch_visible && point_hits_vpad(&L, ev->button.x, ev->button.y))) {
+            (effective_touch_visible() && point_hits_vpad(&L, ev->button.x, ev->button.y))) {
             return 1;
         }
     } else if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP && ev->button.which == SDL_TOUCH_MOUSEID) {
@@ -588,7 +602,7 @@ void host_touch_get_insets(int out5[5])
         out5[4] = (int)ceilf((L.wh - row_top) * sy_pix);
     }
 
-    if (!host_settings_get()->touch_visible) {
+    if (!effective_touch_visible()) {
         out5[3] = out5[4];
         return;
     }
@@ -611,11 +625,41 @@ void host_touch_get_insets(int out5[5])
     }
 }
 
+void host_touch_set_battle(int in_battle)
+{
+    int next = in_battle ? 1 : 0;
+    int i;
+
+    if (next == g_in_battle) {
+        return;
+    }
+    g_in_battle = next;
+    if (g_in_battle) {
+        g_battle_touch_visible = 0;
+    }
+    /* Release any held virtual-pad fingers cleanly so no button sticks across
+     * battle entry/exit and lifting them still swallows the finger-up event. */
+    for (i = 0; i < MAX_FINGERS; i++) {
+        if (g_fingers[i].active && g_fingers[i].role == FINGER_ROLE_VPAD) {
+            g_fingers[i].role = FINGER_ROLE_TOGGLE;
+        }
+    }
+    recompute_pad_mask();
+}
+
+void host_touch_sync_visible(int visible)
+{
+    if (g_in_battle) {
+        g_battle_touch_visible = visible ? 1 : 0;
+        recompute_pad_mask();
+    }
+}
+
 void host_touch_apply_keys(bool *keys, int numkeys)
 {
     unsigned m = g_pad_mask;
 
-    if (keys == NULL || m == 0 || host_imgui_is_open() || !host_settings_get()->touch_visible) {
+    if (keys == NULL || m == 0 || host_imgui_is_open() || !effective_touch_visible()) {
         return;
     }
     if ((m & VPAD_UP)     && SDL_SCANCODE_UP        < numkeys) keys[SDL_SCANCODE_UP] = true;
@@ -1220,6 +1264,7 @@ static void draw_icon_menu_bars(float cx, float cy, float h, float t,
 static void build_geometry(const TouchLayout *L)
 {
     const PokebwSettings *cfg = host_settings_get();
+    int touch_vis = effective_touch_visible();
     float thick = fmaxf(2.0f, L->ww < L->wh ? L->ww * 0.0028f : L->wh * 0.0028f);
     unsigned m = g_pad_mask;
     float op = (float)cfg->touch_opacity / 100.0f;
@@ -1233,8 +1278,8 @@ static void build_geometry(const TouchLayout *L)
 
     /* Always draw the bottom-center PAD, PIP, FF, and MENU/DEX pills */
     {
-        float fa = cfg->touch_visible ? 0.30f : 0.18f;
-        float ba = cfg->touch_visible ? 0.65f : 0.45f;
+        float fa = touch_vis ? 0.30f : 0.18f;
+        float ba = touch_vis ? 0.65f : 0.45f;
         const PokebwGearSnapshot *gear = host_gear_get();
         int pip_open = (cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
         int egg_alert = (gear != NULL && gear->valid != 0u && gear->daycare.egg_ready != 0u);
@@ -1243,22 +1288,22 @@ static void build_geometry(const TouchLayout *L)
         if (pokedex) {
             /* PAD pill: matte charcoal hardware key with crimson bezel & power LED + gamepad icon */
             push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.90f,
-                      0.11f, 0.15f, 0.18f, cfg->touch_visible ? 0.56f : 0.32f,
-                      cfg->touch_visible ? 0.84f : 0.48f, 0.14f, 0.18f, cfg->touch_visible ? 0.82f : 0.52f);
+                      0.11f, 0.15f, 0.18f, touch_vis ? 0.56f : 0.32f,
+                      touch_vis ? 0.84f : 0.48f, 0.14f, 0.18f, touch_vis ? 0.82f : 0.52f);
             {
                 float led_r = L->toggle_btn.hh * 0.23f;
                 float pad_ix = L->toggle_btn.cx;
                 if (L->toggle_btn.hw >= L->toggle_btn.hh * 1.45f) {
                     push_status_led(L->toggle_btn.cx - L->toggle_btn.hw * 0.54f, L->toggle_btn.cy, led_r,
-                                    cfg->touch_visible ? 0.24f : 0.76f,
-                                    cfg->touch_visible ? 0.90f : 0.18f,
-                                    cfg->touch_visible ? 0.44f : 0.22f,
-                                    cfg->touch_visible ? 0.95f : 0.70f);
+                                    touch_vis ? 0.24f : 0.76f,
+                                    touch_vis ? 0.90f : 0.18f,
+                                    touch_vis ? 0.44f : 0.22f,
+                                    touch_vis ? 0.95f : 0.70f);
                     pad_ix = L->toggle_btn.cx + led_r * 0.70f;
                 }
-                draw_icon_gamepad(cfg->touch_visible == 0, pad_ix, L->toggle_btn.cy,
+                draw_icon_gamepad(touch_vis == 0, pad_ix, L->toggle_btn.cy,
                                   pill_icon_size(&L->toggle_btn), thick * 0.88f,
-                                  0.94f, 0.96f, 0.98f, cfg->touch_visible ? 0.92f : 0.65f);
+                                  0.94f, 0.96f, 0.98f, touch_vis ? 0.92f : 0.65f);
             }
 
             /* PIP pill: charcoal hardware key with LCD-active LED + PiP window glyph */
@@ -1317,9 +1362,9 @@ static void build_geometry(const TouchLayout *L)
         } else {
             push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.85f,
                       0.10f, 0.12f, 0.16f, fa, 0.78f, 0.84f, 0.94f, ba);
-            draw_icon_gamepad(cfg->touch_visible == 0, L->toggle_btn.cx, L->toggle_btn.cy,
+            draw_icon_gamepad(touch_vis == 0, L->toggle_btn.cx, L->toggle_btn.cy,
                               pill_icon_size(&L->toggle_btn), thick * 0.88f,
-                              0.92f, 0.95f, 1.0f, cfg->touch_visible ? 0.85f : 0.55f);
+                              0.92f, 0.95f, 1.0f, touch_vis ? 0.85f : 0.55f);
 
             push_pill(&L->pip_btn, L->pip_btn.hh * 0.72f, thick * 0.85f,
                       egg_alert ? 0.62f : (pip_open ? 0.20f : 0.10f),
@@ -1352,7 +1397,7 @@ static void build_geometry(const TouchLayout *L)
         }
     }
 
-    if (!cfg->touch_visible || menu_open) {
+    if (!touch_vis || menu_open) {
         return;
     }
 

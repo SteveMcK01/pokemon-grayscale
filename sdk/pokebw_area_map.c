@@ -1,13 +1,13 @@
 /*
- * sdk/pokebw_area_map.c -- Phase 4.9: Gear Overhead Area Item Map.
+ * sdk/pokebw_area_map.c -- Phase 4.9 / Cartography Overhead Area Item Map.
  *
- * Samples a 64x64 top-down terrain map centered on the player from ov021's
- * FieldG3dMapper / MapAttr (with terrain cache reuse across nearby steps),
- * collects all overworld Item Balls (eventId 7000..7999), Hidden Dowsing
- * Machine items (bgEvent type 2 + HiddenItemTable daily-respawn check), and
- * zone warps/exits (grid and rail maps), decodes the item ID & quantity from
- * archive 0x39 field scripts, checks live pickup flags, and pushes the
- * compact snapshot to the ImGui Gear tab via bw_host_map_push().
+ * Samples a 64x64 top-down terrain + quantized elevation map centered on the
+ * player from ov021's FieldG3dMapper / MapAttr (with terrain cache reuse
+ * across nearby steps), collects all overworld Item Balls (7000..7999), Hidden
+ * Dowsing Machine items (bgEvent type 2 + HiddenItemTable daily check),
+ * labeled zone warps/exits (grid and rail maps), and live entities
+ * (Overworld Wilds, Following Pokémon, active/defeated Trainers, NPCs),
+ * pushing PokebwMapSnapshot to the native host via bw_host_map_push().
  *
  * Linked into eidos_boot only (CMakeLists.txt).
  */
@@ -18,8 +18,10 @@
 #include <string.h>
 
 #include "pokebw_area_map.h"
+#include "pokebw_follower.h"
 #include "pokebw_gear.h"
 #include "pokebw_map_state.h"
+#include "pokebw_wild.h"
 
 #if defined(__wasm__)
 #include "wasm_host.h"
@@ -31,14 +33,22 @@
 #define POKEBW_MAP_WEAK
 #endif
 
+typedef char pokebw_map_snap_size_check[
+    sizeof(PokebwMapSnapshot) == 9996u ? 1 : -1];
+
 #if defined(__wasm__)
 
-#define TILE_FX              0x10000
-#define BW_SCRIPT_ARC        0x39u
-#define BW_TEMP_HEAP         0x8015u
-#define MSG_ITEM_BANK        54
-#define MSG_PLACE_BANK       89
-#define HIDDEN_ITEM_FLAG_BASE 900u
+#define TILE_FX                 0x10000
+#define BW_SCRIPT_ARC           0x39u
+#define BW_TEMP_HEAP            0x8015u
+#define MSG_ITEM_BANK           54
+#define MSG_SPECIES_BANK        70
+#define MSG_PLACE_BANK          89
+#define HIDDEN_ITEM_FLAG_BASE   900u
+#define TRAINER_FLAG_BASE       1420u
+#define WILD_OBJ_ID_MIN         0x00F6u
+#define WILD_OBJ_ID_MAX         0x00FBu
+#define FOLLOWER_OBJ_ID         0x00FDu
 
 struct PokebwMapVecFx32 {
     int32_t x;
@@ -167,6 +177,14 @@ extern uint16_t ov010_SCRIPT_SYS_GetScriptFileId(
     uint32_t zoneId, uint32_t scriptId,
     uint16_t *outFileId, uint16_t *outTextBank, uint16_t *outTextMsgId) POKEBW_MAP_WEAK;
 extern int      ov010_SCRIPT_SYS_IsZoneScriptId(uint16_t scriptId) POKEBW_MAP_WEAK;
+extern int      ov010_FLDMMDL_SysSearchUseMmdl(const void *sys, void **out, uint32_t *iter) POKEBW_MAP_WEAK;
+extern void    *ov010_FLDMMDL_SysSearchPlayer(void *sys) POKEBW_MAP_WEAK;
+extern uint16_t ov010_FLDMMDL_GetObjId(void *mmdl) POKEBW_MAP_WEAK;
+extern uint32_t ov010_FLDMMDL_GetEventId(void *mmdl) POKEBW_MAP_WEAK;
+extern uint16_t ov010_FLDMMDL_GetDirDisp(void *mmdl) POKEBW_MAP_WEAK;
+extern int      ov010_FLDMMDL_GetParam(void *mmdl, int no) POKEBW_MAP_WEAK;
+extern void     ov010_FLDMMDL_GetPos(const void *mmdl, struct PokebwMapVecFx32 *out) POKEBW_MAP_WEAK;
+extern int      ov010_FLDMMDL_CheckStatusBitVanish(void *mmdl) POKEBW_MAP_WEAK;
 
 /* ov021 symbols */
 extern uint16_t ov021_FIELDMAP_GetZoneId(void *fieldMap) POKEBW_MAP_WEAK;
@@ -174,6 +192,7 @@ extern void    *ov021_FIELDMAP_GetFieldPlayer(void *fieldMap) POKEBW_MAP_WEAK;
 extern int      ov021_FIELDMAP_IsFieldPlayerCreated(void *fieldMap) POKEBW_MAP_WEAK;
 extern void    *ov021_FIELDMAP_GetG3dMapper(void *fieldMap) POKEBW_MAP_WEAK;
 extern void    *ov021_FIELDMAP_GetNogridMapper(void *fieldMap) POKEBW_MAP_WEAK;
+extern void    *ov021_FIELDMAP_GetMmdlSys(void *fieldMap) POKEBW_MAP_WEAK;
 extern void     ov021_FIELD_PLAYER_GetPos(void *player, struct PokebwMapVecFx32 *out) POKEBW_MAP_WEAK;
 extern uint16_t ov021_FIELD_PLAYER_GetDirDisp(void *player) POKEBW_MAP_WEAK;
 extern int      ov021_FIELD_G3D_MAPPER_QueryNearestHit(
@@ -185,6 +204,11 @@ extern int      ov021_MAP_ATTR_IsAnyDoubleGrass(uint16_t terrainId) POKEBW_MAP_W
 extern int      ov021_MAP_ATTR_IsAnySingleGrass(uint16_t terrainId) POKEBW_MAP_WEAK;
 extern int      ov021_MAP_ATTR_IsAnySand(uint16_t terrainId) POKEBW_MAP_WEAK;
 extern int      ov021_MAP_ATTR_IsSnowTile(uint16_t terrainId) POKEBW_MAP_WEAK;
+extern int      ov021_MAP_ATTR_IsIce(int terrainId) POKEBW_MAP_WEAK;
+extern int      ov021_MAP_ATTR_IsWaterfall(uint16_t terrainId) POKEBW_MAP_WEAK;
+extern int      ov021_MAP_ATTR_IsPuddle(int terrainId) POKEBW_MAP_WEAK;
+extern int      ov021_MAP_ATTR_IsMud(uint16_t terrainId) POKEBW_MAP_WEAK;
+extern int      ov021_MAP_ATTR_IsCounter(uint16_t terrainId) POKEBW_MAP_WEAK;
 extern int      ov021_MAP_ATTR_IsLedgeNorth(uint16_t terrainId) POKEBW_MAP_WEAK;
 extern int      ov021_MAP_ATTR_IsLedgeSouth(uint16_t terrainId) POKEBW_MAP_WEAK;
 extern int      ov021_MAP_ATTR_IsLedgeEast(uint16_t terrainId) POKEBW_MAP_WEAK;
@@ -195,6 +219,8 @@ extern void     ov021_FIELD_NOGRID_MAPPER_CalcZoneRailLocation(
     struct PokebwMapRailLoc *outLoc, uint16_t heapId) POKEBW_MAP_WEAK;
 extern void     ov021_FIELD_RAIL_GetLocationPos(
     void *railMan, struct PokebwMapRailLoc *loc, struct PokebwMapVecFx32 *outPos) POKEBW_MAP_WEAK;
+extern int      ov021_EVENT_TRAINER_EYE_GetSightType(void *mmdl) POKEBW_MAP_WEAK;
+extern int      ov021_EVENT_TRAINER_EYE_IsTrainerDefeated(void *fieldMap, void *mmdl) POKEBW_MAP_WEAK;
 
 /* Operand byte lengths for field script opcodes 0..608 (tools/assets/scripts.py). */
 static const uint8_t k_field_op_width[609] = {
@@ -212,10 +238,11 @@ static const uint8_t k_field_op_width[609] = {
 
 static PokebwMapSnapshot g_map_snap;
 static uint16_t g_cached_zone = 0xFFFFu;
-static int16_t g_cached_origin_x = 0;
-static int16_t g_cached_origin_z = 0;
-static int g_cached_valid = 0;
-static uint8_t g_cached_tiles[POKEBW_MAP_MAX_W * POKEBW_MAP_MAX_H];
+static int16_t  g_cached_origin_x = 0;
+static int16_t  g_cached_origin_z = 0;
+static int32_t  g_cached_ref_y = 0;
+static int      g_cached_valid = 0;
+static uint8_t  g_cached_tiles[POKEBW_MAP_MAX_W * POKEBW_MAP_MAX_H];
 
 static uint16_t rd16_le(const uint8_t *p)
 {
@@ -234,6 +261,64 @@ static uint32_t rd32_le(const uint8_t *p)
 static int fx_to_grid(int32_t v)
 {
     return (v >= 0) ? (v / TILE_FX) : -(((-v) + TILE_FX - 1) / TILE_FX);
+}
+
+static uint8_t fx_sub_tile(int32_t v, int32_t gx)
+{
+    int32_t frac = v - gx * TILE_FX;
+    if (frac < 0) frac = 0;
+    if (frac >= TILE_FX) frac = TILE_FX - 1;
+    return (uint8_t)(((uint32_t)frac >> 8) & 0xFFu);
+}
+
+static int ascii_contains_ci(const char *hay, const char *needle)
+{
+    size_t i, j, nlen;
+
+    if (hay == NULL || needle == NULL || needle[0] == '\0') {
+        return 0;
+    }
+    nlen = strlen(needle);
+    for (i = 0; hay[i] != '\0'; i++) {
+        for (j = 0; j < nlen; j++) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a == '\0') {
+                return 0;
+            }
+            if (a >= 'A' && a <= 'Z') a = (char)(a + ('a' - 'A'));
+            if (b >= 'A' && b <= 'Z') b = (char)(b + ('a' - 'A'));
+            if (a != b) {
+                break;
+            }
+        }
+        if (j == nlen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint8_t classify_warp_kind(const char *dest_name, uint8_t exit_type, uint8_t sx, uint8_t sz)
+{
+    if (ascii_contains_ci(dest_name, "Pokemon Center") ||
+        ascii_contains_ci(dest_name, "Center")) {
+        return POKEBW_WARP_CENTER;
+    }
+    if (ascii_contains_ci(dest_name, "Cave") ||
+        ascii_contains_ci(dest_name, "Tunnel") ||
+        ascii_contains_ci(dest_name, "Mountain") ||
+        ascii_contains_ci(dest_name, "Ruins") ||
+        ascii_contains_ci(dest_name, "Castle")) {
+        return POKEBW_WARP_CAVE;
+    }
+    if (exit_type == 1u || (sx <= 2u && sz <= 2u &&
+        !ascii_contains_ci(dest_name, "Route") &&
+        !ascii_contains_ci(dest_name, "City") &&
+        !ascii_contains_ci(dest_name, "Town"))) {
+        return POKEBW_WARP_DOOR;
+    }
+    return POKEBW_WARP_ROUTE;
 }
 
 static int resolve_rail_grid(
@@ -272,13 +357,16 @@ static uint8_t classify_tile(void *mapper, int16_t gx, int16_t gz, int32_t ref_y
     struct PokebwMapHit hit;
     uint32_t attr;
     uint16_t flags, terrain;
+    int32_t dy_half;
+    int elev4;
+    uint8_t tkind;
 
     if (mapper == NULL ||
         ov021_FIELD_G3D_MAPPER_QueryNearestHit == NULL ||
         ov021_MAP_ATTR_IsPresent == NULL ||
         ov021_MAP_ATTR_GetFlags == NULL ||
         ov021_MAP_ATTR_GetTerrainId == NULL) {
-        return POKEBW_TILE_VOID;
+        return POKEBW_TILE_PACK(POKEBW_TILE_VOID, 8u);
     }
 
     qpos.x = ((int32_t)gx * TILE_FX) + (TILE_FX / 2);
@@ -286,38 +374,56 @@ static uint8_t classify_tile(void *mapper, int16_t gx, int16_t gz, int32_t ref_y
     qpos.z = ((int32_t)gz * TILE_FX) + (TILE_FX / 2);
     memset(&hit, 0, sizeof(hit));
     if (ov021_FIELD_G3D_MAPPER_QueryNearestHit(mapper, &qpos, &hit) == 0) {
-        return POKEBW_TILE_VOID;
+        return POKEBW_TILE_PACK(POKEBW_TILE_VOID, 8u);
     }
     attr = (uint32_t)hit.attr;
     if (ov021_MAP_ATTR_IsPresent(attr) == 0) {
-        return POKEBW_TILE_VOID;
+        return POKEBW_TILE_PACK(POKEBW_TILE_VOID, 8u);
     }
     flags = ov021_MAP_ATTR_GetFlags(attr);
     terrain = ov021_MAP_ATTR_GetTerrainId(attr);
 
-    if ((flags & 2u) != 0u) {
-        return POKEBW_TILE_WATER;
+    dy_half = (hit.height - ref_y);
+    if (dy_half >= 0) {
+        elev4 = 8 + (int)((dy_half + (TILE_FX / 4)) / (TILE_FX / 2));
+    } else {
+        elev4 = 8 - (int)(((-dy_half) + (TILE_FX / 4)) / (TILE_FX / 2));
     }
-    if ((ov021_MAP_ATTR_IsLedgeNorth != NULL && ov021_MAP_ATTR_IsLedgeNorth(terrain)) ||
-        (ov021_MAP_ATTR_IsLedgeSouth != NULL && ov021_MAP_ATTR_IsLedgeSouth(terrain)) ||
-        (ov021_MAP_ATTR_IsLedgeEast != NULL && ov021_MAP_ATTR_IsLedgeEast(terrain)) ||
-        (ov021_MAP_ATTR_IsLedgeWest != NULL && ov021_MAP_ATTR_IsLedgeWest(terrain))) {
-        return POKEBW_TILE_LEDGE;
+    if (elev4 < 0) elev4 = 0;
+    if (elev4 > 15) elev4 = 15;
+
+    if (ov021_MAP_ATTR_IsWaterfall != NULL && ov021_MAP_ATTR_IsWaterfall(terrain)) {
+        tkind = POKEBW_TILE_WATERFALL;
+    } else if ((flags & 2u) != 0u) {
+        tkind = POKEBW_TILE_WATER;
+    } else if (ov021_MAP_ATTR_IsLedgeNorth != NULL && ov021_MAP_ATTR_IsLedgeNorth(terrain)) {
+        tkind = POKEBW_TILE_LEDGE_N;
+    } else if (ov021_MAP_ATTR_IsLedgeSouth != NULL && ov021_MAP_ATTR_IsLedgeSouth(terrain)) {
+        tkind = POKEBW_TILE_LEDGE_S;
+    } else if (ov021_MAP_ATTR_IsLedgeWest != NULL && ov021_MAP_ATTR_IsLedgeWest(terrain)) {
+        tkind = POKEBW_TILE_LEDGE_W;
+    } else if (ov021_MAP_ATTR_IsLedgeEast != NULL && ov021_MAP_ATTR_IsLedgeEast(terrain)) {
+        tkind = POKEBW_TILE_LEDGE_E;
+    } else if (ov021_MAP_ATTR_IsCounter != NULL && ov021_MAP_ATTR_IsCounter(terrain)) {
+        tkind = POKEBW_TILE_COUNTER;
+    } else if ((flags & 1u) != 0u) {
+        tkind = POKEBW_TILE_BLOCKED;
+    } else if (ov021_MAP_ATTR_IsAnyDoubleGrass != NULL && ov021_MAP_ATTR_IsAnyDoubleGrass(terrain)) {
+        tkind = POKEBW_TILE_DARK_GRASS;
+    } else if (ov021_MAP_ATTR_IsAnySingleGrass != NULL && ov021_MAP_ATTR_IsAnySingleGrass(terrain)) {
+        tkind = POKEBW_TILE_GRASS;
+    } else if (ov021_MAP_ATTR_IsPuddle != NULL && ov021_MAP_ATTR_IsPuddle((int)terrain)) {
+        tkind = POKEBW_TILE_PUDDLE;
+    } else if ((ov021_MAP_ATTR_IsAnySand != NULL && ov021_MAP_ATTR_IsAnySand(terrain)) ||
+               (ov021_MAP_ATTR_IsMud != NULL && ov021_MAP_ATTR_IsMud(terrain))) {
+        tkind = POKEBW_TILE_SAND;
+    } else if ((ov021_MAP_ATTR_IsSnowTile != NULL && ov021_MAP_ATTR_IsSnowTile(terrain)) ||
+               (ov021_MAP_ATTR_IsIce != NULL && ov021_MAP_ATTR_IsIce((int)terrain))) {
+        tkind = POKEBW_TILE_SNOW_ICE;
+    } else {
+        tkind = POKEBW_TILE_WALKABLE;
     }
-    if ((flags & 1u) != 0u) {
-        return POKEBW_TILE_BLOCKED;
-    }
-    if (ov021_MAP_ATTR_IsAnyDoubleGrass != NULL && ov021_MAP_ATTR_IsAnyDoubleGrass(terrain)) {
-        return POKEBW_TILE_DARK_GRASS;
-    }
-    if (ov021_MAP_ATTR_IsAnySingleGrass != NULL && ov021_MAP_ATTR_IsAnySingleGrass(terrain)) {
-        return POKEBW_TILE_GRASS;
-    }
-    if ((ov021_MAP_ATTR_IsAnySand != NULL && ov021_MAP_ATTR_IsAnySand(terrain)) ||
-        (ov021_MAP_ATTR_IsSnowTile != NULL && ov021_MAP_ATTR_IsSnowTile(terrain))) {
-        return POKEBW_TILE_SAND_SNOW;
-    }
-    return POKEBW_TILE_WALKABLE;
+    return POKEBW_TILE_PACK(tkind, (uint8_t)elev4);
 }
 
 static void refresh_terrain(void *mapper, uint16_t zone_id, int16_t player_gx, int16_t player_gz,
@@ -333,7 +439,9 @@ static void refresh_terrain(void *mapper, uint16_t zone_id, int16_t player_gx, i
         int cz = (int)g_cached_origin_z + (POKEBW_MAP_MAX_H / 2);
         int dist_x = (int)player_gx - cx;
         int dist_z = (int)player_gz - cz;
-        if (dist_x < -4 || dist_x > 4 || dist_z < -4 || dist_z > 4) {
+        int32_t dy = player_y - g_cached_ref_y;
+        if (dy < 0) dy = -dy;
+        if (dist_x < -4 || dist_x > 4 || dist_z < -4 || dist_z > 4 || dy >= (TILE_FX / 2)) {
             need_resample = 1;
         }
     }
@@ -342,6 +450,7 @@ static void refresh_terrain(void *mapper, uint16_t zone_id, int16_t player_gx, i
         g_cached_zone = zone_id;
         g_cached_origin_x = (int16_t)(player_gx - (POKEBW_MAP_MAX_W / 2));
         g_cached_origin_z = (int16_t)(player_gz - (POKEBW_MAP_MAX_H / 2));
+        g_cached_ref_y = player_y;
         g_cached_valid = 1;
         for (dz = 0; dz < POKEBW_MAP_MAX_H; dz++) {
             for (dx = 0; dx < POKEBW_MAP_MAX_W; dx++) {
@@ -453,7 +562,6 @@ static int decode_script_item(
             pc += 4u;
             continue;
         }
-        /* Known safe early opcodes we can skip past cleanly. */
         if (op < 160u && k_field_op_width[op] != 255u) {
             uint32_t w = k_field_op_width[op];
             if (pc + w > sc->size) {
@@ -461,10 +569,6 @@ static int decode_script_item(
             }
             pc += w;
             continue;
-        }
-        /* Common item/give common-script opcodes (call std / common). */
-        if (work0 != 0u) {
-            break;
         }
         break;
     }
@@ -521,6 +625,182 @@ static void add_item_entry(
         } else {
             if (g_map_snap.uncollected_hidden < 255u) {
                 g_map_snap.uncollected_hidden++;
+            }
+        }
+    }
+}
+
+static void add_entity_entry(
+    int16_t gx, int16_t gz, uint8_t sub_x, uint8_t sub_z,
+    uint8_t kind, uint8_t dir, uint8_t sight_range, uint8_t level,
+    uint16_t species, const char *label)
+{
+    PokebwMapEntity *ent;
+
+    if (g_map_snap.entity_count >= POKEBW_MAP_MAX_ENTITIES) {
+        return;
+    }
+    ent = &g_map_snap.entities[g_map_snap.entity_count++];
+    memset(ent, 0, sizeof(*ent));
+    ent->gx = gx;
+    ent->gz = gz;
+    ent->sub_x = sub_x;
+    ent->sub_z = sub_z;
+    ent->kind = kind;
+    ent->dir = dir & 3u;
+    ent->sight_range = sight_range;
+    ent->level = level;
+    ent->species = species;
+    if (label != NULL) {
+        snprintf(ent->label, sizeof(ent->label), "%s", label);
+    }
+
+    if (kind == POKEBW_ENT_TRAINER_ACTIVE) {
+        if (g_map_snap.active_trainers < 255u) {
+            g_map_snap.active_trainers++;
+        }
+    } else if (kind == POKEBW_ENT_WILD || kind == POKEBW_ENT_WILD_SHINY) {
+        if (g_map_snap.active_wilds < 255u) {
+            g_map_snap.active_wilds++;
+        }
+    }
+}
+
+static void collect_live_entities(void *fieldMap, void *evWork, int16_t p_gx, int16_t p_gz)
+{
+    int slot;
+
+    /* 1. Overworld Wild Pokémon (shiny first so shiny stars are never crowded out) */
+    for (int pass = 0; pass < 2; pass++) {
+        for (slot = 0; slot < POKEBW_WILD_MAP_MAX_SLOTS; slot++) {
+            int16_t gx = 0, gz = 0;
+            uint8_t sx = 0, sz = 0, lv = 1, shiny = 0, dir = 1;
+            uint16_t sp = 0;
+            char sp_name[20];
+            char lbl[24];
+
+            if (!pokebw_wild_get_map_slot(slot, &gx, &gz, &sx, &sz, &sp, &lv, &shiny, &dir)) {
+                continue;
+            }
+            if ((pass == 0) != (shiny != 0u)) {
+                continue;
+            }
+            if (!pokebw_gear_msg_line(MSG_SPECIES_BANK, (uint32_t)sp, sp_name, sizeof(sp_name))) {
+                snprintf(sp_name, sizeof(sp_name), "#%u", (unsigned)sp);
+            }
+            snprintf(lbl, sizeof(lbl), "%s%s Lv.%u",
+                     shiny ? "* " : "", sp_name, (unsigned)lv);
+            add_entity_entry(gx, gz, sx, sz,
+                             shiny ? POKEBW_ENT_WILD_SHINY : POKEBW_ENT_WILD,
+                             dir, 0u, lv, sp, lbl);
+        }
+    }
+
+    /* 2. Following Pokémon */
+    {
+        int16_t gx = 0, gz = 0;
+        uint8_t sx = 0, sz = 0, dir = 1;
+        uint16_t sp = 0;
+        if (pokebw_follower_get_map_pos(&gx, &gz, &sx, &sz, &sp, &dir)) {
+            char sp_name[20];
+            char lbl[24];
+            if (!pokebw_gear_msg_line(MSG_SPECIES_BANK, (uint32_t)sp, sp_name, sizeof(sp_name))) {
+                snprintf(sp_name, sizeof(sp_name), "Partner");
+            }
+            snprintf(lbl, sizeof(lbl), "%s (Follow)", sp_name);
+            add_entity_entry(gx, gz, sx, sz, POKEBW_ENT_FOLLOWER, dir, 0u, 0u, sp, lbl);
+        }
+    }
+
+    /* 3. Field Mmdls (Trainers & NPCs) */
+    if (ov021_FIELDMAP_GetMmdlSys != NULL &&
+        ov010_FLDMMDL_SysSearchUseMmdl != NULL &&
+        ov010_FLDMMDL_GetPos != NULL) {
+        void *sys = ov021_FIELDMAP_GetMmdlSys(fieldMap);
+        void *player_mmdl = (sys != NULL && ov010_FLDMMDL_SysSearchPlayer != NULL)
+                                ? ov010_FLDMMDL_SysSearchPlayer(sys)
+                                : NULL;
+        void *mmdl = NULL;
+        uint32_t iter = 0u;
+
+        /* Two passes: undefeated trainers first, then defeated/NPCs so trainers aren't dropped */
+        for (int pass = 0; pass < 2 && sys != NULL; pass++) {
+            iter = 0u;
+            mmdl = NULL;
+            while (ov010_FLDMMDL_SysSearchUseMmdl(sys, &mmdl, &iter) == 1 &&
+                   g_map_snap.entity_count < POKEBW_MAP_MAX_ENTITIES) {
+                struct PokebwMapVecFx32 mpos;
+                uint16_t obj_id, dir;
+                uint32_t ev_id;
+                int16_t gx, gz;
+                int dx, dz, is_trainer = 0, defeated = 0;
+                uint8_t sight = 0u;
+
+                if (mmdl == NULL || mmdl == player_mmdl) {
+                    continue;
+                }
+                if (ov010_FLDMMDL_CheckStatusBitVanish != NULL &&
+                    ov010_FLDMMDL_CheckStatusBitVanish(mmdl) != 0) {
+                    continue;
+                }
+                obj_id = (ov010_FLDMMDL_GetObjId != NULL) ? ov010_FLDMMDL_GetObjId(mmdl) : 0u;
+                if ((obj_id >= WILD_OBJ_ID_MIN && obj_id <= WILD_OBJ_ID_MAX) ||
+                    obj_id == FOLLOWER_OBJ_ID) {
+                    continue;
+                }
+                ev_id = (ov010_FLDMMDL_GetEventId != NULL) ? ov010_FLDMMDL_GetEventId(mmdl) : 0u;
+                if (ev_id >= 7000u && ev_id <= 7999u) {
+                    continue; /* Item Balls handled separately */
+                }
+
+                ov010_FLDMMDL_GetPos(mmdl, &mpos);
+                gx = (int16_t)fx_to_grid(mpos.x);
+                gz = (int16_t)fx_to_grid(mpos.z);
+                dx = (int)gx - (int)p_gx;
+                dz = (int)gz - (int)p_gz;
+                if (dx < -28 || dx > 28 || dz < -28 || dz > 28) {
+                    continue;
+                }
+
+                if (ov021_EVENT_TRAINER_EYE_GetSightType != NULL) {
+                    int st = ov021_EVENT_TRAINER_EYE_GetSightType(mmdl);
+                    if ((uint16_t)(st + 0xFFFF) <= 1) {
+                        is_trainer = 1;
+                    }
+                } else if (ev_id >= 3000u && ev_id <= 5999u) {
+                    is_trainer = 1;
+                }
+
+                if (is_trainer) {
+                    if (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated != NULL) {
+                        defeated = (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated(fieldMap, mmdl) != 0);
+                    } else if (evWork != NULL && ZONEDATA_CheckEventFlag != NULL && ev_id >= 3000u) {
+                        uint32_t tr_id = (ev_id < 5000u) ? (ev_id - 3000u) : (ev_id - 5000u);
+                        defeated = (ZONEDATA_CheckEventFlag(evWork, (int32_t)(tr_id + TRAINER_FLAG_BASE)) != 0u);
+                    }
+                }
+
+                if (pass == 0 && !(is_trainer && !defeated)) {
+                    continue;
+                }
+                if (pass == 1 && (is_trainer && !defeated)) {
+                    continue;
+                }
+
+                dir = (ov010_FLDMMDL_GetDirDisp != NULL) ? (ov010_FLDMMDL_GetDirDisp(mmdl) & 3u) : 1u;
+                if (is_trainer && !defeated && ov010_FLDMMDL_GetParam != NULL) {
+                    int p0 = ov010_FLDMMDL_GetParam(mmdl, 0);
+                    if (p0 <= 0) p0 = 4;
+                    if (p0 > 8) p0 = 8;
+                    sight = (uint8_t)p0;
+                }
+
+                add_entity_entry(
+                    gx, gz, fx_sub_tile(mpos.x, (int32_t)gx), fx_sub_tile(mpos.z, (int32_t)gz),
+                    is_trainer ? (defeated ? POKEBW_ENT_TRAINER_DEFEATED : POKEBW_ENT_TRAINER_ACTIVE)
+                               : POKEBW_ENT_NPC,
+                    (uint8_t)dir, sight, 0u, 0u,
+                    is_trainer ? (defeated ? "Trainer (Beaten)" : "Trainer") : "NPC");
             }
         }
     }
@@ -583,6 +863,8 @@ void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
     g_map_snap.zone_id = zone_id;
     g_map_snap.player_gx = p_gx;
     g_map_snap.player_gz = p_gz;
+    g_map_snap.player_sub_x = fx_sub_tile(ppos.x, (int32_t)p_gx);
+    g_map_snap.player_sub_z = fx_sub_tile(ppos.z, (int32_t)p_gz);
     g_map_snap.player_dir = (ov021_FIELD_PLAYER_GetDirDisp != NULL)
                                 ? (uint8_t)(ov021_FIELD_PLAYER_GetDirDisp(player) & 3u)
                                 : 1u;
@@ -703,13 +985,14 @@ void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
 
     script_cache_free(&sc);
 
-    /* 4. Zone warps/exits */
+    /* 4. Labeled zone warps/exits */
     if (eds->connects != NULL) {
         for (i = 0u; i < eds->connectCount && g_map_snap.warp_count < POKEBW_MAP_MAX_WARPS; i++) {
             const struct PokebwMapConnect *c = &eds->connects[i];
             PokebwMapWarp *w;
             int16_t gx = 0, gz = 0;
             uint8_t sx = 1u, sz = 1u;
+            uint16_t dest_place;
 
             if (c->zoneId == 0xFFFFu) {
                 continue;
@@ -730,13 +1013,23 @@ void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
                 }
             }
             w = &g_map_snap.warps[g_map_snap.warp_count++];
+            memset(w, 0, sizeof(*w));
             w->gx = gx;
             w->gz = gz;
             w->size_x = sx;
             w->size_z = sz;
             w->dest_zone = c->zoneId;
+            dest_place = (ZONEDATA_GetPlaceNameId != NULL) ? (uint16_t)ZONEDATA_GetPlaceNameId(c->zoneId) : 0u;
+            if (!pokebw_gear_msg_line(MSG_PLACE_BANK, (uint32_t)dest_place,
+                                      w->dest_name, (int)sizeof(w->dest_name))) {
+                snprintf(w->dest_name, sizeof(w->dest_name), "Zone %u", (unsigned)c->zoneId);
+            }
+            w->kind = classify_warp_kind(w->dest_name, c->exitType, sx, sz);
         }
     }
+
+    /* 5. Live Trainers, NPCs, Overworld Wilds, and Following Pokémon */
+    collect_live_entities(fieldMap, evWork, p_gx, p_gz);
 
     bw_host_map_push(&g_map_snap, (unsigned)sizeof(g_map_snap));
 }

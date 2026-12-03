@@ -200,6 +200,7 @@ extern void  ov010_FLDMMDL_SetMoveBitAttrEffectOff(void *mmdl, int flag) POKEBW_
 extern void  ov010_FLDMMDL_SetMoveBitShadowVanish(void *mmdl, int flag) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetMoveBit(void *mmdl, uint32_t bits) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_ClearMoveBit(void *mmdl, uint32_t bits) POKEBW_FOL_WEAK;
+extern void  ov010_FLDMMDL_GetPos(const void *mmdl, struct PokebwVecFx32 *out) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetPos(void *mmdl, const struct PokebwVecFx32 *pos) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetDrawOffset(void *mmdl, const struct PokebwVecFx32 *offset) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetDirAll(void *mmdl, uint16_t dir) POKEBW_FOL_WEAK;
@@ -977,6 +978,31 @@ void pokebw_follower_on_a_press(void *gameSystem, void *fieldMap)
         }
         (void)PM_VOICE_Play(g_species, g_form, 0u, 0u, 0u, 0u, 0u, NULL);
     }
+}
+
+int pokebw_follower_get_map_pos(int16_t *out_gx, int16_t *out_gz,
+                                uint8_t *out_sub_x, uint8_t *out_sub_z,
+                                uint16_t *out_species, uint8_t *out_dir)
+{
+    int32_t gx, gz;
+    struct PokebwVecFx32 pos;
+
+    if (g_mmdl == NULL || g_hidden != 0 || g_species == 0u) {
+        return 0;
+    }
+    pos = g_last_pos;
+    if (ov010_FLDMMDL_GetPos != NULL) {
+        ov010_FLDMMDL_GetPos(g_mmdl, &pos);
+    }
+    gx = (pos.x >= 0) ? (pos.x / 0x10000) : -(((-pos.x) + 0xFFFF) / 0x10000);
+    gz = (pos.z >= 0) ? (pos.z / 0x10000) : -(((-pos.z) + 0xFFFF) / 0x10000);
+    if (out_gx != NULL) *out_gx = (int16_t)gx;
+    if (out_gz != NULL) *out_gz = (int16_t)gz;
+    if (out_sub_x != NULL) *out_sub_x = (uint8_t)(((uint32_t)(pos.x - gx * 0x10000) >> 8) & 0xFFu);
+    if (out_sub_z != NULL) *out_sub_z = (uint8_t)(((uint32_t)(pos.z - gz * 0x10000) >> 8) & 0xFFu);
+    if (out_species != NULL) *out_species = g_species;
+    if (out_dir != NULL) *out_dir = (uint8_t)(g_last_dir & 3u);
+    return 1;
 }
 
 void __wrap_ov010_FLDMMDL_UpdateSysProc(void *sys)

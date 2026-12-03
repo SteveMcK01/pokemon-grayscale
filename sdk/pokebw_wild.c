@@ -1327,6 +1327,34 @@ void *pokebw_wild_check_encounter(void *gameSystem, void *fieldMap)
     }
 }
 
+int pokebw_wild_get_map_slot(int slot_idx, int16_t *out_gx, int16_t *out_gz,
+                             uint8_t *out_sub_x, uint8_t *out_sub_z,
+                             uint16_t *out_species, uint8_t *out_level,
+                             uint8_t *out_shiny, uint8_t *out_dir)
+{
+    const struct WildSlot *s;
+    int32_t gx, gz;
+
+    if (slot_idx < 0 || slot_idx >= WILD_MAX_SLOTS) {
+        return 0;
+    }
+    s = &g_slots[slot_idx];
+    if (!s->active || s->mmdl == NULL || s->species == 0u) {
+        return 0;
+    }
+    gx = (s->pos.x >= 0) ? (s->pos.x / 0x10000) : -(((-s->pos.x) + 0xFFFF) / 0x10000);
+    gz = (s->pos.z >= 0) ? (s->pos.z / 0x10000) : -(((-s->pos.z) + 0xFFFF) / 0x10000);
+    if (out_gx != NULL) *out_gx = (int16_t)gx;
+    if (out_gz != NULL) *out_gz = (int16_t)gz;
+    if (out_sub_x != NULL) *out_sub_x = (uint8_t)(((uint32_t)(s->pos.x - gx * 0x10000) >> 8) & 0xFFu);
+    if (out_sub_z != NULL) *out_sub_z = (uint8_t)(((uint32_t)(s->pos.z - gz * 0x10000) >> 8) & 0xFFu);
+    if (out_species != NULL) *out_species = s->species;
+    if (out_level != NULL) *out_level = s->level;
+    if (out_shiny != NULL) *out_shiny = s->shiny;
+    if (out_dir != NULL) *out_dir = (uint8_t)(s->dir & 3u);
+    return 1;
+}
+
 uint32_t __wrap_ov021_FIELD_ENCOUNT_CreatePersonality(
     const void *param_ptr, void *personal, void *enc_ptr)
 {

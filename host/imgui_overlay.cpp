@@ -16,6 +16,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1209,25 +1210,47 @@ static void sync_dex_textures(PokebwDexDetail *out_det, bool *out_have_det)
     }
 }
 
+static void dex_draw_text_sz(ImDrawList *dl, ImVec2 pos, float font_sz,
+                             uint32_t rgb, int32_t sh_rgb,
+                             const char *txt, const char *txt_end = nullptr)
+{
+    if (txt == nullptr || *txt == '\0' || txt == txt_end) {
+        return;
+    }
+    ImFont *font = ImGui::GetFont();
+    if (sh_rgb >= 0) {
+        dl->AddText(font, font_sz, ImVec2(pos.x + 1.2f, pos.y + 1.2f),
+                    eidos_u32(static_cast<uint32_t>(sh_rgb), 225), txt, txt_end);
+    }
+    dl->AddText(font, font_sz, pos, eidos_u32(rgb, 255), txt, txt_end);
+}
+
+static ImVec2 dex_calc_text_sz(float font_sz, const char *txt, const char *txt_end = nullptr)
+{
+    if (txt == nullptr || *txt == '\0' || txt == txt_end) {
+        return ImVec2(0.0f, font_sz);
+    }
+    return ImGui::GetFont()->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, txt, txt_end);
+}
+
 static void draw_dex_caught_mark(ImDrawList *dl, ImVec2 center, float r, uint8_t state)
 {
     if (state == 2u) {
         dl->AddCircleFilled(center, r, IM_COL32(230, 30, 60, 255), 16);
         dl->PathClear();
         dl->PathArcTo(center, r, 0.0f, 3.14159265f, 12);
-        dl->PathFillConvex(IM_COL32(240, 240, 246, 255));
+        dl->PathFillConvex(IM_COL32(244, 244, 250, 255));
         dl->AddRectFilled(ImVec2(center.x - r, center.y - std::max(1.0f, r * 0.14f)),
                           ImVec2(center.x + r, center.y + std::max(1.0f, r * 0.14f)),
-                          IM_COL32(18, 18, 22, 255));
-        dl->AddCircle(center, r, IM_COL32(18, 18, 22, 255), 16, std::max(1.2f, r * 0.22f));
-        dl->AddCircleFilled(center, std::max(1.6f, r * 0.34f), IM_COL32(250, 250, 255, 255), 12);
-        dl->AddCircle(center, std::max(1.6f, r * 0.34f), IM_COL32(18, 18, 22, 255), 12,
+                          IM_COL32(0, 0, 0, 255));
+        dl->AddCircle(center, r, IM_COL32(0, 0, 0, 255), 16, std::max(1.2f, r * 0.22f));
+        dl->AddCircleFilled(center, std::max(1.6f, r * 0.34f), IM_COL32(252, 252, 255, 255), 12);
+        dl->AddCircle(center, std::max(1.6f, r * 0.34f), IM_COL32(0, 0, 0, 255), 12,
                       std::max(1.0f, r * 0.18f));
     } else if (state == 1u) {
-        dl->AddCircle(center, r * 0.80f, IM_COL32(205, 210, 220, 230), 16, std::max(1.3f, r * 0.26f));
-    } else {
-        dl->AddCircleFilled(center, std::max(1.5f, r * 0.32f), IM_COL32(110, 114, 126, 125), 10);
+        dl->AddCircle(center, r * 0.80f, IM_COL32(213, 213, 213, 245), 16, std::max(1.3f, r * 0.24f));
     }
+    /* state == 0: blank left gutter matching recipe_dex.c */
 }
 
 static uint32_t dex_type_rgb(uint8_t type_id)
@@ -1241,10 +1264,68 @@ static uint32_t dex_type_rgb(uint8_t type_id)
 }
 
 static void draw_dex_panel_frame(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float cut,
-                                 uint32_t fill_rgb, uint32_t edge_rgb, float ui_mul)
+                                 uint32_t fill_rgb, uint32_t edge_rgb, float ui_mul,
+                                 bool with_ink = true)
 {
-    draw_chamfer_poly(dl, p0, p1, cut, eidos_u32(fill_rgb, 248),
-                      eidos_u32(edge_rgb, 255), std::max(1.4f, 1.5f * ui_mul));
+    float bw = std::max(1.2f, 1.3f * ui_mul);
+    if (with_ink) {
+        draw_chamfer_poly(dl, p0, p1, cut, eidos_u32(fill_rgb, 248),
+                          IM_COL32(0, 0, 0, 255), bw);
+        draw_chamfer_poly(dl, ImVec2(p0.x + bw, p0.y + bw), ImVec2(p1.x - bw, p1.y - bw),
+                          std::max(0.0f, cut - bw * 0.5f), 0,
+                          eidos_u32(edge_rgb, 255), bw);
+    } else {
+        draw_chamfer_poly(dl, p0, p1, cut, eidos_u32(fill_rgb, 250),
+                          eidos_u32(edge_rgb, 255), bw);
+    }
+}
+
+static void draw_dex_modal_header(ImDrawList *dl, ImVec2 p0, float w, float h,
+                                  const char *title, const char *sub,
+                                  const char *right, float ui_mul)
+{
+    ImVec2 p1(p0.x + w, p0.y + h);
+    float cut = 6.0f * ui_mul;
+    float rule_h = std::max(1.5f, 1.5f * ui_mul);
+    float ink_h = std::max(1.0f, 1.0f * ui_mul);
+    float body_bot = p1.y - rule_h - ink_h;
+
+    ImVec2 pts[5] = {
+        ImVec2(p0.x + cut, p0.y),
+        ImVec2(p1.x,       p0.y),
+        ImVec2(p1.x,       body_bot),
+        ImVec2(p0.x,       body_bot),
+        ImVec2(p0.x,       p0.y + cut),
+    };
+    dl->AddConvexPolyFilled(pts, 5, eidos_u32(0x181818u, 252));
+    dl->AddRectFilled(ImVec2(p0.x, body_bot), ImVec2(p1.x, body_bot + rule_h),
+                      eidos_u32(0xE61E3Cu, 255));
+    dl->AddRectFilled(ImVec2(p0.x, body_bot + rule_h), p1, IM_COL32(0, 0, 0, 255));
+
+    float font_lg = ImGui::GetFontSize();
+    float cy = (p0.y + body_bot) * 0.5f;
+    float ch = font_lg * 0.34f;
+    float cx = p0.x + 6.0f * ui_mul;
+    dl->AddTriangleFilled(ImVec2(cx, cy - ch), ImVec2(cx + ch * 1.1f, cy),
+                          ImVec2(cx, cy + ch), eidos_u32(0xE61E3Cu, 255));
+
+    float tx = cx + ch * 1.1f + 7.0f * ui_mul;
+    float ty = p0.y + ((body_bot - p0.y) - font_lg) * 0.5f;
+    dex_draw_text_sz(dl, ImVec2(tx, ty), font_lg, 0xFFFFFFu, 0x393939, title);
+    tx += dex_calc_text_sz(font_lg, title).x;
+
+    if (sub != nullptr && sub[0] != '\0') {
+        float sx = tx + 6.0f * ui_mul;
+        dl->AddLine(ImVec2(sx, body_bot - 3.5f * ui_mul),
+                    ImVec2(sx + 5.0f * ui_mul, p0.y + 3.5f * ui_mul),
+                    eidos_u32(0x525252u, 255), std::max(1.2f, ui_mul));
+        dex_draw_text_sz(dl, ImVec2(sx + 9.0f * ui_mul, ty), font_lg, 0x9C9C9Cu, 0x393939, sub);
+    }
+    if (right != nullptr && right[0] != '\0') {
+        float rw = dex_calc_text_sz(font_lg, right).x;
+        dex_draw_text_sz(dl, ImVec2(p1.x - rw - 8.0f * ui_mul, ty),
+                         font_lg, 0xD5D5D5u, 0x393939, right);
+    }
 }
 
 static void draw_dex_type_tag_upper(ImDrawList *dl, ImVec2 p0, float w, float h,
@@ -1263,51 +1344,59 @@ static void draw_dex_type_tag_upper(ImDrawList *dl, ImVec2 p0, float w, float h,
     ImVec2 p1(p0.x + w, p0.y + h);
     uint32_t bg = dex_type_rgb(type_id);
     uint32_t dark = eidos_mix(bg, 0x000000u, 0.50f);
-    draw_chamfer_poly(dl, p0, p1, 4.0f * ui_mul, eidos_u32(bg, 255),
-                      IM_COL32(0, 0, 0, 245), std::max(1.0f, ui_mul));
-    ImVec2 tsz = ImGui::CalcTextSize(up);
+    /* Flat ui_def_type_tag: solid fill without outer black outline */
+    draw_chamfer_poly(dl, p0, p1, 3.0f * ui_mul, eidos_u32(bg, 255), 0, 0.0f);
+    float font_sm = ImGui::GetFontSize() * 0.76f;
+    ImVec2 tsz = dex_calc_text_sz(font_sm, up);
     float tx = p0.x + (w - tsz.x) * 0.5f;
     float ty = p0.y + (h - tsz.y) * 0.5f;
     dl->PushClipRect(p0, p1, true);
-    eidos_draw_shadow_text(dl, ImVec2(tx, ty), 0xFFFFFFu, dark, up);
+    dex_draw_text_sz(dl, ImVec2(tx, ty), font_sm, 0xFFFFFFu, static_cast<int32_t>(dark), up);
     dl->PopClipRect();
 }
 
-static void draw_dex_info_bar(const char *label, const char *val, float ui_mul, int eidos_theme)
+static void draw_dex_info_bar(const char *label, const char *val, float ui_mul,
+                              int eidos_theme, float width_override = 0.0f)
 {
-    EidosPalette pal = get_eidos_palette(eidos_theme);
-    float avail_w = std::max(60.0f, ImGui::GetContentRegionAvail().x);
-    float h = ImGui::GetTextLineHeight() + 5.0f * ui_mul;
-    ImGui::Dummy(ImVec2(avail_w, h));
+    (void)eidos_theme;
+    float w = (width_override > 0.0f) ? width_override : std::max(60.0f, ImGui::GetContentRegionAvail().x);
+    float font_md = ImGui::GetFontSize() * 0.88f;
+    float h = font_md + 6.0f * ui_mul;
+    ImGui::Dummy(ImVec2(w, h));
     ImVec2 p0 = ImGui::GetItemRectMin();
     ImVec2 p1 = ImGui::GetItemRectMax();
     ImDrawList *dl = ImGui::GetWindowDrawList();
 
-    draw_chamfer_poly(dl, p0, p1, 4.0f * ui_mul, IM_COL32(14, 14, 18, 250),
-                      IM_COL32(76, 76, 86, 245), std::max(1.0f, ui_mul));
-    float ty = p0.y + (h - ImGui::GetTextLineHeight()) * 0.5f;
-    eidos_draw_shadow_text(dl, ImVec2(p0.x + 8.0f * ui_mul, ty), 0x9CA0AAu, 0x101014u, label);
-    float vw = ImGui::CalcTextSize(val).x;
-    float vx = std::max(p0.x + ImGui::CalcTextSize(label).x + 14.0f * ui_mul,
-                        p1.x - vw - 8.0f * ui_mul);
-    dl->PushClipRect(p0, p1, true);
-    eidos_draw_shadow_text(dl, ImVec2(vx, ty), pal.text, pal.text_shadow, val);
+    draw_dex_panel_frame(dl, p0, p1, 3.0f * ui_mul, 0x181818u, 0x393939u, ui_mul, true);
+    float ty = p0.y + (h - font_md) * 0.5f;
+    float pad_x = 7.0f * ui_mul;
+    dex_draw_text_sz(dl, ImVec2(p0.x + pad_x, ty), font_md, 0x9C9C9Cu, 0x393939, label);
+    float lw = dex_calc_text_sz(font_md, label).x;
+    float vw = dex_calc_text_sz(font_md, val).x;
+    float vx = std::max(p0.x + pad_x + lw + 6.0f * ui_mul, p1.x - pad_x - vw);
+    dl->PushClipRect(ImVec2(p0.x + pad_x + lw + 4.0f * ui_mul, p0.y),
+                     ImVec2(p1.x - pad_x + 1.0f, p1.y), true);
+    dex_draw_text_sz(dl, ImVec2(vx, ty), font_md, 0xFFFFFFu, 0x393939, val);
     dl->PopClipRect();
 }
 
 static bool draw_dex_tab_bar(const char *str_id, const char *const *labels, int count,
-                             int &active_idx, float ui_mul)
+                             int &active_idx, float ui_mul,
+                             uint32_t active_fill = 0x780E20u,
+                             uint32_t active_edge = 0xE61E3Cu,
+                             float max_w = 0.0f, bool draw_rule = true)
 {
-    float avail_w = std::max(80.0f, ImGui::GetContentRegionAvail().x);
-    float gap = 5.0f * ui_mul;
-    float pad_x = 10.0f * ui_mul;
-    float tab_h = ImGui::GetTextLineHeight() + 7.0f * ui_mul;
+    float avail_w = (max_w > 0.0f) ? max_w : std::max(80.0f, ImGui::GetContentRegionAvail().x);
+    float font_sm = ImGui::GetFontSize() * 0.78f;
+    float gap = 4.0f * ui_mul;
+    float pad_x = 7.5f * ui_mul;
+    float tab_h = font_sm + 6.0f * ui_mul;
     int prev_active = active_idx;
 
     ImGui::PushID(str_id);
     float x_cur = 0.0f;
     for (int i = 0; i < count; i++) {
-        ImVec2 tsz = ImGui::CalcTextSize(labels[i]);
+        ImVec2 tsz = dex_calc_text_sz(font_sm, labels[i]);
         float tw = tsz.x + pad_x * 2.0f;
         if (i > 0 && x_cur + gap + tw <= avail_w) {
             ImGui::SameLine(0.0f, gap);
@@ -1323,28 +1412,23 @@ static bool draw_dex_tab_bar(const char *str_id, const char *const *labels, int 
         ImVec2 p1 = ImGui::GetItemRectMax();
         ImDrawList *dl = ImGui::GetWindowDrawList();
         bool sel = (i == active_idx);
-        uint32_t fill = sel ? 0x9C142Bu : (hovered ? 0x241018u : 0x141418u);
-        uint32_t edge = sel ? 0xE61E3Cu : (hovered ? 0x9C142Bu : 0x484852u);
-        draw_chamfer_poly(dl, p0, p1, 5.0f * ui_mul, eidos_u32(fill, 252),
-                          eidos_u32(edge, 255), std::max(1.2f, 1.3f * ui_mul));
-        if (sel) {
-            dl->AddLine(ImVec2(p0.x + 5.0f * ui_mul, p0.y + 1.5f),
-                        ImVec2(p1.x - 2.0f, p0.y + 1.5f),
-                        eidos_u32(0xFF6B84u, 200), 1.0f);
-        }
-        eidos_draw_shadow_text(dl, ImVec2(p0.x + (tw - tsz.x) * 0.5f, p0.y + (tab_h - tsz.y) * 0.5f),
-                               sel ? 0xFFFFFFu : 0xA8ACB6u, 0x101014u, labels[i]);
+        uint32_t fill = sel ? active_fill : (hovered ? 0x241018u : 0x181818u);
+        uint32_t edge = sel ? active_edge : (hovered ? active_fill : 0x393939u);
+        draw_dex_panel_frame(dl, p0, p1, 4.0f * ui_mul, fill, edge, ui_mul, true);
+        dex_draw_text_sz(dl, ImVec2(p0.x + (tw - tsz.x) * 0.5f, p0.y + (tab_h - tsz.y) * 0.5f),
+                         font_sm, sel ? 0xFFFFFFu : 0x9C9C9Cu, sel ? -1 : 0x393939, labels[i]);
         if (clicked) {
             active_idx = i;
         }
         x_cur += tw;
     }
-    ImVec2 lp = ImGui::GetCursorScreenPos();
-    float lw = std::max(40.0f, ImGui::GetContentRegionAvail().x);
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(lp, ImVec2(lp.x + lw, lp.y + std::max(1.2f, ui_mul)),
-                      eidos_u32(0x780E20u, 255));
-    ImGui::Dummy(ImVec2(1.0f, 5.0f * ui_mul));
+    if (draw_rule) {
+        ImVec2 lp = ImGui::GetCursorScreenPos();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(lp, ImVec2(lp.x + avail_w, lp.y + std::max(1.2f, ui_mul)),
+                          eidos_u32(0x780E20u, 255));
+        ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
+    }
     ImGui::PopID();
     return active_idx != prev_active;
 }
@@ -1352,11 +1436,12 @@ static bool draw_dex_tab_bar(const char *str_id, const char *const *labels, int 
 static bool draw_dex_footer_btn(const char *key, const char *label, bool active,
                                 bool enabled, float ui_mul)
 {
-    ImVec2 ksz = ImGui::CalcTextSize(key);
-    ImVec2 lsz = ImGui::CalcTextSize(label);
-    float kw = std::max(ksz.x + 8.0f * ui_mul, 16.0f * ui_mul);
-    float h = ImGui::GetTextLineHeight() + 5.0f * ui_mul;
-    float w = kw + 5.0f * ui_mul + lsz.x + 6.0f * ui_mul;
+    float font_sm = ImGui::GetFontSize() * 0.78f;
+    ImVec2 ksz = dex_calc_text_sz(font_sm, key);
+    ImVec2 lsz = dex_calc_text_sz(font_sm, label);
+    float kw = std::max(ksz.x + 8.0f * ui_mul, font_sm + 5.0f * ui_mul);
+    float h = font_sm + 5.5f * ui_mul;
+    float w = kw + 4.5f * ui_mul + lsz.x + 4.0f * ui_mul;
 
     if (!enabled) {
         ImGui::BeginDisabled();
@@ -1373,41 +1458,19 @@ static bool draw_dex_footer_btn(const char *key, const char *label, bool active,
     }
 
     if (active || hovered) {
-        dl->AddRectFilled(p0, p1, eidos_u32(active ? 0x3C0812u : 0x221016u, 235), 2.0f);
+        dl->AddRectFilled(p0, p1, eidos_u32(active ? 0x3C0812u : 0x393939u, 220), 2.0f);
     }
-    ImVec2 kp0(p0.x + 2.0f, p0.y + 1.0f);
+    ImVec2 kp0(p0.x + 1.0f, p0.y + 1.0f);
     ImVec2 kp1(kp0.x + kw, p1.y - 1.0f);
-    draw_chamfer_poly(dl, kp0, kp1, 3.0f * ui_mul, eidos_u32(active ? 0x9C142Bu : 0x202026u, 255),
-                      eidos_u32(active ? 0xE61E3Cu : 0x62626Eu, 255), 1.0f);
-    eidos_draw_shadow_text(dl, ImVec2(kp0.x + (kw - ksz.x) * 0.5f, p0.y + (h - ksz.y) * 0.5f),
-                           0xFFFFFFu, 0x101014u, key);
-    eidos_draw_shadow_text(dl, ImVec2(kp1.x + 5.0f * ui_mul, p0.y + (h - lsz.y) * 0.5f),
-                           enabled ? (active ? 0xFF90A8u : 0xE4E6ECu) : 0x6C707Au,
-                           0x101014u, label);
+    draw_dex_panel_frame(dl, kp0, kp1, 2.2f * ui_mul,
+                         active ? 0x780E20u : 0x101010u,
+                         active ? 0xE61E3Cu : 0x525252u, ui_mul * 0.85f, true);
+    dex_draw_text_sz(dl, ImVec2(kp0.x + (kw - ksz.x) * 0.5f, kp0.y + ((kp1.y - kp0.y) - ksz.y) * 0.5f),
+                     font_sm, 0xFFFFFFu, 0x393939, key);
+    dex_draw_text_sz(dl, ImVec2(kp1.x + 4.5f * ui_mul, p0.y + (h - lsz.y) * 0.5f),
+                     font_sm, enabled ? (active ? 0xFF90A8u : 0xD5D5D5u) : 0x6C707Au,
+                     0x393939, label);
     return clicked && enabled;
-}
-
-static void draw_dex_type_badge(uint8_t type_id)
-{
-    int ti = type_id < 18u ? static_cast<int>(type_id) : 17;
-    if (is_pokedex_eidos_mode()) {
-        static const uint32_t k_eidos_type_rgb[18] = {
-            0xACA494u, 0xC03028u, 0xA890F0u, 0xA040A0u, 0xE0C068u, 0xB8A038u,
-            0xA8B820u, 0x705898u, 0xB8B8D0u, 0xF65231u, 0x6890F0u, 0x78C850u,
-            0xF8D030u, 0xF85888u, 0x98D8D8u, 0x7038F8u, 0x705848u, 0x525252u
-        };
-        eidos_badge(k_type_names[ti], k_eidos_type_rgb[ti]);
-        return;
-    }
-    ImVec4 tc = k_type_colors[ti];
-    ImVec4 fill(tc.x * 0.45f, tc.y * 0.45f, tc.z * 0.45f, 0.96f);
-    ImVec4 border(tc.x * 0.90f, tc.y * 0.90f, tc.z * 0.90f, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Button, fill);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill);
-    ImGui::PushStyleColor(ImGuiCol_Border, border);
-    ImGui::SmallButton(k_type_names[ti]);
-    ImGui::PopStyleColor(4);
 }
 
 static void format_gender_ratio(uint8_t ratio, char *out, size_t cap)
@@ -1492,75 +1555,92 @@ static void format_dex_evo_desc(const PokebwDexEvo &e, bool trade_fix, char *out
     }
 }
 
-static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves, int count, int mode)
+static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves, int count,
+                                int mode, float avail_w, float ui_mul)
 {
     if (count <= 0) {
         ImGui::TextDisabled("None.");
         return;
     }
-    static const char *const k_cat_names[3] = { "Stat", "Phys", "Spec" };
-    int ncols = (mode == 2) ? 6 : 7;
-    if (ImGui::BeginTable(table_id, ncols,
-                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
-                          ImVec2(0.0f, std::min(280.0f, 34.0f * (count + 1))))) {
-        if (mode == 0) {
-            ImGui::TableSetupColumn("Lv", ImGuiTableColumnFlags_WidthFixed);
-        } else if (mode == 1) {
-            ImGui::TableSetupColumn("TM", ImGuiTableColumnFlags_WidthFixed);
-        }
-        ImGui::TableSetupColumn("Move", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Cat", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Pwr", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Acc", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("PP", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableHeadersRow();
+    float font_md = ImGui::GetFontSize() * 0.88f;
+    float font_sm = ImGui::GetFontSize() * 0.76f;
+    float row_h = font_md + 9.0f * ui_mul;
+    float tag_h = font_sm + 5.0f * ui_mul;
+    float tag_w = std::max(dex_calc_text_sz(font_sm, "ELECTRIC").x + 12.0f * ui_mul, 48.0f * ui_mul);
+    float scroll_h = std::max(60.0f, ImGui::GetContentRegionAvail().y);
 
-        for (int i = 0; i < count; i++) {
-            const PokebwDexMove &m = moves[i];
-            int cat_idx = m.category < 3u ? static_cast<int>(m.category) : 0;
-            ImGui::TableNextRow();
-            if (mode == 0) {
-                ImGui::TableNextColumn();
-                if (m.tag <= 1u) {
-                    ImGui::TextUnformatted("Start");
-                } else {
-                    ImGui::Text("Lv.%u", (unsigned)m.tag);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * ui_mul, 2.5f * ui_mul));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f * ui_mul);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0x94EE18u, 230));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xB4FF48u, 255));
+    if (ImGui::BeginChild(table_id, ImVec2(avail_w, scroll_h), ImGuiChildFlags_None)) {
+        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * ui_mul);
+        float pwr_col_w = std::max(dex_calc_text_sz(font_sm, "Pwr 120").x + 4.0f * ui_mul, 42.0f * ui_mul);
+        float tag_col_w = (mode == 2) ? 0.0f : std::max(dex_calc_text_sz(font_sm, "HM06").x + 10.0f * ui_mul, 44.0f * ui_mul);
+
+        ImGuiListClipper clipper;
+        clipper.Begin(count, row_h + ImGui::GetStyle().ItemSpacing.y);
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
+                const PokebwDexMove &m = moves[i];
+                ImGui::Dummy(ImVec2(row_w, row_h));
+                ImVec2 p0 = ImGui::GetItemRectMin();
+                ImVec2 p1 = ImGui::GetItemRectMax();
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                draw_dex_panel_frame(dl, p0, p1, 3.0f * ui_mul, 0x181818u, 0x393939u, ui_mul, true);
+
+                float pad_x = 7.0f * ui_mul;
+                float cy = (p0.y + p1.y) * 0.5f;
+                float mx = p0.x + pad_x;
+
+                if (mode != 2) {
+                    char tbuf[16];
+                    if (mode == 0) {
+                        if (m.tag <= 1u) {
+                            std::snprintf(tbuf, sizeof(tbuf), "Start");
+                        } else {
+                            std::snprintf(tbuf, sizeof(tbuf), "Lv. %02u", (unsigned)m.tag);
+                        }
+                    } else {
+                        if (m.tag > 100u) {
+                            std::snprintf(tbuf, sizeof(tbuf), "HM%02u", (unsigned)(m.tag - 100u));
+                        } else {
+                            std::snprintf(tbuf, sizeof(tbuf), "TM%02u", (unsigned)m.tag);
+                        }
+                    }
+                    dex_draw_text_sz(dl, ImVec2(mx, cy - font_sm * 0.5f),
+                                     font_sm, 0x9C9C9Cu, 0x393939, tbuf);
+                    mx += tag_col_w;
                 }
-            } else if (mode == 1) {
-                ImGui::TableNextColumn();
-                if (m.tag > 100u) {
-                    ImGui::Text("HM%02u", (unsigned)(m.tag - 100u));
+
+                char pbuf[16];
+                if (m.power == 0u) {
+                    std::snprintf(pbuf, sizeof(pbuf), "--");
                 } else {
-                    ImGui::Text("TM%02u", (unsigned)m.tag);
+                    std::snprintf(pbuf, sizeof(pbuf), "Pwr %u", (unsigned)m.power);
                 }
+                float pw = dex_calc_text_sz(font_sm, pbuf).x;
+                float px = p1.x - pad_x - pw;
+                dex_draw_text_sz(dl, ImVec2(px, cy - font_sm * 0.5f),
+                                 font_sm, 0xD5D5D5u, 0x393939, pbuf);
+
+                float tgx = p1.x - pad_x - pwr_col_w - tag_w;
+                draw_dex_type_tag_upper(dl, ImVec2(tgx, cy - tag_h * 0.5f),
+                                        tag_w, tag_h, m.type, ui_mul);
+
+                float name_max_x = std::max(mx + 20.0f, tgx - 6.0f * ui_mul);
+                dl->PushClipRect(ImVec2(mx, p0.y), ImVec2(name_max_x, p1.y), true);
+                dex_draw_text_sz(dl, ImVec2(mx, cy - font_md * 0.5f),
+                                 font_md, 0xFFFFFFu, 0x393939, m.name);
+                dl->PopClipRect();
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(m.name);
-            ImGui::TableNextColumn();
-            ImGui::PushID(i);
-            draw_dex_type_badge(m.type);
-            ImGui::PopID();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(k_cat_names[cat_idx]);
-            ImGui::TableNextColumn();
-            if (m.power == 0u) {
-                ImGui::TextDisabled("-");
-            } else {
-                ImGui::Text("%u", (unsigned)m.power);
-            }
-            ImGui::TableNextColumn();
-            if (m.accuracy == 0u) {
-                ImGui::TextDisabled("-");
-            } else {
-                ImGui::Text("%u", (unsigned)m.accuracy);
-            }
-            ImGui::TableNextColumn();
-            ImGui::Text("%u", (unsigned)m.pp);
         }
-        ImGui::EndTable();
     }
+    ImGui::EndChild();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(3);
 }
 
 static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
@@ -2781,34 +2861,32 @@ void draw_companion_sort_tab(const PokebwGearSnapshot *gear)
 }
 
 void draw_dex_list_row(const PokebwDexIndex *dex_idx, uint16_t sp, bool show_unova,
-                       bool selected, bool &out_clicked)
+                       bool selected, float row_w, float row_h, bool &out_clicked)
 {
     float ui_mul = std::max(1.0f, g_applied_scale * 0.48f);
-    float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
-    float line_h = ImGui::GetTextLineHeight();
-    float row_h = std::max(line_h * 2.15f, 38.0f * ui_mul);
+    float w = std::max(120.0f, row_w);
+    float font_lg = ImGui::GetFontSize();
 
     char bid[32];
     std::snprintf(bid, sizeof(bid), "##dexrow_%u", (unsigned)sp);
-    bool clicked = ImGui::InvisibleButton(bid, ImVec2(avail_w, row_h));
+    bool clicked = ImGui::InvisibleButton(bid, ImVec2(w, row_h));
     bool hovered = ImGui::IsItemHovered();
     ImVec2 p0 = ImGui::GetItemRectMin();
     ImVec2 p1 = ImGui::GetItemRectMax();
     ImDrawList *dl = ImGui::GetWindowDrawList();
 
-    uint32_t fill_rgb = selected ? 0x3C0812u : (hovered ? 0x221016u : 0x121216u);
-    uint32_t edge_rgb = selected ? 0xE61E3Cu : (hovered ? 0x8E2034u : 0x393939u);
-    draw_chamfer_poly(dl, p0, p1, 5.0f * ui_mul, eidos_u32(fill_rgb, 250),
-                      eidos_u32(edge_rgb, 255), std::max(1.2f, 1.3f * ui_mul));
+    uint32_t fill_rgb = selected ? 0x3C0812u : (hovered ? 0x241018u : 0x181818u);
+    uint32_t edge_rgb = selected ? 0xE61E3Cu : (hovered ? 0x780E20u : 0x393939u);
+    draw_dex_panel_frame(dl, p0, p1, 4.0f * ui_mul, fill_rgb, edge_rgb, ui_mul, true);
 
-    uint32_t num_col = selected ? 0xFF88A4u : 0xC8CCD4u;
-    float x = p0.x + 10.0f * ui_mul;
+    uint32_t num_col = selected ? 0xEE527Bu : 0xD5D5D5u;
+    float x = p0.x + 8.0f * ui_mul;
     float cy = (p0.y + p1.y) * 0.5f;
 
-    /* 1. Caught Ball / Seen Ring */
-    float mark_r = std::clamp(row_h * 0.21f, 5.0f, 11.0f);
+    /* 1. Caught Ball / Seen Ring / blank unseen gutter */
+    float mark_r = std::clamp(row_h * 0.21f, 5.0f, 10.5f);
     draw_dex_caught_mark(dl, ImVec2(x + mark_r, cy), mark_r, dex_idx->dex_state[sp]);
-    x += mark_r * 2.0f + 9.0f * ui_mul;
+    x += mark_r * 2.0f + 8.0f * ui_mul;
 
     /* 2. 3-digit Unova / National Dex number (no '#' prefix) */
     char num_buf[8];
@@ -2818,11 +2896,11 @@ void draw_dex_list_row(const PokebwDexIndex *dex_idx, uint16_t sp, bool show_uno
     } else {
         std::snprintf(num_buf, sizeof(num_buf), "%03u", (unsigned)disp_no);
     }
-    eidos_draw_shadow_text(dl, ImVec2(x, cy - line_h * 0.5f), num_col, 0x101014u, num_buf);
-    x += ImGui::CalcTextSize("000").x + 10.0f * ui_mul;
+    dex_draw_text_sz(dl, ImVec2(x, cy - font_lg * 0.5f), font_lg, num_col, 0x393939, num_buf);
+    x += dex_calc_text_sz(font_lg, "000").x + 8.0f * ui_mul;
 
     /* 3. 32x32 ROM sprite icon from atlas */
-    float icon_sz = std::max(26.0f, row_h - 6.0f * ui_mul);
+    float icon_sz = std::max(24.0f, row_h - 6.0f * ui_mul);
     if (g_dex_icon_atlas_tex != 0u && sp >= 1u && sp <= POKEBW_DEX_MAX_SPECIES) {
         constexpr float kCols = 26.0f;
         constexpr float kRows = 25.0f;
@@ -2834,13 +2912,13 @@ void draw_dex_list_row(const PokebwDexIndex *dex_idx, uint16_t sp, bool show_uno
         ImVec2 ip1(ip0.x + icon_sz, ip0.y + icon_sz);
         dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_dex_icon_atlas_tex)),
                      ip0, ip1, uv0, uv1);
-        x += icon_sz + 8.0f * ui_mul;
+        x += icon_sz + 7.0f * ui_mul;
     }
 
     /* 4. Crisp white Species Name */
-    dl->PushClipRect(ImVec2(x, p0.y), ImVec2(p1.x - 8.0f * ui_mul, p1.y), true);
-    eidos_draw_shadow_text(dl, ImVec2(x, cy - line_h * 0.5f), 0xF8F8FCu, 0x18181Eu,
-                           dex_idx->names[sp]);
+    dl->PushClipRect(ImVec2(x, p0.y), ImVec2(p1.x - 6.0f * ui_mul, p1.y), true);
+    dex_draw_text_sz(dl, ImVec2(x, cy - font_lg * 0.5f), font_lg, 0xFFFFFFu, 0x393939,
+                     dex_idx->names[sp]);
     dl->PopClipRect();
 
     out_clicked = clicked;
@@ -2848,9 +2926,9 @@ void draw_dex_list_row(const PokebwDexIndex *dex_idx, uint16_t sp, bool show_uno
 
 bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex *idx,
                                uint16_t sp, bool show_unova, bool is_entry_mode,
-                               bool compact_narrow, float panel_h, uint64_t now_ms,
-                               bool s_shiny, uint8_t s_form, int eidos_theme,
-                               bool &out_open_entry)
+                               bool compact_narrow, float panel_w, float panel_h,
+                               uint64_t now_ms, bool s_shiny, uint8_t s_form,
+                               int eidos_theme, bool &out_open_entry)
 {
     out_open_entry = false;
     if (sp == 0u || sp > POKEBW_DEX_MAX_SPECIES) {
@@ -2858,8 +2936,10 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
     }
     bool have_det = (det != nullptr && det->valid != 0u && det->species == sp);
     float ui_mul = std::max(1.0f, g_applied_scale * 0.48f);
-    float line_h = ImGui::GetTextLineHeight();
-    float avail_w = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+    float font_lg = ImGui::GetFontSize();
+    float font_md = font_lg * 0.88f;
+    float font_sm = font_lg * 0.76f;
+    float avail_w = std::max(120.0f, panel_w);
 
     uint8_t t1 = have_det ? det->type1 : (idx && idx->valid ? idx->type1[sp] : 17u);
     uint8_t t2 = have_det ? det->type2 : (idx && idx->valid ? idx->type2[sp] : t1);
@@ -2871,20 +2951,23 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
                            : sp;
 
     float box_h = compact_narrow
-                      ? (line_h * 2.2f + std::clamp(avail_w * 0.28f, 88.0f, 128.0f) + 18.0f * ui_mul)
-                      : std::max(panel_h, line_h * 4.5f + 160.0f * ui_mul);
+                      ? (font_lg + font_md + std::clamp(avail_w * 0.25f, 84.0f, 120.0f) + 20.0f * ui_mul)
+                      : std::max(panel_h, font_lg * 4.5f + 150.0f * ui_mul);
 
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * ui_mul, 3.0f * ui_mul));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-    if (ImGui::BeginChild("##dex_showcase", ImVec2(-1.0f, box_h),
+    if (ImGui::BeginChild("##dex_showcase", ImVec2(panel_w, box_h),
                           ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 wp = ImGui::GetWindowPos();
         ImVec2 ws = ImGui::GetWindowSize();
         draw_dex_panel_frame(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
-                             7.0f * ui_mul, 0x08080Au, 0x780E20u, ui_mul);
+                             6.0f * ui_mul, 0x08080Au, 0x780E20u, ui_mul, true);
 
-        float pad = 9.0f * ui_mul;
+        float pad = 7.0f * ui_mul;
+        float inner_w = std::max(60.0f, ws.x - pad * 2.0f);
         char no_buf[16];
         if (show_unova && disp_no == 0xFFFFu) {
             std::snprintf(no_buf, sizeof(no_buf), "---");
@@ -2892,9 +2975,9 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
             std::snprintf(no_buf, sizeof(no_buf), "%03u", (unsigned)disp_no);
         }
 
-        /* Top-right chamfered Type pill(s) (drawn first so Name clips cleanly if needed) */
-        float tag_h = std::max(line_h + 2.0f * ui_mul, 16.0f);
-        float tag_w = std::max(ImGui::CalcTextSize("FIGHTING").x * 0.85f, 48.0f * ui_mul);
+        /* Top-right flat chamfered Type tag(s) */
+        float tag_h = font_sm + 5.0f * ui_mul;
+        float tag_w = std::max(dex_calc_text_sz(font_sm, "GRASS").x + 14.0f * ui_mul, 48.0f * ui_mul);
         float tx = wp.x + ws.x - pad - tag_w;
         float ty = wp.y + pad;
         draw_dex_type_tag_upper(dl, ImVec2(tx, ty), tag_w, tag_h, t1, ui_mul);
@@ -2903,13 +2986,14 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
             draw_dex_type_tag_upper(dl, ImVec2(tx, ty), tag_w, tag_h, t2, ui_mul);
         }
 
-        /* Top-left: pink number + white name + subtitle */
+        /* Top-left: pink 001 + white Name + muted white Category */
         dl->PushClipRect(ImVec2(wp.x + pad, wp.y + pad),
-                         ImVec2(std::max(wp.x + pad + 40.0f, tx - 4.0f * ui_mul), wp.y + pad + line_h + 2.0f), true);
-        eidos_draw_shadow_text(dl, ImVec2(wp.x + pad, wp.y + pad), 0xE8647Cu, 0x100408u, no_buf);
-        float nw = ImGui::CalcTextSize(no_buf).x;
-        eidos_draw_shadow_text(dl, ImVec2(wp.x + pad + nw + 8.0f * ui_mul, wp.y + pad),
-                               0xFFFFFFu, 0x101014u, name);
+                         ImVec2(std::max(wp.x + pad + 40.0f, tx - 4.0f * ui_mul), wp.y + pad + font_lg + 2.0f),
+                         true);
+        dex_draw_text_sz(dl, ImVec2(wp.x + pad, wp.y + pad), font_lg, 0xEE527Bu, 0x393939, no_buf);
+        float nw = dex_calc_text_sz(font_lg, no_buf).x;
+        dex_draw_text_sz(dl, ImVec2(wp.x + pad + nw + 7.0f * ui_mul, wp.y + pad),
+                         font_lg, 0xFFFFFFu, 0x393939, name);
         dl->PopClipRect();
 
         char cat_buf[48];
@@ -2922,32 +3006,34 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
         } else {
             std::snprintf(cat_buf, sizeof(cat_buf), "Pokedex Entry");
         }
-        eidos_draw_shadow_text(dl, ImVec2(wp.x + pad, wp.y + pad + line_h + 3.0f * ui_mul),
-                               0xB8BCC4u, 0x101014u, cat_buf);
+        dl->PushClipRect(ImVec2(wp.x + pad, wp.y + pad + font_lg + 1.0f),
+                         ImVec2(wp.x + ws.x - pad, wp.y + pad + font_lg + font_md + 6.0f), true);
+        dex_draw_text_sz(dl, ImVec2(wp.x + pad, wp.y + pad + font_lg + 3.0f * ui_mul),
+                         font_md, 0xD5D5D5u, 0x393939, cat_buf);
+        dl->PopClipRect();
 
         const char *ht = (have_det && det->height_str[0] != '\0') ? det->height_str : "--'--\"";
         const char *wt = (have_det && det->weight_str[0] != '\0') ? det->weight_str : "---.- lbs.";
 
         if (!compact_narrow) {
-            float bar_h = line_h + 5.0f * ui_mul;
-            float bars_tot = bar_h * 2.0f + 4.0f * ui_mul;
+            float bar_h = font_md + 6.0f * ui_mul;
+            float bars_tot = bar_h * 2.0f + 3.0f * ui_mul;
             float bars_top = ws.y - pad - bars_tot;
-            float head_bot = pad + line_h * 2.2f + 6.0f * ui_mul;
-            float stage_top = head_bot;
-            float stage_h_avail = std::max(56.0f, bars_top - stage_top - 4.0f * ui_mul);
+            float stage_top = pad + font_lg + font_md + 7.0f * ui_mul;
+            float stage_h_avail = std::max(48.0f, bars_top - stage_top - 4.0f * ui_mul);
 
             ImGui::SetCursorPos(ImVec2(pad, stage_top));
-            ImGui::InvisibleButton("##dex_pic_hit", ImVec2(std::max(40.0f, ws.x - pad * 2.0f), stage_h_avail));
+            ImGui::InvisibleButton("##dex_pic_hit", ImVec2(inner_w, stage_h_avail));
             bool pic_click = ImGui::IsItemClicked();
             ImVec2 sp0 = ImGui::GetItemRectMin();
             ImVec2 sp1 = ImGui::GetItemRectMax();
             float sw = sp1.x - sp0.x;
             float sh = sp1.y - sp0.y;
 
-            ImVec2 ped_c((sp0.x + sp1.x) * 0.5f, sp1.y - 11.0f * ui_mul);
-            dl->AddEllipseFilled(ped_c, ImVec2(sw * 0.40f, 10.0f * ui_mul), IM_COL32(120, 14, 32, 250));
+            ImVec2 ped_c((sp0.x + sp1.x) * 0.5f, sp1.y - 10.0f * ui_mul);
+            dl->AddEllipseFilled(ped_c, ImVec2(sw * 0.40f, 9.5f * ui_mul), IM_COL32(120, 14, 32, 250));
             dl->AddEllipseFilled(ImVec2(ped_c.x, ped_c.y + 1.5f),
-                                 ImVec2(sw * 0.30f, 6.0f * ui_mul), IM_COL32(60, 8, 18, 255));
+                                 ImVec2(sw * 0.30f, 5.5f * ui_mul), IM_COL32(60, 8, 18, 255));
 
             if (have_det && g_dex_sprite_tex != 0u && g_dex_sprite_w > 0 && g_dex_sprite_h > 0) {
                 float fit_w = sw - 8.0f;
@@ -2973,15 +3059,16 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
 
             ImGui::SetCursorPos(ImVec2(pad, bars_top));
             ImGui::BeginGroup();
-            draw_dex_info_bar("HT", ht, ui_mul, eidos_theme);
+            draw_dex_info_bar("HT", ht, ui_mul, eidos_theme, inner_w);
             ImGui::Dummy(ImVec2(1.0f, 3.0f * ui_mul));
-            draw_dex_info_bar("WT", wt, ui_mul, eidos_theme);
+            draw_dex_info_bar("WT", wt, ui_mul, eidos_theme, inner_w);
             ImGui::EndGroup();
         } else {
             /* Narrow Entry compact showcase */
-            float spr_box = std::max(64.0f, ws.y - (pad + line_h * 2.2f + 12.0f * ui_mul));
-            ImGui::SetCursorPos(ImVec2(pad, pad + line_h * 2.1f + 4.0f * ui_mul));
-            if (ImGui::BeginTable("##dex_narrow_hdr", 2, ImGuiTableFlags_SizingStretchProp)) {
+            float spr_box = std::max(60.0f, ws.y - (pad + font_lg + font_md + 10.0f * ui_mul));
+            ImGui::SetCursorPos(ImVec2(pad, pad + font_lg + font_md + 6.0f * ui_mul));
+            if (ImGui::BeginTable("##dex_narrow_hdr", 2, ImGuiTableFlags_SizingStretchProp,
+                                  ImVec2(inner_w, spr_box))) {
                 ImGui::TableSetupColumn("Pic", ImGuiTableColumnFlags_WidthFixed, spr_box + 8.0f);
                 ImGui::TableSetupColumn("Meta", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableNextRow();
@@ -3004,69 +3091,88 @@ bool draw_dex_species_showcase(const PokebwDexDetail *det, const PokebwDexIndex 
                                  dp0, ImVec2(dp0.x + dw, dp0.y + dh));
                 }
                 ImGui::TableNextColumn();
-                draw_dex_info_bar("HT", ht, ui_mul, eidos_theme);
+                float cw = std::max(60.0f, ImGui::GetContentRegionAvail().x);
+                draw_dex_info_bar("HT", ht, ui_mul, eidos_theme, cw);
                 ImGui::Dummy(ImVec2(1.0f, 3.0f * ui_mul));
-                draw_dex_info_bar("WT", wt, ui_mul, eidos_theme);
+                draw_dex_info_bar("WT", wt, ui_mul, eidos_theme, cw);
                 ImGui::EndTable();
             }
         }
     }
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
     return have_det;
 }
 
 void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *dex_idx,
                           uint16_t &s_selected_species, uint8_t &s_selected_form,
                           bool &s_dex_shiny, int &s_dex_entry_tab, int &s_dex_move_tab,
-                          uint64_t &s_cry_anim_ms, float panel_h, uint64_t now_ms, int eidos_theme)
+                          uint64_t &s_cry_anim_ms, uint8_t cur_season,
+                          float panel_w, float panel_h, uint64_t now_ms, int eidos_theme)
 {
+    static int s_area_season = 0; /* 0 = All, 1 = Spring, 2 = Summer, 3 = Autumn, 4 = Winter */
     float ui_mul = std::max(1.0f, g_applied_scale * 0.48f);
+    float font_lg = ImGui::GetFontSize();
+    float font_md = font_lg * 0.88f;
+    float font_sm = font_lg * 0.76f;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-    if (ImGui::BeginChild("##dex_entry_panel", ImVec2(-1.0f, panel_h), ImGuiChildFlags_None)) {
+    if (ImGui::BeginChild("##dex_entry_panel", ImVec2(panel_w, panel_h),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 wp = ImGui::GetWindowPos();
         ImVec2 ws = ImGui::GetWindowSize();
         draw_dex_panel_frame(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
-                             7.0f * ui_mul, 0x08080Au, 0x780E20u, ui_mul);
+                             6.0f * ui_mul, 0x08080Au, 0x780E20u, ui_mul, true);
 
-        float pad = 9.0f * ui_mul;
+        float pad = 8.0f * ui_mul;
+        float inner_w = std::max(80.0f, ws.x - pad * 2.0f);
         ImGui::SetCursorPos(ImVec2(pad, pad));
-        ImGui::BeginGroup();
 
         if (dex_det == nullptr || dex_det->valid == 0u) {
             ImGui::TextDisabled("Loading ROM Pokedex entry...");
         } else {
             static const char *const k_entry_tabs[6] = {
-                "INFO", "STATS", "MOVES", "AREA", "CRY", "FORM"
+                "INFO", "AREA", "CRY", "FORM", "STATS", "MOVES"
             };
             int prev_tab = s_dex_entry_tab;
-            draw_dex_tab_bar("##dex_entry_tabs", k_entry_tabs, 6, s_dex_entry_tab, ui_mul);
-            if (s_dex_entry_tab == 4 && prev_tab != 4) {
+            draw_dex_tab_bar("##dex_entry_tabs", k_entry_tabs, 6, s_dex_entry_tab,
+                             ui_mul, 0x780E20u, 0xE61E3Cu, inner_w, true);
+            if (s_dex_entry_tab == 2 && prev_tab != 2) {
                 s_cry_anim_ms = now_ms;
                 host_dex_request_submit_ex(0, 1, s_dex_shiny ? 1 : 0,
                                            dex_det->species, dex_det->form, now_ms);
             }
 
-            float body_h = std::max(100.0f, ws.y - (ImGui::GetCursorPosY() + pad));
-            if (ImGui::BeginChild("##dex_entry_scroll", ImVec2(std::max(60.0f, ws.x - pad * 2.0f), body_h),
-                                  ImGuiChildFlags_None)) {
+            float scroll_top = ImGui::GetCursorPosY();
+            float scroll_h = std::max(80.0f, ws.y - scroll_top - pad);
+            ImGui::SetCursorPos(ImVec2(pad, scroll_top));
+            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f * ui_mul);
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 240));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 235));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
+            if (ImGui::BeginChild("##dex_entry_scroll", ImVec2(inner_w, scroll_h), ImGuiChildFlags_None)) {
+                float body_w = std::max(60.0f, ImGui::GetContentRegionAvail().x - 2.0f * ui_mul);
                 if (s_dex_entry_tab == 0) {
-                    /* INFO: Clean ROM flavor text on top (like Screenshot 1), then Abilities & Breeding */
+                    /* INFO: Official ROM flavor text + horizontal rule + Abilities + Breeding bars */
                     if (dex_det->flavor_text[0] != '\0') {
-                        ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextUnformatted(dex_det->flavor_text);
+                        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + body_w);
+                        ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "%s", dex_det->flavor_text);
                         ImGui::PopTextWrapPos();
                     } else {
                         ImGui::TextDisabled("No data yet.");
                     }
 
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::Spacing();
+                    ImGui::Dummy(ImVec2(1.0f, 3.0f * ui_mul));
+                    ImVec2 rp = ImGui::GetCursorScreenPos();
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        rp, ImVec2(rp.x + body_w, rp.y + 1.0f), eidos_u32(0x3C0812u, 255));
+                    ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
 
-                    ImGui::TextColored(ImVec4(0.96f, 0.56f, 0.66f, 1.0f), "Abilities");
+                    ImGui::TextColored(ImVec4(0.93f, 0.32f, 0.48f, 1.0f), "ABILITIES");
                     bool any_ab = false;
                     for (int a = 0; a < 3; a++) {
                         if (dex_det->ability_ids[a] == 0u || dex_det->abilities[a][0] == '\0') {
@@ -3075,13 +3181,13 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                         if (a > 0 && dex_det->ability_ids[a] == dex_det->ability_ids[0]) {
                             continue;
                         }
+                        ImGui::SameLine(0.0f, any_ab ? 6.0f * ui_mul : 10.0f * ui_mul);
                         if (any_ab) {
-                            ImGui::SameLine();
                             ImGui::TextDisabled("|");
-                            ImGui::SameLine();
+                            ImGui::SameLine(0.0f, 6.0f * ui_mul);
                         }
                         if (a == 2) {
-                            ImGui::TextColored(ImVec4(0.96f, 0.78f, 0.30f, 1.0f),
+                            ImGui::TextColored(ImVec4(1.00f, 0.74f, 0.16f, 1.0f),
                                                "%s [HA]", dex_det->abilities[a]);
                         } else {
                             ImGui::Text("%s", dex_det->abilities[a]);
@@ -3089,10 +3195,11 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                         any_ab = true;
                     }
                     if (!any_ab) {
+                        ImGui::SameLine(0.0f, 10.0f * ui_mul);
                         ImGui::TextDisabled("Unknown");
                     }
 
-                    ImGui::Spacing();
+                    ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
                     char gbuf[40], egbuf[48], cycbuf[28], crbuf[24];
                     format_gender_ratio(dex_det->gender_ratio, gbuf, sizeof(gbuf));
                     int eg1 = dex_det->egg_group1 < 16u ? (int)dex_det->egg_group1 : 0;
@@ -3105,168 +3212,127 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                     std::snprintf(cycbuf, sizeof(cycbuf), "%u cycles (%u steps)",
                                   (unsigned)dex_det->egg_cycles, (unsigned)dex_det->egg_cycles * 256u);
                     std::snprintf(crbuf, sizeof(crbuf), "%u / 255", (unsigned)dex_det->catch_rate);
-                    draw_dex_info_bar("EGG", egbuf, ui_mul, eidos_theme);
-                    ImGui::Dummy(ImVec2(1.0f, 2.0f * ui_mul));
-                    draw_dex_info_bar("HATCH", cycbuf, ui_mul, eidos_theme);
-                    ImGui::Dummy(ImVec2(1.0f, 2.0f * ui_mul));
-                    draw_dex_info_bar("CATCH", crbuf, ui_mul, eidos_theme);
-                    ImGui::Dummy(ImVec2(1.0f, 2.0f * ui_mul));
-                    draw_dex_info_bar("GENDER", gbuf, ui_mul, eidos_theme);
+                    draw_dex_info_bar("EGG", egbuf, ui_mul, eidos_theme, body_w);
+                    ImGui::Dummy(ImVec2(1.0f, 2.5f * ui_mul));
+                    draw_dex_info_bar("HATCH", cycbuf, ui_mul, eidos_theme, body_w);
+                    ImGui::Dummy(ImVec2(1.0f, 2.5f * ui_mul));
+                    draw_dex_info_bar("CATCH", crbuf, ui_mul, eidos_theme, body_w);
+                    ImGui::Dummy(ImVec2(1.0f, 2.5f * ui_mul));
+                    draw_dex_info_bar("GENDER", gbuf, ui_mul, eidos_theme, body_w);
                 } else if (s_dex_entry_tab == 1) {
-                    /* STATS & EVOLUTION */
-                    static const char *const k_stat_names[6] = {
-                        "HP", "Atk", "Def", "SpA", "SpD", "Spe"
+                    /* AREA: Season pills + Catch 'Em All tag + Kosmos chamfered location cards */
+                    static const char *const k_season_pills[5] = {
+                        "ALL", "SPR", "SUM", "AUT", "WIN"
                     };
-                    ImGui::Text("Base Stats  (BST: %u)", (unsigned)dex_det->bst);
-                    for (int s = 0; s < 6; s++) {
-                        uint8_t val = dex_det->base_stats[s];
-                        float frac = std::clamp(static_cast<float>(val) / 200.0f, 0.0f, 1.0f);
-                        ImGui::Text("%-3s %3u", k_stat_names[s], (unsigned)val);
-                        ImGui::SameLine(105.0f * (ui_mul > 1.0f ? 0.9f : 1.0f));
-                        uint32_t col_rgb = val >= 110u
-                                               ? 0x62FF62u
-                                               : (val >= 75u
-                                                      ? 0x00D5C5u
-                                                      : (val >= 50u ? 0xFFDE31u : 0xFF5231u));
-                        eidos_bar(frac, -1.0f, 0.0f, col_rgb, "");
-                    }
-
-                    ImGui::Spacing();
-                    ImGui::Text("Evolution Family");
-                    if (dex_det->pre_evo_count == 0u && dex_det->evo_count == 0u) {
-                        ImGui::TextDisabled("Does not evolve.");
-                    } else {
-                        bool tfix = dex_det->trade_evo_fix_active != 0u;
-                        for (int i = 0; i < (int)dex_det->pre_evo_count; i++) {
-                            const PokebwDexEvo &e = dex_det->pre_evos[i];
-                            char desc[64];
-                            format_dex_evo_desc(e, tfix, desc, sizeof(desc));
-                            ImGui::TextDisabled("From:");
-                            ImGui::SameLine();
-                            ImGui::PushID(3000 + i);
-                            if (eidos_button_ex(e.target_name, ImVec2(0, 0), 0xE61E3Cu, false, true, true, eidos_theme)) {
-                                s_selected_species = e.target_species;
-                                s_selected_form = 0u;
-                                host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
-                            }
-                            ImGui::PopID();
-                            ImGui::SameLine();
-                            ImGui::TextWrapped("(%s)", desc);
-                        }
-                        for (int i = 0; i < (int)dex_det->evo_count; i++) {
-                            const PokebwDexEvo &e = dex_det->evos[i];
-                            char desc[64];
-                            format_dex_evo_desc(e, tfix, desc, sizeof(desc));
-                            ImGui::TextDisabled("To:");
-                            ImGui::SameLine();
-                            ImGui::PushID(3100 + i);
-                            if (eidos_button_ex(e.target_name, ImVec2(0, 0), 0xE61E3Cu, false, true, true, eidos_theme)) {
-                                s_selected_species = e.target_species;
-                                s_selected_form = 0u;
-                                host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
-                            }
-                            ImGui::PopID();
-                            ImGui::SameLine();
-                            ImGui::TextWrapped("(%s)", desc);
-                        }
-                    }
-                } else if (s_dex_entry_tab == 2) {
-                    /* MOVES */
-                    char l0[24], l1[24], l2[24], l3[24];
-                    std::snprintf(l0, sizeof(l0), "LVL (%u)", (unsigned)dex_det->lvl_count);
-                    std::snprintf(l1, sizeof(l1), "TM/HM (%u)", (unsigned)dex_det->tm_count);
-                    std::snprintf(l2, sizeof(l2), "EGG (%u)", (unsigned)dex_det->egg_count);
-                    std::snprintf(l3, sizeof(l3), "TUTOR (%u)", (unsigned)dex_det->tutor_count);
-                    const char *const m_labels[4] = { l0, l1, l2, l3 };
-                    draw_dex_tab_bar("##dex_move_tabs", m_labels, 4, s_dex_move_tab, ui_mul);
-                    if (s_dex_move_tab == 0) {
-                        draw_dex_move_table("##tbl_lvl", dex_det->lvl_moves, (int)dex_det->lvl_count, 0);
-                    } else if (s_dex_move_tab == 1) {
-                        draw_dex_move_table("##tbl_tm", dex_det->tm_moves, (int)dex_det->tm_count, 1);
-                    } else if (s_dex_move_tab == 2) {
-                        draw_dex_move_table("##tbl_egg", dex_det->egg_moves, (int)dex_det->egg_count, 2);
-                    } else {
-                        draw_dex_move_table("##tbl_tut", dex_det->tutor_moves, (int)dex_det->tutor_count, 2);
-                    }
-                } else if (s_dex_entry_tab == 3) {
-                    /* AREA */
+                    draw_dex_tab_bar("##dex_area_seasons", k_season_pills, 5, s_area_season,
+                                     ui_mul, 0x780E20u, 0xE61E3Cu, 0.0f, false);
                     if (dex_det->loc_catch_em_all_active != 0u) {
-                        ImGui::TextColored(ImVec4(0.40f, 0.88f, 0.96f, 1.0f),
-                                           "Includes Gotta Catch 'Em All! spawns");
+                        ImGui::SameLine(0.0f, 6.0f * ui_mul);
+                        const char *cea = "CATCH 'EM ALL";
+                        ImVec2 csz = dex_calc_text_sz(font_sm, cea);
+                        float cw = csz.x + 12.0f * ui_mul;
+                        float ch = font_sm + 6.0f * ui_mul;
+                        ImGui::Dummy(ImVec2(cw, ch));
+                        ImVec2 cp0 = ImGui::GetItemRectMin();
+                        ImVec2 cp1 = ImGui::GetItemRectMax();
+                        draw_dex_panel_frame(ImGui::GetWindowDrawList(), cp0, cp1,
+                                             3.0f * ui_mul, 0x163414u, 0x94EE18u, ui_mul, true);
+                        dex_draw_text_sz(ImGui::GetWindowDrawList(),
+                                         ImVec2(cp0.x + (cw - csz.x) * 0.5f, cp0.y + (ch - csz.y) * 0.5f),
+                                         font_sm, 0x94EE18u, 0x393939, cea);
+                    } else {
+                        static const char *const k_cur_snames[4] = { "Spring", "Summer", "Autumn", "Winter" };
+                        ImGui::SameLine(0.0f, 8.0f * ui_mul);
+                        ImGui::TextDisabled("(%s)", k_cur_snames[cur_season & 3u]);
                     }
-                    if (dex_det->loc_count == 0u) {
-                        ImGui::TextDisabled("Area unknown / No wild Unova encounters.");
-                        ImGui::TextDisabled("(Obtain via Evolution, Starter/Gift, Static, or Breeding.)");
-                    } else if (ImGui::BeginTable("##dex_locs", 4,
-                                                 ImGuiTableFlags_RowBg |
-                                                     ImGuiTableFlags_SizingFixedFit |
-                                                     ImGuiTableFlags_ScrollY,
-                                                 ImVec2(0.0f, std::min(280.0f, 36.0f * (dex_det->loc_count + 1))))) {
-                        static const char *const k_short_hab[POKEBW_DEX_HABITATS] = {
-                            "Grass/Cave", "Dark Grass", "Phenomena",
-                            "Surf", "Ripple Surf", "Fish", "Ripple Fish"
-                        };
-                        ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthStretch);
-                        ImGui::TableSetupColumn("Habitat", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("Lv / Rate", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableSetupColumn("Season", ImGuiTableColumnFlags_WidthFixed);
-                        ImGui::TableHeadersRow();
-                        for (int l = 0; l < (int)dex_det->loc_count; l++) {
-                            const PokebwDexLocation &loc = dex_det->locations[l];
-                            int hi = loc.habitat < POKEBW_DEX_HABITATS ? (int)loc.habitat : 0;
-                            ImGui::TableNextRow();
-                            ImGui::TableNextColumn();
-                            ImGui::TextUnformatted(loc.place_name);
-                            ImGui::TableNextColumn();
-                            ImGui::TextUnformatted(k_short_hab[hi]);
-                            ImGui::TableNextColumn();
-                            if (loc.min_lv == loc.max_lv) {
-                                ImGui::Text("Lv.%u (%u%%)", (unsigned)loc.min_lv, (unsigned)loc.chance_pct);
-                            } else {
-                                ImGui::Text("Lv.%u-%u (%u%%)", (unsigned)loc.min_lv,
-                                            (unsigned)loc.max_lv, (unsigned)loc.chance_pct);
-                            }
-                            ImGui::TableNextColumn();
-                            if ((loc.seasons_mask & 0x0Fu) == 0x0Fu) {
-                                ImGui::TextDisabled("All");
-                            } else {
-                                char sbuf[16];
-                                int at = 0;
-                                if (loc.seasons_mask & 1u) { sbuf[at++] = 'S'; sbuf[at++] = 'p'; }
-                                if (loc.seasons_mask & 2u) { if (at) sbuf[at++] = '/'; sbuf[at++] = 'S'; sbuf[at++] = 'u'; }
-                                if (loc.seasons_mask & 4u) { if (at) sbuf[at++] = '/'; sbuf[at++] = 'A'; sbuf[at++] = 'u'; }
-                                if (loc.seasons_mask & 8u) { if (at) sbuf[at++] = '/'; sbuf[at++] = 'W'; sbuf[at++] = 'i'; }
-                                sbuf[at] = '\0';
-                                ImGui::TextUnformatted(sbuf);
-                            }
+                    ImGui::Dummy(ImVec2(1.0f, 3.0f * ui_mul));
+
+                    static const char *const k_short_hab[POKEBW_DEX_HABITATS] = {
+                        "Grass / Cave", "Dark Grass", "Phenomena",
+                        "Surf", "Ripple Surf", "Fish", "Ripple Fish"
+                    };
+                    uint8_t s_mask = (s_area_season == 0) ? 0x0Fu : static_cast<uint8_t>(1u << (s_area_season - 1));
+                    int shown_locs = 0;
+                    for (int l = 0; l < (int)dex_det->loc_count; l++) {
+                        const PokebwDexLocation &loc = dex_det->locations[l];
+                        if ((loc.seasons_mask & s_mask) == 0u) {
+                            continue;
                         }
-                        ImGui::EndTable();
+                        int hi = loc.habitat < POKEBW_DEX_HABITATS ? (int)loc.habitat : 0;
+                        float card_h = font_md + font_sm + 13.0f * ui_mul;
+                        ImGui::Dummy(ImVec2(body_w, card_h));
+                        ImVec2 cp0 = ImGui::GetItemRectMin();
+                        ImVec2 cp1 = ImGui::GetItemRectMax();
+                        ImDrawList *cdl = ImGui::GetWindowDrawList();
+                        draw_dex_panel_frame(cdl, cp0, cp1, 4.0f * ui_mul, 0x181818u, 0x393939u, ui_mul, true);
+
+                        float px = 7.0f * ui_mul;
+                        float py1 = cp0.y + 4.5f * ui_mul;
+                        float py2 = py1 + font_md + 2.5f * ui_mul;
+
+                        char rate_buf[16], lv_buf[24], hab_buf[48];
+                        std::snprintf(rate_buf, sizeof(rate_buf), "%u%%", (unsigned)loc.chance_pct);
+                        if (loc.min_lv == loc.max_lv) {
+                            std::snprintf(lv_buf, sizeof(lv_buf), "Lv. %u", (unsigned)loc.min_lv);
+                        } else {
+                            std::snprintf(lv_buf, sizeof(lv_buf), "Lv. %u-%u",
+                                          (unsigned)loc.min_lv, (unsigned)loc.max_lv);
+                        }
+                        if ((loc.seasons_mask & 0x0Fu) == 0x0Fu || s_area_season != 0) {
+                            std::snprintf(hab_buf, sizeof(hab_buf), "%s", k_short_hab[hi]);
+                        } else {
+                            char sb[16];
+                            int at = 0;
+                            if (loc.seasons_mask & 1u) { sb[at++] = 'S'; sb[at++] = 'p'; }
+                            if (loc.seasons_mask & 2u) { if (at) sb[at++] = '/'; sb[at++] = 'S'; sb[at++] = 'u'; }
+                            if (loc.seasons_mask & 4u) { if (at) sb[at++] = '/'; sb[at++] = 'A'; sb[at++] = 'u'; }
+                            if (loc.seasons_mask & 8u) { if (at) sb[at++] = '/'; sb[at++] = 'W'; sb[at++] = 'i'; }
+                            sb[at] = '\0';
+                            std::snprintf(hab_buf, sizeof(hab_buf), "%s  (%s)", k_short_hab[hi], sb);
+                        }
+
+                        float rw = dex_calc_text_sz(font_sm, rate_buf).x;
+                        float lvw = dex_calc_text_sz(font_sm, lv_buf).x;
+                        dex_draw_text_sz(cdl, ImVec2(cp1.x - px - rw, py1), font_sm, 0x94EE18u, 0x393939, rate_buf);
+                        dex_draw_text_sz(cdl, ImVec2(cp1.x - px - lvw, py2), font_sm, 0xD5D5D5u, 0x393939, lv_buf);
+
+                        cdl->PushClipRect(ImVec2(cp0.x + px, cp0.y),
+                                          ImVec2(cp1.x - px - std::max(rw, lvw) - 8.0f * ui_mul, cp1.y), true);
+                        dex_draw_text_sz(cdl, ImVec2(cp0.x + px, py1), font_md, 0xFFFFFFu, 0x393939, loc.place_name);
+                        dex_draw_text_sz(cdl, ImVec2(cp0.x + px, py2), font_sm, 0x00D5C5u, 0x393939, hab_buf);
+                        cdl->PopClipRect();
+                        ImGui::Dummy(ImVec2(1.0f, 2.0f * ui_mul));
+                        shown_locs++;
                     }
-                    if (dex_det->loc_truncated != 0u) {
+                    if (shown_locs == 0) {
+                        ImGui::TextDisabled(dex_det->loc_count == 0u
+                                                ? "No wild Unova encounters."
+                                                : "No spawns in selected season.");
+                        if (dex_det->loc_count == 0u) {
+                            ImGui::TextDisabled("(Obtain via Evolution, Starter/Gift, Static, or Breeding.)");
+                        }
+                    } else if (dex_det->loc_truncated != 0u) {
                         ImGui::TextDisabled("(Showing first %u locations)",
                                             (unsigned)POKEBW_DEX_MAX_LOCATIONS);
                     }
-                } else if (s_dex_entry_tab == 4) {
+                } else if (s_dex_entry_tab == 2) {
                     /* CRY */
-                    float wave_w = std::max(100.0f, ImGui::GetContentRegionAvail().x);
-                    float wave_h = std::clamp(body_h * 0.45f, 64.0f, 120.0f);
-                    ImGui::Dummy(ImVec2(wave_w, wave_h));
+                    float wave_h = std::clamp(scroll_h * 0.48f, 64.0f, 120.0f);
+                    ImGui::Dummy(ImVec2(body_w, wave_h));
                     ImVec2 wp0 = ImGui::GetItemRectMin();
                     ImVec2 wp1 = ImGui::GetItemRectMax();
                     ImDrawList *wdl = ImGui::GetWindowDrawList();
-                    draw_dex_panel_frame(wdl, wp0, wp1, 5.0f * ui_mul, 0x0E0E12u, 0x780E20u, ui_mul);
+                    draw_dex_panel_frame(wdl, wp0, wp1, 5.0f * ui_mul, 0x0E0E12u, 0x780E20u, ui_mul, true);
 
                     bool playing = (s_cry_anim_ms != 0u && now_ms >= s_cry_anim_ms &&
                                     (now_ms - s_cry_anim_ms) < 1100ull);
                     int bars = 18;
-                    float bw = (wave_w - 20.0f * ui_mul) / static_cast<float>(bars);
+                    float bw = (body_w - 20.0f * ui_mul) / static_cast<float>(bars);
                     float cy = (wp0.y + wp1.y) * 0.5f;
                     for (int b = 0; b < bars; b++) {
                         float phase = static_cast<float>(b) * 0.65f +
                                       (playing ? static_cast<float>(now_ms - s_cry_anim_ms) * 0.025f : 0.0f);
-                        float amp = playing
-                                        ? (0.25f + 0.70f * std::fabs(std::sin(phase)))
-                                        : 0.14f;
+                        float amp = playing ? (0.25f + 0.70f * std::fabs(std::sin(phase))) : 0.14f;
                         float bh = (wave_h - 18.0f * ui_mul) * amp;
                         float x0 = wp0.x + 10.0f * ui_mul + static_cast<float>(b) * bw + 2.0f;
                         float x1 = x0 + std::max(3.0f, bw - 4.0f);
@@ -3275,13 +3341,13 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                                            1.5f);
                     }
                     ImGui::Spacing();
-                    if (eidos_button_ex("PLAY CRY##dex_cry_btn", ImVec2(-1.0f, 0.0f),
+                    if (eidos_button_ex("PLAY CRY##dex_cry_btn", ImVec2(body_w, 0.0f),
                                         0xE61E3Cu, playing, true, false, eidos_theme)) {
                         s_cry_anim_ms = now_ms;
                         host_dex_request_submit_ex(0, 1, s_dex_shiny ? 1 : 0,
                                                    dex_det->species, dex_det->form, now_ms);
                     }
-                } else {
+                } else if (s_dex_entry_tab == 3) {
                     /* FORM & SHINY */
                     ImGui::Text("Sprite Variant");
                     if (eidos_button_ex("NORMAL##dex_nrm", ImVec2(0, 0), 0xE61E3Cu,
@@ -3316,14 +3382,116 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                             }
                         }
                     }
+                } else if (s_dex_entry_tab == 4) {
+                    /* STATS & EVOLUTION */
+                    static const char *const k_stat_names[6] = {
+                        "HP", "Atk", "Def", "SpA", "SpD", "Spe"
+                    };
+                    char bst_buf[24];
+                    std::snprintf(bst_buf, sizeof(bst_buf), "BST %u", (unsigned)dex_det->bst);
+                    ImGui::Dummy(ImVec2(body_w, font_md + 3.0f * ui_mul));
+                    ImVec2 hdr_p0 = ImGui::GetItemRectMin();
+                    ImVec2 hdr_p1 = ImGui::GetItemRectMax();
+                    ImDrawList *sdl = ImGui::GetWindowDrawList();
+                    dex_draw_text_sz(sdl, hdr_p0, font_md, 0xFFFFFFu, 0x393939, "BASE STATS");
+                    float bst_w = dex_calc_text_sz(font_md, bst_buf).x;
+                    dex_draw_text_sz(sdl, ImVec2(hdr_p1.x - bst_w, hdr_p0.y), font_md, 0x00D5C5u, 0x393939, bst_buf);
+
+                    float lbl_w = dex_calc_text_sz(font_md, "SpA  255").x + 12.0f * ui_mul;
+                    float bar_w = std::max(60.0f, body_w - lbl_w);
+                    float bar_h = font_sm + 4.0f * ui_mul;
+                    for (int s = 0; s < 6; s++) {
+                        uint8_t val = dex_det->base_stats[s];
+                        float frac = std::clamp(static_cast<float>(val) / 180.0f, 0.0f, 1.0f);
+                        char sbuf[16];
+                        std::snprintf(sbuf, sizeof(sbuf), "%-3s %3u", k_stat_names[s], (unsigned)val);
+                        ImGui::Dummy(ImVec2(lbl_w, bar_h));
+                        ImVec2 lp0 = ImGui::GetItemRectMin();
+                        dex_draw_text_sz(sdl, ImVec2(lp0.x, lp0.y + (bar_h - font_md) * 0.5f),
+                                         font_md, 0xD5D5D5u, 0x393939, sbuf);
+                        ImGui::SameLine(0.0f, 0.0f);
+                        uint32_t col_rgb = val >= 110u
+                                               ? 0x62FF62u
+                                               : (val >= 75u
+                                                      ? 0x00D5C5u
+                                                      : (val >= 50u ? 0xFFDE31u : 0xFF5231u));
+                        eidos_bar(frac, bar_w, bar_h, col_rgb, "");
+                    }
+
+                    ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
+                    ImVec2 sep_p = ImGui::GetCursorScreenPos();
+                    sdl->AddRectFilled(sep_p, ImVec2(sep_p.x + body_w, sep_p.y + 1.0f),
+                                       eidos_u32(0x3C0812u, 255));
+                    ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
+
+                    ImGui::TextColored(ImVec4(0.93f, 0.32f, 0.48f, 1.0f), "EVOLUTION");
+                    if (dex_det->pre_evo_count == 0u && dex_det->evo_count == 0u) {
+                        ImGui::TextDisabled("Does not evolve.");
+                    } else {
+                        bool tfix = dex_det->trade_evo_fix_active != 0u;
+                        for (int i = 0; i < (int)dex_det->pre_evo_count; i++) {
+                            const PokebwDexEvo &e = dex_det->pre_evos[i];
+                            char desc[64];
+                            format_dex_evo_desc(e, tfix, desc, sizeof(desc));
+                            ImGui::TextDisabled("From:");
+                            ImGui::SameLine();
+                            ImGui::PushID(3000 + i);
+                            if (eidos_button_ex(e.target_name, ImVec2(0, 0), 0xE61E3Cu,
+                                                false, true, true, eidos_theme)) {
+                                s_selected_species = e.target_species;
+                                s_selected_form = 0u;
+                                host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
+                            }
+                            ImGui::PopID();
+                            ImGui::SameLine();
+                            ImGui::TextWrapped("(%s)", desc);
+                        }
+                        for (int i = 0; i < (int)dex_det->evo_count; i++) {
+                            const PokebwDexEvo &e = dex_det->evos[i];
+                            char desc[64];
+                            format_dex_evo_desc(e, tfix, desc, sizeof(desc));
+                            ImGui::TextDisabled("%s ->", desc);
+                            ImGui::SameLine();
+                            ImGui::PushID(3100 + i);
+                            if (eidos_button_ex(e.target_name, ImVec2(0, 0), 0xE61E3Cu,
+                                                false, true, true, eidos_theme)) {
+                                s_selected_species = e.target_species;
+                                s_selected_form = 0u;
+                                host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                } else {
+                    /* MOVES */
+                    char l0[24], l1[24], l2[24], l3[24];
+                    std::snprintf(l0, sizeof(l0), "LVL (%u)", (unsigned)dex_det->lvl_count);
+                    std::snprintf(l1, sizeof(l1), "TM/HM (%u)", (unsigned)dex_det->tm_count);
+                    std::snprintf(l2, sizeof(l2), "EGG (%u)", (unsigned)dex_det->egg_count);
+                    std::snprintf(l3, sizeof(l3), "TUTOR (%u)", (unsigned)dex_det->tutor_count);
+                    const char *const m_labels[4] = { l0, l1, l2, l3 };
+                    draw_dex_tab_bar("##dex_move_tabs", m_labels, 4, s_dex_move_tab,
+                                     ui_mul, 0x203414u, 0x94EE18u, body_w, false);
+                    ImGui::Dummy(ImVec2(1.0f, 3.0f * ui_mul));
+                    if (s_dex_move_tab == 0) {
+                        draw_dex_move_table("##tbl_lvl", dex_det->lvl_moves, (int)dex_det->lvl_count, 0, body_w, ui_mul);
+                    } else if (s_dex_move_tab == 1) {
+                        draw_dex_move_table("##tbl_tm", dex_det->tm_moves, (int)dex_det->tm_count, 1, body_w, ui_mul);
+                    } else if (s_dex_move_tab == 2) {
+                        draw_dex_move_table("##tbl_egg", dex_det->egg_moves, (int)dex_det->egg_count, 2, body_w, ui_mul);
+                    } else {
+                        draw_dex_move_table("##tbl_tut", dex_det->tutor_moves, (int)dex_det->tutor_count, 2, body_w, ui_mul);
+                    }
                 }
             }
             ImGui::EndChild();
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
         }
-        ImGui::EndGroup();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
     (void)dex_idx;
 }
 
@@ -3405,7 +3573,7 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
 {
     static bool s_dex_auto_req = false;
     static char s_dex_search[40] = "";
-    static int s_dex_region_mode = 1; /* 1 = Unova (matches Screenshot 2), 0 = National */
+    static int s_dex_region_mode = 1; /* 1 = Unova, 0 = National */
     static int s_dex_sort_az = 0;     /* 0 = Dex #, 1 = A-Z */
     static int s_dex_letter = 0;      /* 0 = All, 1..26 = A..Z */
     static int s_dex_owned_filter = 0;/* 0 = All, 1 = Seen+, 2 = Owned */
@@ -3413,7 +3581,7 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
     static uint8_t s_selected_form = 0u;
     static bool s_dex_shiny = false;
     static int s_dex_view_mode = 0;   /* 0 = List Screen, 1 = Entry Screen */
-    static int s_dex_entry_tab = 0;   /* 0=INFO, 1=STATS, 2=MOVES, 3=AREA, 4=CRY, 5=FORM */
+    static int s_dex_entry_tab = 0;   /* 0=INFO, 1=AREA, 2=CRY, 3=FORM, 4=STATS, 5=MOVES */
     static int s_dex_move_tab = 0;
     static bool s_dex_show_search = false;
     static bool s_dex_show_party = false;
@@ -3454,27 +3622,37 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
 
     int fcount = build_filtered_dex_list(dex_idx, s_dex_search, s_dex_region_mode, s_dex_sort_az,
                                          s_dex_letter, s_dex_owned_filter, s_filtered);
-    float outer_h = std::max(270.0f, ImGui::GetContentRegionAvail().y - 2.0f);
+    float outer_w = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+    float outer_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - 2.0f);
 
-    /* Kosmos In-Game Pokédex Outer Container (#0C0C0E + double crimson border) */
+    /* Exact Kosmos Double-Crimson Modal (#0C0C0E fill, #000 ink + #780E20 outer + #3C0812 inner) */
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-    if (ImGui::BeginChild("##dex_kosmos_shell", ImVec2(-1.0f, outer_h),
+    if (ImGui::BeginChild("##dex_kosmos_shell", ImVec2(outer_w, outer_h),
                           ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 wp = ImGui::GetWindowPos();
         ImVec2 ws = ImGui::GetWindowSize();
-        draw_chamfer_poly(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
-                          9.0f * ui_mul, eidos_u32(0x0C0C0Eu, 248),
-                          eidos_u32(0x780E20u, 255), std::max(1.5f, 1.6f * ui_mul));
-        draw_chamfer_poly(dl, ImVec2(wp.x + 2.0f, wp.y + 2.0f),
-                          ImVec2(wp.x + ws.x - 2.0f, wp.y + ws.y - 2.0f),
+        draw_dex_panel_frame(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
+                             9.0f * ui_mul, 0x0C0C0Eu, 0x780E20u, ui_mul, true);
+        draw_chamfer_poly(dl, ImVec2(wp.x + 2.8f, wp.y + 2.8f),
+                          ImVec2(wp.x + ws.x - 2.8f, wp.y + ws.y - 2.8f),
                           8.0f * ui_mul, 0, eidos_u32(0x3C0812u, 255), 1.0f);
 
-        float pad = 7.0f * ui_mul;
-        float footer_h = ImGui::GetTextLineHeight() + 14.0f * ui_mul;
-        ImGui::SetCursorPos(ImVec2(pad, pad * 0.7f));
-        ImGui::BeginGroup();
+        float inset = 5.0f * ui_mul;
+        float inner_w = std::max(120.0f, ws.x - inset * 2.0f);
+        float hdr_h = ImGui::GetFontSize() + 8.0f * ui_mul;
+        float footer_h = (ImGui::GetFontSize() * 0.78f) + 12.0f * ui_mul;
+        float footer_top_rel = ws.y - inset - footer_h;
+
+        /* Full-width Bottom Hint Bar inside modal (#181818 + 1px #780E20 top rule) */
+        dl->AddRectFilled(ImVec2(wp.x + inset, wp.y + footer_top_rel),
+                          ImVec2(wp.x + ws.x - inset, wp.y + ws.y - inset),
+                          eidos_u32(0x181818u, 244));
+        dl->AddRectFilled(ImVec2(wp.x + inset, wp.y + footer_top_rel),
+                          ImVec2(wp.x + ws.x - inset, wp.y + footer_top_rel + std::max(1.2f, ui_mul)),
+                          eidos_u32(0x780E20u, 255));
 
         if (s_dex_view_mode == 1) {
             /* -------------------- SCREEN 1: INDIVIDUAL ENTRY -------------------- */
@@ -3485,43 +3663,47 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                                    ? dex_idx->unova_no[s_selected_species]
                                    : s_selected_species;
             std::snprintf(right_no, sizeof(right_no), "No. %03u", (unsigned)disp_no);
-            eidos_section_header("POKEDEX", "ENTRY", right_no, 0xE61E3Cu, et);
+            draw_dex_modal_header(dl, ImVec2(wp.x + inset, wp.y + inset), inner_w, hdr_h,
+                                  "POKEDEX", "ENTRY", right_no, ui_mul);
 
+            ImGui::SetCursorPos(ImVec2(inset, inset + hdr_h + 4.0f * ui_mul));
             if (host_dex_status()[0] != '\0') {
                 ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.25f, 1.0f), "%s", host_dex_status());
+                ImGui::SetCursorPosX(inset);
             }
 
-            float pane_h = std::max(180.0f, ws.y - ImGui::GetCursorPosY() - footer_h - pad * 0.8f);
+            float pane_y = ImGui::GetCursorPosY();
+            float pane_h = std::max(160.0f, footer_top_rel - pane_y - 4.0f * ui_mul);
+            float gap = 6.0f * ui_mul;
             bool unused_open = false;
+
             if (is_wide_companion_layout()) {
-                if (ImGui::BeginTable("##dex_entry_split", 2, ImGuiTableFlags_SizingStretchProp)) {
-                    ImGui::TableSetupColumn("Showcase", ImGuiTableColumnFlags_WidthStretch, 0.40f);
-                    ImGui::TableSetupColumn("EntryPages", ImGuiTableColumnFlags_WidthStretch, 0.60f);
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    draw_dex_species_showcase(&dex_det_copy, dex_idx, s_selected_species,
-                                              s_dex_region_mode == 1, true, false, pane_h,
-                                              now_ms, s_dex_shiny, s_selected_form, et, unused_open);
-                    ImGui::TableNextColumn();
-                    draw_dex_detail_pane(&dex_det_copy, dex_idx, s_selected_species, s_selected_form,
-                                         s_dex_shiny, s_dex_entry_tab, s_dex_move_tab,
-                                         s_cry_anim_ms, pane_h, now_ms, et);
-                    ImGui::EndTable();
-                }
-            } else {
-                float show_h = ImGui::GetTextLineHeight() * 2.2f + 106.0f * ui_mul;
+                float left_w = std::floor((inner_w - gap) * 0.40f);
+                float right_w = inner_w - gap - left_w;
+                ImGui::SetCursorPos(ImVec2(inset, pane_y));
                 draw_dex_species_showcase(&dex_det_copy, dex_idx, s_selected_species,
-                                          s_dex_region_mode == 1, true, true, show_h,
+                                          s_dex_region_mode == 1, true, false, left_w, pane_h,
                                           now_ms, s_dex_shiny, s_selected_form, et, unused_open);
-                ImGui::Dummy(ImVec2(1.0f, 4.0f * ui_mul));
-                float ent_h = std::max(140.0f, ws.y - ImGui::GetCursorPosY() - footer_h - pad * 0.6f);
+                ImGui::SetCursorPos(ImVec2(inset + left_w + gap, pane_y));
                 draw_dex_detail_pane(&dex_det_copy, dex_idx, s_selected_species, s_selected_form,
                                      s_dex_shiny, s_dex_entry_tab, s_dex_move_tab,
-                                     s_cry_anim_ms, ent_h, now_ms, et);
+                                     s_cry_anim_ms, gear->season, right_w, pane_h, now_ms, et);
+            } else {
+                float show_h = ImGui::GetFontSize() * 2.1f + 98.0f * ui_mul;
+                ImGui::SetCursorPos(ImVec2(inset, pane_y));
+                draw_dex_species_showcase(&dex_det_copy, dex_idx, s_selected_species,
+                                          s_dex_region_mode == 1, true, true, inner_w, show_h,
+                                          now_ms, s_dex_shiny, s_selected_form, et, unused_open);
+                float ent_y = ImGui::GetCursorPosY() + 3.0f * ui_mul;
+                float ent_h = std::max(130.0f, footer_top_rel - ent_y - 4.0f * ui_mul);
+                ImGui::SetCursorPos(ImVec2(inset, ent_y));
+                draw_dex_detail_pane(&dex_det_copy, dex_idx, s_selected_species, s_selected_form,
+                                     s_dex_shiny, s_dex_entry_tab, s_dex_move_tab,
+                                     s_cry_anim_ms, gear->season, inner_w, ent_h, now_ms, et);
             }
 
-            /* Bottom Hint Strip matching Screenshot 1 */
-            ImGui::SetCursorPos(ImVec2(pad, ws.y - footer_h + 2.0f * ui_mul));
+            /* Entry Footer Hint Strip */
+            ImGui::SetCursorPos(ImVec2(inset + 5.0f * ui_mul, footer_top_rel + 3.0f * ui_mul));
             if (draw_dex_footer_btn("B", "List", false, true, ui_mul)) {
                 s_dex_view_mode = 0;
             }
@@ -3547,6 +3729,15 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                 host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, s_selected_species, 0u, now_ms);
             }
             ImGui::SameLine(0.0f, 8.0f * ui_mul);
+            if (draw_dex_footer_btn("<>", "Page", false, true, ui_mul)) {
+                s_dex_entry_tab = (s_dex_entry_tab + 1) % 6;
+                if (s_dex_entry_tab == 2) {
+                    s_cry_anim_ms = now_ms;
+                    host_dex_request_submit_ex(0, 1, s_dex_shiny ? 1 : 0,
+                                               s_selected_species, s_selected_form, now_ms);
+                }
+            }
+            ImGui::SameLine(0.0f, 8.0f * ui_mul);
             if (draw_dex_footer_btn("SEL", s_dex_region_mode == 1 ? "National" : "Unova",
                                     false, true, ui_mul)) {
                 s_dex_region_mode = 1 - s_dex_region_mode;
@@ -3557,12 +3748,15 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
             if (dex_idx->valid != 0u) {
                 unsigned sn = s_dex_region_mode == 1 ? (unsigned)dex_idx->unova_seen_count : (unsigned)dex_idx->seen_count;
                 unsigned ow = s_dex_region_mode == 1 ? (unsigned)dex_idx->unova_caught_count : (unsigned)dex_idx->caught_count;
-                std::snprintf(counts_hdr, sizeof(counts_hdr), "SEEN %u OWN %u", sn, ow);
+                std::snprintf(counts_hdr, sizeof(counts_hdr), "SEEN %u  OWN %u", sn, ow);
             } else {
                 std::snprintf(counts_hdr, sizeof(counts_hdr), "LOADING...");
             }
-            eidos_section_header("POKEDEX", s_dex_region_mode == 1 ? "UNOVA" : "NATIONAL",
-                                 counts_hdr, 0xE61E3Cu, et);
+            draw_dex_modal_header(dl, ImVec2(wp.x + inset, wp.y + inset), inner_w, hdr_h,
+                                  "POKEDEX", s_dex_region_mode == 1 ? "UNOVA" : "NATIONAL",
+                                  counts_hdr, ui_mul);
+
+            ImGui::SetCursorPos(ImVec2(inset, inset + hdr_h + 4.0f * ui_mul));
 
             if (s_dex_show_party && gear->party_count > 0u) {
                 ImGui::TextDisabled("Party:");
@@ -3588,16 +3782,16 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                     }
                     ImGui::PopID();
                 }
+                ImGui::SetCursorPosX(inset);
             }
 
             if (s_dex_show_search) {
                 static const char *const k_letter_items =
                     "All\0A\0B\0C\0D\0E\0F\0G\0H\0I\0J\0K\0L\0M\0N\0O\0P\0Q\0R\0S\0T\0U\0V\0W\0X\0Y\0Z\0";
                 static const char *const k_owned_items = "All\0Seen+\0Owned\0";
-                ImGui::SetNextItemWidth(std::min(220.0f, ImGui::GetContentRegionAvail().x * 0.45f));
+                ImGui::SetNextItemWidth(std::min(220.0f, inner_w * 0.45f));
                 if (ImGui::InputTextWithHint("##dex_search", "Name or # (e.g. Snivy, 495)",
                                              s_dex_search, sizeof(s_dex_search))) {
-                    /* Auto-switch to National if searching a Unova-excluded # */
                     if (s_dex_region_mode == 1 && dex_idx->valid != 0u && s_dex_search[0] != '\0') {
                         int nq = 0;
                         bool is_n = true;
@@ -3620,84 +3814,89 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                 ImGui::Combo("##own", &s_dex_owned_filter, k_owned_items);
                 fcount = build_filtered_dex_list(dex_idx, s_dex_search, s_dex_region_mode, s_dex_sort_az,
                                                  s_dex_letter, s_dex_owned_filter, s_filtered);
+                ImGui::SetCursorPosX(inset);
             }
 
             if (host_dex_status()[0] != '\0') {
                 ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.25f, 1.0f), "%s", host_dex_status());
+                ImGui::SetCursorPosX(inset);
             }
 
-            float pane_h = std::max(180.0f, ws.y - ImGui::GetCursorPosY() - footer_h - pad * 0.8f);
+            float pane_y = ImGui::GetCursorPosY();
+            float pane_h = std::max(160.0f, footer_top_rel - pane_y - 4.0f * ui_mul);
+            float gap = 6.0f * ui_mul;
+            float row_h = std::max(ImGui::GetFontSize() * 2.15f, 36.0f * ui_mul);
             bool wide = is_wide_companion_layout();
+
             if (wide) {
-                /* Match Screenshot 2: LEFT 56% = Species List, RIGHT 44% = Preview Showcase */
-                if (ImGui::BeginTable("##dex_list_split", 2, ImGuiTableFlags_SizingStretchProp)) {
-                    ImGui::TableSetupColumn("Rows", ImGuiTableColumnFlags_WidthStretch, 0.56f);
-                    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 0.44f);
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
+                /* 55% Left Species List + Crimson Scrollbar | 45% Right Showcase */
+                float left_w = std::floor((inner_w - gap) * 0.55f);
+                float right_w = inner_w - gap - left_w;
 
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(18, 18, 22, 240));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 240));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
-                    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 7.0f * ui_mul);
-                    if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, pane_h), ImGuiChildFlags_None)) {
-                        if (dex_idx->valid != 0u && fcount > 0) {
-                            float rh = std::max(ImGui::GetTextLineHeight() * 2.15f, 38.0f * ui_mul) +
-                                       ImGui::GetStyle().ItemSpacing.y;
-                            ImGuiListClipper clipper;
-                            clipper.Begin(fcount, rh);
-                            while (clipper.Step()) {
-                                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
-                                    uint16_t sp = s_filtered[i];
-                                    bool clicked = false;
-                                    draw_dex_list_row(dex_idx, sp, s_dex_region_mode == 1,
-                                                      sp == s_selected_species, clicked);
-                                    if (clicked) {
-                                        if (sp == s_selected_species) {
-                                            s_dex_view_mode = 1;
-                                        } else {
-                                            s_selected_species = sp;
-                                            s_selected_form = 0u;
-                                            host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, sp, 0u, now_ms);
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            ImGui::TextDisabled(dex_idx->valid == 0u ? "Loading ROM Pokedex..." : "No matching species.");
-                        }
-                    }
-                    ImGui::EndChild();
-                    ImGui::PopStyleVar();
-                    ImGui::PopStyleColor(3);
-
-                    ImGui::TableNextColumn();
-                    bool open_entry = false;
-                    draw_dex_species_showcase(&dex_det_copy, dex_idx, s_selected_species,
-                                              s_dex_region_mode == 1, false, false, pane_h,
-                                              now_ms, s_dex_shiny, s_selected_form, et, open_entry);
-                    if (open_entry) {
-                        s_dex_view_mode = 1;
-                    }
-                    ImGui::EndTable();
-                }
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(18, 18, 22, 240));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 240));
+                ImGui::SetCursorPos(ImVec2(inset, pane_y));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * ui_mul, 2.5f * ui_mul));
+                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f * ui_mul);
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 245));
                 ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
-                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 7.0f * ui_mul);
-                if (ImGui::BeginChild("##dex_list", ImVec2(-1.0f, pane_h), ImGuiChildFlags_None)) {
+                if (ImGui::BeginChild("##dex_list", ImVec2(left_w, pane_h), ImGuiChildFlags_None)) {
                     if (dex_idx->valid != 0u && fcount > 0) {
-                        float rh = std::max(ImGui::GetTextLineHeight() * 2.15f, 38.0f * ui_mul) +
-                                   ImGui::GetStyle().ItemSpacing.y;
+                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * ui_mul);
                         ImGuiListClipper clipper;
-                        clipper.Begin(fcount, rh);
+                        clipper.Begin(fcount, row_h + ImGui::GetStyle().ItemSpacing.y);
                         while (clipper.Step()) {
                             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
                                 uint16_t sp = s_filtered[i];
                                 bool clicked = false;
                                 draw_dex_list_row(dex_idx, sp, s_dex_region_mode == 1,
-                                                  sp == s_selected_species, clicked);
+                                                  sp == s_selected_species, row_w, row_h, clicked);
+                                if (clicked) {
+                                    if (sp == s_selected_species) {
+                                        s_dex_view_mode = 1;
+                                    } else {
+                                        s_selected_species = sp;
+                                        s_selected_form = 0u;
+                                        host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, sp, 0u, now_ms);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ImGui::TextDisabled(dex_idx->valid == 0u ? "Loading ROM Pokedex..." : "No matching species.");
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor(3);
+                ImGui::PopStyleVar(3);
+
+                ImGui::SetCursorPos(ImVec2(inset + left_w + gap, pane_y));
+                bool open_entry = false;
+                draw_dex_species_showcase(&dex_det_copy, dex_idx, s_selected_species,
+                                          s_dex_region_mode == 1, false, false, right_w, pane_h,
+                                          now_ms, s_dex_shiny, s_selected_form, et, open_entry);
+                if (open_entry) {
+                    s_dex_view_mode = 1;
+                }
+            } else {
+                ImGui::SetCursorPos(ImVec2(inset, pane_y));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * ui_mul, 2.5f * ui_mul));
+                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f * ui_mul);
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 245));
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
+                if (ImGui::BeginChild("##dex_list", ImVec2(inner_w, pane_h), ImGuiChildFlags_None)) {
+                    if (dex_idx->valid != 0u && fcount > 0) {
+                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * ui_mul);
+                        ImGuiListClipper clipper;
+                        clipper.Begin(fcount, row_h + ImGui::GetStyle().ItemSpacing.y);
+                        while (clipper.Step()) {
+                            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
+                                uint16_t sp = s_filtered[i];
+                                bool clicked = false;
+                                draw_dex_list_row(dex_idx, sp, s_dex_region_mode == 1,
+                                                  sp == s_selected_species, row_w, row_h, clicked);
                                 if (clicked) {
                                     s_selected_species = sp;
                                     s_selected_form = 0u;
@@ -3711,12 +3910,12 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                     }
                 }
                 ImGui::EndChild();
-                ImGui::PopStyleVar();
                 ImGui::PopStyleColor(3);
+                ImGui::PopStyleVar(3);
             }
 
-            /* Bottom Hint Strip matching Screenshot 2 */
-            ImGui::SetCursorPos(ImVec2(pad, ws.y - footer_h + 2.0f * ui_mul));
+            /* List Footer Hint Strip */
+            ImGui::SetCursorPos(ImVec2(inset + 5.0f * ui_mul, footer_top_rel + 3.0f * ui_mul));
             bool first_btn = true;
             if (wide) {
                 if (draw_dex_footer_btn("A", "Info", false, true, ui_mul)) {
@@ -3748,11 +3947,10 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                 host_dex_request_submit_ex(1, 0, s_dex_shiny ? 1 : 0, s_selected_species, s_selected_form, now_ms);
             }
         }
-
-        ImGui::EndGroup();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
 }
 
 void draw_companion_backups_tab(const PokebwGearSnapshot *gear)

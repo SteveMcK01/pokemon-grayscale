@@ -11,6 +11,7 @@ extern "C" {
 
 void  pokebw_wild_tick(void *mmdlSys);
 void  pokebw_wild_on_delete_sys(void *mmdlSys);
+void  pokebw_wild_release_for_save(void *mmdlSys);
 void  pokebw_wild_force_reload(void *mmdlSys);
 void *pokebw_wild_check_encounter(void *gameSystem, void *fieldMap);
 

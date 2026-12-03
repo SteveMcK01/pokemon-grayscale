@@ -3435,6 +3435,7 @@ if(NOT _eidos_ovls STREQUAL "")
         target_sources(eidos_boot PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_follower.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_wild.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_save_guard.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_shiny.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_repel.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_hm_shortcut.c
@@ -3446,6 +3447,10 @@ if(NOT _eidos_ovls STREQUAL "")
             "-Wl,--wrap=ov010_FLDMMDL_UpdateSysProc"
             "-Wl,--wrap=ov021_FIELDMAP_DeleteMmdlSys"
             "-Wl,--wrap=ov021_FLDMMDL_BLACT_AddRes"
+            "-Wl,--wrap=ov021_FLDMMDL_BLACT_Init"
+            "-Wl,--wrap=ov010_REPORT_EVENT_Main"
+            "-Wl,--wrap=ov021_FIELD_PLAYER_StepFormChange"
+            "-Wl,--wrap=ov021_FIELD_PLAYER_CheckAnimePaused"
             "-Wl,--wrap=ov021_FIELD_ENCOUNT_CreatePersonality"
             "-Wl,--wrap=POKE_TOOL_CreatePersonalRnd"
             "-Wl,--wrap=ov021_SODATEYA_ApplyMasudaMethod"

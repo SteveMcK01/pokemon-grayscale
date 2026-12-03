@@ -22,6 +22,7 @@
 #include "pokebw_wild.h"
 #include "pokebw_follower.h"
 #include "pokebw_ow_sprites.h"
+#include "pokebw_save_guard.h"
 #include "pokebw_shiny.h"
 #include "pokebw_settings_ids.h"
 
@@ -242,6 +243,7 @@ extern void  ov010_FLDMMDL_SetGridOldX(void *mmdl, int16_t x) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetGridOldY(void *mmdl, int y) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetGridOldZ(void *mmdl, int z) POKEBW_WILD_WEAK;
 extern void  ov010_FLDMMDL_SetZoneId(void *mmdl, uint16_t zoneId) POKEBW_WILD_WEAK;
+extern int   ov010_FLDMMDL_CheckSameObjCodeOther(void *mmdl, uint32_t objCode) POKEBW_WILD_WEAK;
 extern void *ov010_EVENT_BATTLE_CreateScriptedBattle(
     void *gameSystem, void *battleSrc, void *btlSetup, int returnImmediately, int effectId) POKEBW_WILD_WEAK;
 
@@ -351,10 +353,19 @@ static void slot_reset(struct WildSlot *s)
 
 static void slot_despawn(void *sys, struct WildSlot *s)
 {
+    uint16_t code = s->obj_code;
+    int shared = 0;
+
     if (s->active && s->mmdl != NULL && sys != NULL &&
         ov010_FLDMMDL_SysSearchObjId != NULL && ov010_FLDMMDL_DeleteMmdl != NULL) {
         if (ov010_FLDMMDL_SysSearchObjId(sys, s->obj_id) == s->mmdl) {
+            if (code != 0u && ov010_FLDMMDL_CheckSameObjCodeOther != NULL) {
+                shared = (ov010_FLDMMDL_CheckSameObjCodeOther(s->mmdl, (uint32_t)code) != 0);
+            }
             ov010_FLDMMDL_DeleteMmdl(s->mmdl);
+            if (!shared && code != 0u) {
+                pokebw_blact_cleanup_guest_res(sys, code);
+            }
         }
     }
     slot_reset(s);
@@ -664,6 +675,9 @@ static int spawn_wild_in_slot(
     if (obj_code == 0u) {
         return 0;
     }
+    if (!pokebw_blact_has_res(sys, obj_code) && pokebw_blact_free_res_slots(sys) < 8) {
+        return 0;
+    }
 
     memset(&hdr, 0, sizeof(hdr));
     hdr.objId = (uint16_t)(WILD_OBJ_ID_BASE + (uint16_t)slot_idx);
@@ -904,6 +918,10 @@ void pokebw_wild_tick(void *sys)
     if (GAME_DATA_IsSaving != NULL && GAME_DATA_IsSaving(gd) != 0) {
         return;
     }
+    if (pokebw_field_is_save_subscreen(fieldMap)) {
+        pokebw_wild_release_for_save(sys);
+        return;
+    }
 
     zoneId = ov021_FIELDMAP_GetZoneId(fieldMap);
     if (g_zone != 0xFFFFu && g_zone != zoneId) {
@@ -1116,6 +1134,23 @@ void pokebw_wild_on_delete_sys(void *sys)
 
 void pokebw_wild_force_reload(void *sys)
 {
+    pokebw_wild_on_delete_sys(sys);
+}
+
+void pokebw_wild_release_for_save(void *sys)
+{
+    uint32_t i;
+    int any_active = 0;
+
+    for (i = 0u; i < WILD_MAX_SLOTS; i++) {
+        if (g_slots[i].active) {
+            any_active = 1;
+            break;
+        }
+    }
+    if (!any_active) {
+        return;
+    }
     pokebw_wild_on_delete_sys(sys);
 }
 

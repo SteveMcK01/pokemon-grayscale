@@ -19,6 +19,7 @@
 
 #include "pokebw_follower.h"
 #include "pokebw_ow_sprites.h"
+#include "pokebw_save_guard.h"
 #include "pokebw_settings_ids.h"
 #include "pokebw_wild.h"
 
@@ -210,6 +211,7 @@ extern void  ov010_FLDMMDL_SetGridOldX(void *mmdl, int16_t x) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetGridOldY(void *mmdl, int16_t y) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetGridOldZ(void *mmdl, int16_t z) POKEBW_FOL_WEAK;
 extern void  ov010_FLDMMDL_SetZoneId(void *mmdl, uint16_t zoneId) POKEBW_FOL_WEAK;
+extern int   ov010_FLDMMDL_CheckSameObjCodeOther(void *mmdl, uint32_t objCode) POKEBW_FOL_WEAK;
 
 /* ov021 symbols */
 extern void    *ov021_FIELDMAP_GetGameSystem(void *fieldMap) POKEBW_FOL_WEAK;
@@ -510,15 +512,31 @@ static void follower_reset_state(int clear_trail)
 
 static void follower_despawn(void *sys, int clear_trail)
 {
+    uint16_t code = g_obj_code;
+    int shared = 0;
+
     if (g_mmdl != NULL && sys != NULL &&
         ov010_FLDMMDL_SysSearchObjId != NULL &&
         ov010_FLDMMDL_DeleteMmdl != NULL) {
         void *found = ov010_FLDMMDL_SysSearchObjId(sys, FOLLOWER_OBJ_ID);
         if (found == g_mmdl) {
+            if (code != 0u && ov010_FLDMMDL_CheckSameObjCodeOther != NULL) {
+                shared = (ov010_FLDMMDL_CheckSameObjCodeOther(g_mmdl, (uint32_t)code) != 0);
+            }
             ov010_FLDMMDL_DeleteMmdl(g_mmdl);
+            if (!shared && code != 0u) {
+                pokebw_blact_cleanup_guest_res(sys, code);
+            }
         }
     }
     follower_reset_state(clear_trail);
+}
+
+void pokebw_follower_release_for_save(void *sys)
+{
+    if (g_mmdl != NULL && sys != NULL && g_sys == sys) {
+        follower_despawn(sys, 0);
+    }
 }
 
 static struct PokebwFldeffShadowWork *find_shadow_work_for_mmdl(
@@ -660,6 +678,9 @@ static void follower_spawn(
     if (ov010_FLDMMDL_SysGetFreeMmdl(sys) == NULL) {
         return;
     }
+    if (!pokebw_blact_has_res(sys, objCode) && pokebw_blact_free_res_slots(sys) < 4) {
+        return;
+    }
 
     if (g_trail_len == 0u) {
         trail_seed_behind(ppos, pdir, dist);
@@ -785,6 +806,10 @@ static void pokebw_follower_tick(void *sys)
         return;
     }
     if (GAME_DATA_IsSaving != NULL && GAME_DATA_IsSaving(gd) != 0) {
+        return;
+    }
+    if (pokebw_field_is_save_subscreen(fieldMap)) {
+        pokebw_follower_release_for_save(sys);
         return;
     }
 

@@ -6699,7 +6699,7 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
                 }
             }
 
-            if (pokebw_settings_get(POKEBW_SET_CATCH_EM_ALL) != 0) {
+            if (gear->catch_em_all_active != 0u) {
                 const char *cea = "CEA";
                 float c_fs = 8.4f * k;
                 ImVec2 c_sz = dex_calc_text_sz(c_fs, cea);

@@ -8,6 +8,7 @@
 #include "pokebw_settings_ids.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,8 +62,12 @@ static PokebwGearSnapshot g_gear_snap;
 static char g_backup_status[160] = "";
 static unsigned g_dex_req_word = 0u;
 static unsigned long long g_dex_req_ms = 0;
+static pthread_mutex_t g_dex_mu = PTHREAD_MUTEX_INITIALIZER;
 static PokebwDexIndex g_dex_index;
 static PokebwDexDetail g_dex_detail;
+static uint32_t g_dex_detail_gen = 0u;
+static PokebwDexIconAtlas *g_dex_icons = NULL;
+static uint32_t g_dex_icons_gen = 0u;
 static char g_dex_status[160] = "";
 static unsigned g_map_req_mode = 0u;
 static unsigned long long g_map_req_ms = 0;
@@ -1059,28 +1064,42 @@ const char *host_backup_status(void)
     return g_backup_status;
 }
 
+void host_dex_request_submit_ex(
+    int want_index, int play_cry, int shiny, uint16_t species, uint8_t form, unsigned long long now_ms)
+{
+    pthread_mutex_lock(&g_dex_mu);
+    g_dex_req_ms = now_ms;
+    g_dex_req_word = pokebw_dex_pack_ex(want_index, play_cry, shiny, species, form);
+    if (!play_cry) {
+        snprintf(g_dex_status, sizeof(g_dex_status), "Loading Pokedex data...");
+    }
+    pthread_mutex_unlock(&g_dex_mu);
+}
+
 void host_dex_request_submit(int want_index, uint16_t species, uint8_t form, unsigned long long now_ms)
 {
-    g_dex_req_ms = now_ms;
-    g_dex_req_word = pokebw_dex_pack(want_index, species, form);
-    snprintf(g_dex_status, sizeof(g_dex_status), "Loading Pokedex data...");
+    host_dex_request_submit_ex(want_index, 0, 0, species, form, now_ms);
 }
 
 unsigned host_dex_request_poll(unsigned long long now_ms)
 {
     unsigned word;
 
+    pthread_mutex_lock(&g_dex_mu);
     if (g_dex_req_word == 0u) {
+        pthread_mutex_unlock(&g_dex_mu);
         return 0u;
     }
     if (now_ms > g_dex_req_ms && (now_ms - g_dex_req_ms) > 5000ull) {
         g_dex_req_word = 0u;
         snprintf(g_dex_status, sizeof(g_dex_status),
                  "Pokedex lookup requires free-roam overworld.");
+        pthread_mutex_unlock(&g_dex_mu);
         return 0u;
     }
     word = g_dex_req_word;
     g_dex_req_word = 0u;
+    pthread_mutex_unlock(&g_dex_mu);
     return word;
 }
 
@@ -1089,10 +1108,12 @@ void host_dex_index_update(const PokebwDexIndex *idx)
     if (idx == NULL) {
         return;
     }
+    pthread_mutex_lock(&g_dex_mu);
     g_dex_index = *idx;
     if (g_dex_index.valid != 0u) {
         g_dex_status[0] = '\0';
     }
+    pthread_mutex_unlock(&g_dex_mu);
 }
 
 const PokebwDexIndex *host_dex_index_get(void)
@@ -1105,15 +1126,88 @@ void host_dex_detail_update(const PokebwDexDetail *detail)
     if (detail == NULL) {
         return;
     }
+    pthread_mutex_lock(&g_dex_mu);
     g_dex_detail = *detail;
+    g_dex_detail_gen++;
     if (g_dex_detail.valid != 0u) {
         g_dex_status[0] = '\0';
     }
+    pthread_mutex_unlock(&g_dex_mu);
 }
 
 const PokebwDexDetail *host_dex_detail_get(void)
 {
     return &g_dex_detail;
+}
+
+uint32_t host_dex_detail_gen(void)
+{
+    uint32_t g;
+    pthread_mutex_lock(&g_dex_mu);
+    g = g_dex_detail_gen;
+    pthread_mutex_unlock(&g_dex_mu);
+    return g;
+}
+
+int host_dex_detail_copy(PokebwDexDetail *out, uint32_t *out_gen)
+{
+    int ok = 0;
+    if (out == NULL) {
+        return 0;
+    }
+    pthread_mutex_lock(&g_dex_mu);
+    if (g_dex_detail.valid != 0u) {
+        *out = g_dex_detail;
+        ok = 1;
+    }
+    if (out_gen != NULL) {
+        *out_gen = g_dex_detail_gen;
+    }
+    pthread_mutex_unlock(&g_dex_mu);
+    return ok;
+}
+
+void host_dex_icons_update(const PokebwDexIconAtlas *atlas)
+{
+    if (atlas == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&g_dex_mu);
+    if (g_dex_icons == NULL) {
+        g_dex_icons = (PokebwDexIconAtlas *)malloc(sizeof(*g_dex_icons));
+    }
+    if (g_dex_icons != NULL) {
+        *g_dex_icons = *atlas;
+        g_dex_icons_gen++;
+    }
+    pthread_mutex_unlock(&g_dex_mu);
+}
+
+uint32_t host_dex_icons_gen(void)
+{
+    uint32_t g;
+    pthread_mutex_lock(&g_dex_mu);
+    g = g_dex_icons_gen;
+    pthread_mutex_unlock(&g_dex_mu);
+    return g;
+}
+
+int host_dex_icons_copy(PokebwDexIconAtlas *out, uint32_t *out_gen)
+{
+    int ok = 0;
+    if (out == NULL) {
+        return 0;
+    }
+    pthread_mutex_lock(&g_dex_mu);
+    if (g_dex_icons != NULL && g_dex_icons->valid != 0u) {
+        *out = *g_dex_icons;
+        ok = 1;
+    }
+    if (out_gen != NULL) {
+        *out_gen = g_dex_icons_gen;
+    }
+    pthread_mutex_unlock(&g_dex_mu);
+    return ok;
 }
 
 const char *host_dex_status(void)

@@ -149,11 +149,17 @@ const char *host_backup_status(void);
 
 /* Phase 4.8: Built-in Pokédex Lookup cache & requests (host <-> wasm). */
 void host_dex_request_submit(int want_index, uint16_t species, uint8_t form, unsigned long long now_ms);
+void host_dex_request_submit_ex(int want_index, int play_cry, int shiny, uint16_t species, uint8_t form, unsigned long long now_ms);
 unsigned host_dex_request_poll(unsigned long long now_ms);
 void host_dex_index_update(const PokebwDexIndex *idx);
 const PokebwDexIndex *host_dex_index_get(void);
 void host_dex_detail_update(const PokebwDexDetail *detail);
 const PokebwDexDetail *host_dex_detail_get(void);
+uint32_t host_dex_detail_gen(void);
+int  host_dex_detail_copy(PokebwDexDetail *out, uint32_t *out_gen);
+void host_dex_icons_update(const PokebwDexIconAtlas *atlas);
+uint32_t host_dex_icons_gen(void);
+int  host_dex_icons_copy(PokebwDexIconAtlas *out, uint32_t *out_gen);
 const char *host_dex_status(void);
 
 /* Phase 4.9: Overhead Area Item Map cache & requests (host <-> wasm). */

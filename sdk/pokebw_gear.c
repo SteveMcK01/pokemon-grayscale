@@ -256,7 +256,7 @@ static struct {
     int member;
     uint8_t *data;
     uint32_t size;
-} g_banks[8];
+} g_banks[16];
 
 static uint16_t rd16_le(const uint8_t *p)
 {
@@ -278,7 +278,7 @@ static const uint8_t *msg_bank_get(int member, uint32_t *out_size)
     long n;
     uint8_t *buf;
 
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 16; i++) {
         if (g_banks[i].member == member) {
             *out_size = g_banks[i].size;
             return g_banks[i].data;
@@ -376,7 +376,7 @@ static int gear_msg_line(int member, uint32_t idx, char *out, int cap)
 {
     uint32_t size = 0, count, sect, off, chars, i;
     const uint8_t *b = msg_bank_get(member, &size);
-    uint16_t units[128];
+    uint16_t units[256];
     uint16_t key;
 
     if (cap <= 0) {
@@ -393,7 +393,7 @@ static int gear_msg_line(int member, uint32_t idx, char *out, int cap)
     }
     off = rd32_le(b + sect + 4u + 8u * idx);
     chars = rd16_le(b + sect + 4u + 8u * idx + 4u);
-    if (chars == 0u || chars > 128u || sect + (uint64_t)off + 2ull * chars > size) {
+    if (chars == 0u || chars > 256u || sect + (uint64_t)off + 2ull * chars > size) {
         return 0;
     }
     key = (uint16_t)((idx + 3u) * 0x2983u);

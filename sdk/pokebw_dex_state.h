@@ -23,19 +23,33 @@ extern "C" {
 #define POKEBW_DEX_MAX_TUTOR_MOVES 8
 #define POKEBW_DEX_MAX_LOCATIONS   48
 #define POKEBW_DEX_HABITATS        7
+#define POKEBW_DEX_SPRITE_MAX      96
+#define POKEBW_DEX_ICON_BYTES      512
 
 /* Request packing between host and wasm (bw_host_dex_request_poll). */
-static inline uint32_t pokebw_dex_pack(int want_index, uint16_t species, uint8_t form)
+static inline uint32_t pokebw_dex_pack_ex(
+    int want_index, int play_cry, int shiny, uint16_t species, uint8_t form)
 {
     return (want_index ? (1u << 24) : 0u) |
+           (shiny      ? (1u << 25) : 0u) |
+           (play_cry   ? (1u << 26) : 0u) |
            (((uint32_t)form & 0xFFu) << 16) |
            ((uint32_t)species & 0xFFFFu);
+}
+
+static inline uint32_t pokebw_dex_pack(int want_index, uint16_t species, uint8_t form)
+{
+    return pokebw_dex_pack_ex(want_index, 0, 0, species, form);
 }
 
 typedef struct {
     uint32_t valid;
     uint16_t count;
-    uint8_t  pad[2];
+    uint16_t seen_count;
+    uint16_t caught_count;
+    uint16_t unova_seen_count;
+    uint16_t unova_caught_count;
+    uint16_t unova_no[POKEBW_DEX_MAX_SPECIES + 1]; /* 0xFFFF if not in Unova Dex */
     uint8_t  type1[POKEBW_DEX_MAX_SPECIES + 1];
     uint8_t  type2[POKEBW_DEX_MAX_SPECIES + 1];
     uint8_t  dex_state[POKEBW_DEX_MAX_SPECIES + 1]; /* 0=New, 1=Seen, 2=Caught */
@@ -111,7 +125,24 @@ typedef struct {
     uint8_t           loc_truncated;
     uint8_t           pad_loc[2];
     PokebwDexLocation locations[POKEBW_DEX_MAX_LOCATIONS];
+    uint8_t           shiny;
+    uint8_t           pad_ex;
+    uint16_t          unova_no;
+    uint16_t          sprite_w;
+    uint16_t          sprite_h;
+    char              height_str[24];
+    char              weight_str[24];
+    char              flavor_text[256];
+    uint8_t           sprite_rgba[POKEBW_DEX_SPRITE_MAX * POKEBW_DEX_SPRITE_MAX * 4];
 } PokebwDexDetail;
+
+typedef struct {
+    uint32_t valid;
+    uint16_t pal_bgr555[3][16];
+    uint8_t  pal_bank[POKEBW_DEX_MAX_SPECIES + 1];
+    uint8_t  pad[2];
+    uint8_t  tiles[POKEBW_DEX_MAX_SPECIES + 1][POKEBW_DEX_ICON_BYTES];
+} PokebwDexIconAtlas;
 
 #ifdef __cplusplus
 }

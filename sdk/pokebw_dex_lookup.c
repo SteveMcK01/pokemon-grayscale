@@ -31,17 +31,26 @@
 #define POKEBW_DEX_WEAK
 #endif
 
-#define MSG_ITEM_BANK     54
-#define MSG_SPECIES_BANK  70
-#define MSG_PLACE_BANK    89
-#define MSG_ABILITY_BANK  182
-#define MSG_MOVE_BANK     203
-#define MSG_CATEGORY_BANK 260
+#define MSG_ITEM_BANK      54
+#define MSG_SPECIES_BANK   70
+#define MSG_PLACE_BANK     89
+#define MSG_ABILITY_BANK   182
+#define MSG_MOVE_BANK      203
+#define MSG_ENTRY_BANK     236
+#define MSG_HEIGHT_BANK    245
+#define MSG_CATEGORY_BANK  260
+#define MSG_WEIGHT_BANK    268
 
-#define BW_ZONEDATA_ARC   0x0Cu
-#define BW_EGG_MOVE_ARC   0x7Bu
-#define BW_ENCOUNT_ARC    0x7Eu
-#define BW_TEMP_HEAP      0x8015u
+#define BW_ZONEDATA_ARC    0x0Cu
+#define BW_EGG_MOVE_ARC    0x7Bu
+#define BW_ENCOUNT_ARC     0x7Eu
+#define BW_TEMP_HEAP       0x8015u
+
+#define DEX_ICON_PAL_ADDR   0x0209E474u
+#define DEX_ICON_PAL_BYTES  0x300u
+#define DEX_REGIONAL_ARC    "a/0/1/6"
+#define DEX_REGIONAL_MEMBER 0x29Cu
+#define DEX_ICON_ARC        "a/0/0/7"
 
 #if defined(__wasm__)
 struct PokebwDexEvoRow {
@@ -104,8 +113,22 @@ extern uint32_t ZONEDATA_GetEncountId(uint32_t id) POKEBW_DEX_WEAK;
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_DEX_WEAK;
 extern void pokebw_catch_em_all_apply_if_enabled(void *encountData, uint32_t zoneId) POKEBW_DEX_WEAK;
 
+struct PokebwDexUiImage {
+    int w;
+    int h;
+    const uint8_t *rgba;
+};
+
+extern const struct PokebwDexUiImage *ui_mon_front(uint16_t species, uint8_t form, int shiny) POKEBW_DEX_WEAK;
+extern const struct PokebwDexUiImage *ui_mon_icon(uint16_t species, uint8_t form, int frame) POKEBW_DEX_WEAK;
+extern uint32_t PM_VOICE_Play(uint32_t species, uint32_t form, uint32_t pan, uint32_t dual,
+                              uint32_t volumeBiasB, uint32_t frequencyOffsetB,
+                              uint32_t reverse, void **recordedVoice) POKEBW_DEX_WEAK;
+
 static PokebwDexIndex g_dex_index;
 static PokebwDexDetail g_dex_detail;
+static PokebwDexIconAtlas g_dex_icons;
+static int g_icons_pushed = 0;
 
 static const uint16_t k_tutor_moves[7] = {
     520u, /* 0: Grass Pledge (0x208) */
@@ -195,6 +218,107 @@ static void fill_evo_param_name(PokebwDexEvo *e)
     }
 }
 
+static void load_unova_numbers(uint16_t out[POKEBW_DEX_MAX_SPECIES + 1])
+{
+    BwArcFile arc;
+    uint8_t raw[650u * 2u];
+    uint16_t sp;
+
+    for (sp = 0u; sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
+        out[sp] = 0xFFFFu;
+    }
+    if (bw_arc_open(&arc, DEX_REGIONAL_ARC) != 0) {
+        return;
+    }
+    if (DEX_REGIONAL_MEMBER < arc.count &&
+        bw_arc_member_size(&arc, DEX_REGIONAL_MEMBER) == (long)sizeof(raw) &&
+        bw_arc_read_member(&arc, DEX_REGIONAL_MEMBER, raw, (uint32_t)sizeof(raw)) == (long)sizeof(raw)) {
+        for (sp = 1u; sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
+            uint16_t v = (uint16_t)raw[sp * 2u] | ((uint16_t)raw[sp * 2u + 1u] << 8);
+            out[sp] = (v == 999u) ? 0xFFFFu : v;
+        }
+    }
+    bw_arc_close(&arc);
+}
+
+static void build_and_push_icon_atlas(void)
+{
+    BwArcFile arc_ico;
+    const uint8_t *ptab;
+    uint8_t *pal_buf;
+    long pal_sz;
+    uint8_t tile_buf[1600];
+    uint16_t sp;
+    int b, i;
+
+    if (g_icons_pushed) {
+        return;
+    }
+    if (bw_arc_open(&arc_ico, DEX_ICON_ARC) != 0) {
+        return;
+    }
+    memset(&g_dex_icons, 0, sizeof(g_dex_icons));
+    pal_sz = bw_arc_member_size(&arc_ico, 0u);
+    if (pal_sz <= 0x28l) {
+        bw_arc_close(&arc_ico);
+        return;
+    }
+    pal_buf = (uint8_t *)malloc((size_t)pal_sz);
+    if (pal_buf == NULL) {
+        bw_arc_close(&arc_ico);
+        return;
+    }
+    if (bw_arc_read_member(&arc_ico, 0u, pal_buf, (uint32_t)pal_sz) != pal_sz) {
+        free(pal_buf);
+        bw_arc_close(&arc_ico);
+        return;
+    }
+    for (b = 0; b < 3; b++) {
+        for (i = 0; i < 16; i++) {
+            uint32_t off = 0x28u + (uint32_t)b * 32u + (uint32_t)i * 2u;
+            uint16_t c = (off + 2u <= (uint32_t)pal_sz)
+                             ? ((uint16_t)pal_buf[off] | ((uint16_t)pal_buf[off + 1u] << 8))
+                             : 0u;
+            g_dex_icons.pal_bgr555[b][i] = c & 0x7FFFu;
+        }
+    }
+    free(pal_buf);
+
+    ptab = (const uint8_t *)bw_arm9_rodata(DEX_ICON_PAL_ADDR, DEX_ICON_PAL_BYTES);
+    for (sp = 1u; sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
+        uint32_t member = (uint32_t)sp * 2u + 7u;
+        long msz;
+        uint32_t bank = (ptab != NULL && sp < DEX_ICON_PAL_BYTES) ? (uint32_t)(ptab[sp] & 15u) : 0u;
+
+        if (bank >= 3u) {
+            bank = 0u;
+        }
+        g_dex_icons.pal_bank[sp] = (uint8_t)bank;
+        if (member >= arc_ico.count) {
+            continue;
+        }
+        msz = bw_arc_member_size(&arc_ico, member);
+        if (msz >= (long)(0x30u + POKEBW_DEX_ICON_BYTES) && msz <= (long)sizeof(tile_buf)) {
+            if (bw_arc_read_member(&arc_ico, member, tile_buf, (uint32_t)msz) == msz) {
+                memcpy(g_dex_icons.tiles[sp], tile_buf + 0x30u, POKEBW_DEX_ICON_BYTES);
+            }
+        } else if (msz >= (long)(0x30u + POKEBW_DEX_ICON_BYTES)) {
+            uint8_t *dyn = (uint8_t *)malloc((size_t)msz);
+            if (dyn != NULL) {
+                if (bw_arc_read_member(&arc_ico, member, dyn, (uint32_t)msz) == msz) {
+                    memcpy(g_dex_icons.tiles[sp], dyn + 0x30u, POKEBW_DEX_ICON_BYTES);
+                }
+                free(dyn);
+            }
+        }
+    }
+    bw_arc_close(&arc_ico);
+
+    g_dex_icons.valid = 1u;
+    g_icons_pushed = 1;
+    bw_host_dex_icons_push(&g_dex_icons, (unsigned)sizeof(g_dex_icons));
+}
+
 static void build_index(void *zukan)
 {
     uint16_t sp;
@@ -202,18 +326,32 @@ static void build_index(void *zukan)
     memset(&g_dex_index, 0, sizeof(g_dex_index));
     g_dex_index.valid = 1u;
     g_dex_index.count = POKEBW_DEX_MAX_SPECIES;
+    load_unova_numbers(g_dex_index.unova_no);
 
     for (sp = 1u; sp <= POKEBW_DEX_MAX_SPECIES; sp++) {
-        uint8_t t1 = 0u, t2 = 0u;
+        uint8_t t1 = 0u, t2 = 0u, ds;
         if (POKE_TOOL_GetPersonalParam != NULL) {
             uint32_t p1 = POKE_TOOL_GetPersonalParam(sp, 0u, 6u);
             uint32_t p2 = POKE_TOOL_GetPersonalParam(sp, 0u, 7u);
             t1 = p1 < 18u ? (uint8_t)p1 : 17u;
             t2 = p2 < 18u ? (uint8_t)p2 : t1;
         }
+        ds = read_dex_state(zukan, sp);
         g_dex_index.type1[sp] = t1;
         g_dex_index.type2[sp] = t2;
-        g_dex_index.dex_state[sp] = read_dex_state(zukan, sp);
+        g_dex_index.dex_state[sp] = ds;
+        if (ds >= 1u) {
+            g_dex_index.seen_count++;
+            if (g_dex_index.unova_no[sp] != 0xFFFFu) {
+                g_dex_index.unova_seen_count++;
+            }
+        }
+        if (ds == 2u) {
+            g_dex_index.caught_count++;
+            if (g_dex_index.unova_no[sp] != 0xFFFFu) {
+                g_dex_index.unova_caught_count++;
+            }
+        }
         load_species_name(sp, g_dex_index.names[sp], POKEBW_DEX_NAME_MAX);
     }
 }
@@ -562,7 +700,53 @@ static void collect_locations(uint16_t species)
     }
 }
 
-static void build_detail(uint16_t species, uint8_t form, void *zukan)
+static void capture_front_sprite(uint16_t species, uint8_t form, int shiny)
+{
+    const struct PokebwDexUiImage *im = NULL;
+    int sw, sh, dw, dh, x, y;
+
+    if (ui_mon_front != NULL) {
+        im = ui_mon_front(species, form, shiny);
+    }
+    if ((im == NULL || im->w <= 0 || im->h <= 0 || im->rgba == NULL) && ui_mon_icon != NULL) {
+        im = ui_mon_icon(species, form, 0);
+    }
+    if (im == NULL || im->w <= 0 || im->h <= 0 || im->rgba == NULL) {
+        g_dex_detail.sprite_w = 0u;
+        g_dex_detail.sprite_h = 0u;
+        return;
+    }
+
+    sw = im->w;
+    sh = im->h;
+    if (sw <= POKEBW_DEX_SPRITE_MAX && sh <= POKEBW_DEX_SPRITE_MAX) {
+        dw = sw;
+        dh = sh;
+        memcpy(g_dex_detail.sprite_rgba, im->rgba, (size_t)dw * (size_t)dh * 4u);
+    } else {
+        if (sw >= sh) {
+            dw = POKEBW_DEX_SPRITE_MAX;
+            dh = (sh * POKEBW_DEX_SPRITE_MAX) / sw;
+        } else {
+            dh = POKEBW_DEX_SPRITE_MAX;
+            dw = (sw * POKEBW_DEX_SPRITE_MAX) / sh;
+        }
+        if (dw < 1) dw = 1;
+        if (dh < 1) dh = 1;
+        for (y = 0; y < dh; y++) {
+            int sy = (y * sh) / dh;
+            for (x = 0; x < dw; x++) {
+                int sx = (x * sw) / dw;
+                memcpy(&g_dex_detail.sprite_rgba[((size_t)y * (size_t)dw + (size_t)x) * 4u],
+                       &im->rgba[((size_t)sy * (size_t)sw + (size_t)sx) * 4u], 4u);
+            }
+        }
+    }
+    g_dex_detail.sprite_w = (uint16_t)dw;
+    g_dex_detail.sprite_h = (uint16_t)dh;
+}
+
+static void build_detail(uint16_t species, uint8_t form, int shiny, void *zukan)
 {
     uint32_t fc = 1u;
     int i;
@@ -586,10 +770,19 @@ static void build_detail(uint16_t species, uint8_t form, void *zukan)
     g_dex_detail.species = species;
     g_dex_detail.form = form;
     g_dex_detail.form_count = (uint8_t)(fc > 255u ? 255u : fc);
+    g_dex_detail.shiny = shiny ? 1u : 0u;
+    g_dex_detail.unova_no = g_dex_index.valid ? g_dex_index.unova_no[species] : 0xFFFFu;
     g_dex_detail.dex_state = read_dex_state(zukan, species);
     load_species_name(species, g_dex_detail.name, (int)sizeof(g_dex_detail.name));
     pokebw_gear_msg_line(MSG_CATEGORY_BANK, (uint32_t)species,
                          g_dex_detail.category, (int)sizeof(g_dex_detail.category));
+    pokebw_gear_msg_line(MSG_HEIGHT_BANK, (uint32_t)species,
+                         g_dex_detail.height_str, (int)sizeof(g_dex_detail.height_str));
+    pokebw_gear_msg_line(MSG_WEIGHT_BANK, (uint32_t)species,
+                         g_dex_detail.weight_str, (int)sizeof(g_dex_detail.weight_str));
+    pokebw_gear_msg_line(MSG_ENTRY_BANK, (uint32_t)species,
+                         g_dex_detail.flavor_text, (int)sizeof(g_dex_detail.flavor_text));
+    capture_front_sprite(species, form, shiny);
 
     if (POKE_TOOL_GetPersonalParam != NULL) {
         static const uint32_t k_stat_fields[6] = { 0u, 1u, 2u, 4u, 5u, 3u };
@@ -635,7 +828,7 @@ static void build_detail(uint16_t species, uint8_t form, void *zukan)
 void pokebw_dex_lookup_on_field_tick(void *gameSystem, void *fieldMap)
 {
     uint32_t req;
-    int want_index;
+    int want_index, want_shiny, play_cry;
     uint16_t species;
     uint8_t form;
     void *gd;
@@ -651,8 +844,21 @@ void pokebw_dex_lookup_on_field_tick(void *gameSystem, void *fieldMap)
     }
 
     want_index = ((req >> 24) & 1u) != 0u;
+    want_shiny = ((req >> 25) & 1u) != 0u;
+    play_cry = ((req >> 26) & 1u) != 0u;
     form = (uint8_t)((req >> 16) & 0xFFu);
     species = (uint16_t)(req & 0xFFFFu);
+
+    if (play_cry && species >= 1u && species <= POKEBW_DEX_MAX_SPECIES) {
+        if (PM_VOICE_Play != NULL) {
+            (void)PM_VOICE_Play(species, form, 0u, 0u, 0u, 0u, 0u, NULL);
+        }
+        if (!want_index && g_dex_detail.valid != 0u &&
+            g_dex_detail.species == species && g_dex_detail.form == form &&
+            g_dex_detail.shiny == (uint8_t)(want_shiny ? 1u : 0u)) {
+            return;
+        }
+    }
 
     gd = (GAMESYSTEM_GetGameData != NULL) ? GAMESYSTEM_GetGameData(gameSystem) : NULL;
     zukan = (gd != NULL && ZUKAN_SAVE_GetFromGameData != NULL)
@@ -662,10 +868,11 @@ void pokebw_dex_lookup_on_field_tick(void *gameSystem, void *fieldMap)
     if (want_index || g_dex_index.valid == 0u) {
         build_index(zukan);
         bw_host_dex_index_push(&g_dex_index, (unsigned)sizeof(g_dex_index));
+        build_and_push_icon_atlas();
     }
 
     if (species >= 1u && species <= POKEBW_DEX_MAX_SPECIES) {
-        build_detail(species, form, zukan);
+        build_detail(species, form, want_shiny, zukan);
         bw_host_dex_detail_push(&g_dex_detail, (unsigned)sizeof(g_dex_detail));
     }
 }

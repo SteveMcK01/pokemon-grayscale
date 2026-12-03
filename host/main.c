@@ -447,6 +447,15 @@ void w2c_eidos_dex_detail_push(struct w2c_eidos *e, u32 data, u32 size)
     host_dex_detail_update((const PokebwDexDetail *)host_ptr(data, size));
 }
 
+void w2c_eidos_dex_icons_push(struct w2c_eidos *e, u32 data, u32 size)
+{
+    (void)e;
+    if (size != (u32)sizeof(PokebwDexIconAtlas)) {
+        return;
+    }
+    host_dex_icons_update((const PokebwDexIconAtlas *)host_ptr(data, size));
+}
+
 u32 w2c_eidos_map_request_poll(struct w2c_eidos *e)
 {
     (void)e;

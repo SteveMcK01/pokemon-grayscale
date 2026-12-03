@@ -97,6 +97,7 @@ BW_WASM_IMPORT(map_push) void bw_host_map_push(const void *data, unsigned size);
 BW_WASM_IMPORT(touch_insets) void bw_host_touch_insets(int *out5);
 BW_WASM_IMPORT(player_pack_path) int bw_host_player_pack_path(char *out, unsigned n);
 BW_WASM_IMPORT(ow_pack_path) int bw_host_ow_pack_path(char *out, unsigned n);
+BW_WASM_IMPORT(ui_font_push) void bw_host_ui_font_push(const void *data, unsigned size);
 
 /* TCP sockets for the relay (sdk/mod_net.c): the host's own, all
  * non-blocking, named by small numbers.  sock_connect: 0 connected, 1 in

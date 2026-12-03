@@ -145,6 +145,7 @@ if(ANDROID)
         set(CMAKE_CXX_STANDARD_REQUIRED ON)
         list(APPEND _host_sources
             ${CMAKE_CURRENT_SOURCE_DIR}/imgui_overlay.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/nftr_ttf.cpp
             ${EIDOS_HOST_IMGUI_ROOT}/imgui.cpp
             ${EIDOS_HOST_IMGUI_ROOT}/imgui_draw.cpp
             ${EIDOS_HOST_IMGUI_ROOT}/imgui_tables.cpp

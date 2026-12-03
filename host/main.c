@@ -409,6 +409,20 @@ void w2c_eidos_open_settings(struct w2c_eidos *e)
     host_imgui_open_settings();
 }
 
+void w2c_eidos_ui_font_push(struct w2c_eidos *e, u32 data, u32 size)
+{
+    (void)e;
+#if defined(HOST_IMGUI)
+    if (data == 0 || size == 0 || size > (2u * 1024u * 1024u)) {
+        return;
+    }
+    host_imgui_set_nftr_font(host_ptr(data, size), size);
+#else
+    (void)data;
+    (void)size;
+#endif
+}
+
 u32 w2c_eidos_dex_request_poll(struct w2c_eidos *e)
 {
     (void)e;

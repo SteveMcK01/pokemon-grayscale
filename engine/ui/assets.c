@@ -44,6 +44,9 @@
 
 #include "assets.h"
 #include "port.h"
+#if defined(__wasm__)
+#include "wasm_host.h"
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Fonts                                                               */
@@ -235,6 +238,11 @@ int ui_font_load_nftr(int font, const u8 *data, u32 size)
     if (font == 1) {
         small_fix(f);
     }
+#if defined(__wasm__)
+    if (font == 0) {
+        bw_host_ui_font_push(f->data, f->size);
+    }
+#endif
     return 0;
 }
 
@@ -259,6 +267,11 @@ static void font_ensure(int font)
         if (font == 1) {
             small_fix(f);
         }
+#if defined(__wasm__)
+        if (font == 0) {
+            bw_host_ui_font_push(f->data, f->size);
+        }
+#endif
     } else {
         free(m);
     }

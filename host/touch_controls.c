@@ -993,19 +993,6 @@ static void draw_glyph(char ch, float cx, float cy, float h, float t,
     }
 }
 
-static void draw_label(const char *s, float cx, float cy, float h, float t,
-                       float r, float g, float b, float a)
-{
-    size_t n = strlen(s);
-    float step = h * 0.85f;
-    float start_x = cx - ((float)(n - 1) * step) * 0.5f;
-    size_t i;
-
-    for (i = 0; i < n; i++) {
-        draw_glyph(s[i], start_x + (float)i * step, cy, h, t, r, g, b, a);
-    }
-}
-
 static void draw_glyph_shadowed(char c, float cx, float cy, float h, float t,
                                 float r, float g, float b, float a)
 {
@@ -1013,29 +1000,221 @@ static void draw_glyph_shadowed(char c, float cx, float cy, float h, float t,
     draw_glyph(c, cx, cy, h, t, r, g, b, a);
 }
 
-static void draw_label_shadowed(const char *s, float cx, float cy, float h, float t,
-                                float r, float g, float b, float a)
+static void push_rect_outline(float cx, float cy, float hw, float hh, float t,
+                              float r, float g, float b, float a)
 {
-    size_t n = strlen(s);
-    float step = h * 0.85f;
-    float start_x = cx - ((float)(n - 1) * step) * 0.5f;
-    size_t i;
+    float x0 = cx - hw, x1 = cx + hw;
+    float y0 = cy - hh, y1 = cy + hh;
+    push_line(x0, y0, x1, y0, t, r, g, b, a);
+    push_line(x1, y0, x1, y1, t, r, g, b, a);
+    push_line(x1, y1, x0, y1, t, r, g, b, a);
+    push_line(x0, y1, x0, y0, t, r, g, b, a);
+}
 
-    for (i = 0; i < n; i++) {
-        draw_glyph_shadowed(s[i], start_x + (float)i * step, cy, h, t, r, g, b, a);
+static float pill_icon_size(const RectGeom *rc)
+{
+    float s = rc->hh * 0.92f;
+    if (s > rc->hw * 0.78f) {
+        s = rc->hw * 0.78f;
+    }
+    return s;
+}
+
+static void draw_icon_bumper_base(int is_right, float cx, float cy, float h, float t,
+                                  float r, float g, float b, float a)
+{
+    float hw = h * 0.78f;
+    float hh = h * 0.48f;
+    float sgn = is_right ? 1.0f : -1.0f;
+    float tip_x = cx + sgn * hw * 0.42f;
+    float back_x = cx - sgn * hw * 0.28f;
+    float ch = hh * 0.56f;
+
+    /* Outer shoulder silhouette: angled bumper corner + bracket */
+    push_line(cx - hw, cy - hh * 0.25f, cx - hw * 0.48f, cy - hh, t, r, g, b, a);
+    push_line(cx - hw * 0.48f, cy - hh, cx + hw * 0.48f, cy - hh, t, r, g, b, a);
+    push_line(cx + hw * 0.48f, cy - hh, cx + hw, cy - hh * 0.25f, t, r, g, b, a);
+    push_line(cx - hw, cy + hh, cx + hw, cy + hh, t, r, g, b, a);
+    push_line(cx - hw, cy - hh * 0.25f, cx - hw, cy + hh, t, r, g, b, a);
+    push_line(cx + hw, cy - hh * 0.25f, cx + hw, cy + hh, t, r, g, b, a);
+
+    /* Directional chevron (< for L, > for R) inside bumper */
+    push_line(back_x, cy - ch, tip_x, cy + hh * 0.08f, t, r, g, b, a);
+    push_line(tip_x, cy + hh * 0.08f, back_x, cy + ch + hh * 0.16f, t, r, g, b, a);
+}
+
+static void draw_icon_bumper(int is_right, float cx, float cy, float h, float t,
+                             float r, float g, float b, float a)
+{
+    draw_icon_bumper_base(is_right, cx + t * 0.35f, cy + t * 0.35f, h, t * 1.40f,
+                          0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_bumper_base(is_right, cx, cy, h, t, r, g, b, a);
+}
+
+static void draw_icon_select_base(float cx, float cy, float h, float t,
+                                  float r, float g, float b, float a)
+{
+    float cw = h * 0.46f;
+    float ch = h * 0.34f;
+    float off_x = h * 0.22f;
+    float off_y = h * 0.17f;
+
+    /* Back window */
+    push_rect_outline(cx + off_x, cy - off_y, cw, ch, t, r, g, b, a * 0.82f);
+    /* Front overlapping window */
+    push_rect_outline(cx - off_x, cy + off_y, cw, ch, t, r, g, b, a);
+}
+
+static void draw_icon_select(float cx, float cy, float h, float t,
+                             float r, float g, float b, float a)
+{
+    draw_icon_select_base(cx + t * 0.35f, cy + t * 0.35f, h, t * 1.40f,
+                          0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_select_base(cx, cy, h, t, r, g, b, a);
+}
+
+static void draw_icon_start_base(float cx, float cy, float h, float t,
+                                 float r, float g, float b, float a)
+{
+    float tw = h * 0.48f;
+    float th = h * 0.52f;
+    (void)t;
+    push_tri(cx - tw * 0.65f, cy - th,
+             cx + tw * 0.95f, cy,
+             cx - tw * 0.65f, cy + th,
+             r, g, b, a);
+}
+
+static void draw_icon_start(float cx, float cy, float h, float t,
+                            float r, float g, float b, float a)
+{
+    draw_icon_start_base(cx + t * 0.42f, cy + t * 0.42f, h, t,
+                         0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_start_base(cx, cy, h, t, r, g, b, a);
+}
+
+static void draw_icon_gamepad_base(int hidden, float cx, float cy, float h, float t,
+                                   float r, float g, float b, float a)
+{
+    float hw = h * 0.78f;
+    float hh = h * 0.48f;
+    float dx = cx - hw * 0.42f;
+    float dsz = hh * 0.42f;
+    float dot_r = t * 0.72f;
+
+    push_rect_outline(cx, cy, hw, hh, t, r, g, b, a);
+    /* Mini D-pad cross on left */
+    push_line(dx - dsz, cy, dx + dsz, cy, t * 0.9f, r, g, b, a);
+    push_line(dx, cy - dsz, dx, cy + dsz, t * 0.9f, r, g, b, a);
+    /* Two mini face buttons on right */
+    push_circle(cx + hw * 0.30f, cy + hh * 0.22f, dot_r, r, g, b, a);
+    push_circle(cx + hw * 0.56f, cy - hh * 0.22f, dot_r, r, g, b, a);
+
+    if (hidden) {
+        push_line(cx - hw * 0.88f, cy + hh * 1.10f,
+                  cx + hw * 0.88f, cy - hh * 1.10f,
+                  t * 1.05f, 0.96f, 0.34f, 0.36f, a);
     }
 }
 
-static float fit_pill_label_h(const RectGeom *rc, const char *txt)
+static void draw_icon_gamepad(int hidden, float cx, float cy, float h, float t,
+                              float r, float g, float b, float a)
 {
-    size_t n = strlen(txt);
-    float h = rc->hh * 0.86f;
-    float max_h = (n > 0) ? (rc->hw * 1.50f) / ((float)n * 0.85f) : h;
+    draw_icon_gamepad_base(0, cx + t * 0.35f, cy + t * 0.35f, h, t * 1.40f,
+                           0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_gamepad_base(hidden, cx, cy, h, t, r, g, b, a);
+}
 
-    if (h > rc->hw * 0.90f) {
-        h = rc->hw * 0.90f;
+static void draw_icon_pip_base(int pip_open, int egg_alert, float cx, float cy, float h, float t,
+                               float r, float g, float b, float a)
+{
+    float hw = h * 0.76f;
+    float hh = h * 0.50f;
+    float inset_w = hw * 0.40f;
+    float inset_h = hh * 0.42f;
+    float ix = cx - hw + inset_w + t * 1.35f;
+    float iy = cy - hh + inset_h + t * 1.35f;
+
+    push_rect_outline(cx, cy, hw, hh, t, r, g, b, a);
+    if (egg_alert) {
+        push_quad(ix - inset_w, iy - inset_h, ix + inset_w, iy - inset_h,
+                  ix + inset_w, iy + inset_h, ix - inset_w, iy + inset_h,
+                  0.98f, 0.82f, 0.26f, a);
+    } else if (pip_open) {
+        push_quad(ix - inset_w, iy - inset_h, ix + inset_w, iy - inset_h,
+                  ix + inset_w, iy + inset_h, ix - inset_w, iy + inset_h,
+                  0.32f, 0.88f, 0.98f, a);
+    } else {
+        push_rect_outline(ix, iy, inset_w, inset_h, t * 0.85f, r, g, b, a);
     }
-    return h < max_h ? h : max_h;
+}
+
+static void draw_icon_pip(int pip_open, int egg_alert, float cx, float cy, float h, float t,
+                          float r, float g, float b, float a)
+{
+    draw_icon_pip_base(0, 0, cx + t * 0.35f, cy + t * 0.35f, h, t * 1.40f,
+                       0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_pip_base(pip_open, egg_alert, cx, cy, h, t, r, g, b, a);
+}
+
+static void draw_icon_ff_base(int ff_on, int speed_idx, float cx, float cy, float h, float t,
+                              float r, float g, float b, float a)
+{
+    int count = (ff_on && speed_idx >= 3) ? 3 : 2;
+    float th = h * 0.42f;
+    float tw = h * 0.38f;
+    float step = tw * 1.15f;
+    float y_off = ff_on ? -h * 0.08f : 0.0f;
+    float start_x = cx - (float)(count - 1) * step * 0.5f;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        float tx = start_x + (float)i * step;
+        push_tri(tx - tw * 0.55f, cy + y_off - th,
+                 tx + tw * 0.72f, cy + y_off,
+                 tx - tw * 0.55f, cy + y_off + th,
+                 r, g, b, a);
+    }
+
+    if (ff_on) {
+        /* 1..4 speed pips along the bottom of the FF glyph */
+        int pips = speed_idx + 1;
+        float pip_r = t * 0.62f;
+        float pstep = pip_r * 3.1f;
+        float px0 = cx - (float)(pips - 1) * pstep * 0.5f;
+        float py = cy + h * 0.48f;
+        if (pips < 1) pips = 1;
+        if (pips > 4) pips = 4;
+        for (i = 0; i < pips; i++) {
+            push_circle(px0 + (float)i * pstep, py, pip_r, r, g, b, a);
+        }
+    }
+}
+
+static void draw_icon_ff(int ff_on, int speed_idx, float cx, float cy, float h, float t,
+                         float r, float g, float b, float a)
+{
+    draw_icon_ff_base(ff_on, speed_idx, cx + t * 0.40f, cy + t * 0.40f, h, t,
+                      0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_ff_base(ff_on, speed_idx, cx, cy, h, t, r, g, b, a);
+}
+
+static void draw_icon_menu_bars_base(float cx, float cy, float h, float t,
+                                     float r, float g, float b, float a)
+{
+    float hw = h * 0.56f;
+    float dy = h * 0.32f;
+    push_line(cx - hw, cy - dy, cx + hw, cy - dy, t, r, g, b, a);
+    push_line(cx - hw, cy,      cx + hw, cy,      t, r, g, b, a);
+    push_line(cx - hw, cy + dy, cx + hw, cy + dy, t, r, g, b, a);
+}
+
+static void draw_icon_menu_bars(float cx, float cy, float h, float t,
+                                float r, float g, float b, float a)
+{
+    draw_icon_menu_bars_base(cx + t * 0.35f, cy + t * 0.35f, h, t * 1.40f,
+                             0.06f, 0.07f, 0.09f, a * 0.85f);
+    draw_icon_menu_bars_base(cx, cy, h, t, r, g, b, a);
 }
 
 static void build_geometry(const TouchLayout *L)
@@ -1060,39 +1239,29 @@ static void build_geometry(const TouchLayout *L)
         int pip_open = (cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
         int egg_alert = (gear != NULL && gear->valid != 0u && gear->daycare.egg_ready != 0u);
         int ff_on = cfg->fast_forward != 0;
-        const char *ff_label = "FF";
-
-        if (ff_on) {
-            switch (cfg->fast_forward_speed) {
-            case 1:  ff_label = "3X";  break;
-            case 2:  ff_label = "4X";  break;
-            case 3:  ff_label = "MAX"; break;
-            default: ff_label = "2X";  break;
-            }
-        }
 
         if (pokedex) {
-            /* PAD pill: matte charcoal hardware key with crimson bezel & power LED */
+            /* PAD pill: matte charcoal hardware key with crimson bezel & power LED + gamepad icon */
             push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.90f,
                       0.11f, 0.15f, 0.18f, cfg->touch_visible ? 0.56f : 0.32f,
                       cfg->touch_visible ? 0.84f : 0.48f, 0.14f, 0.18f, cfg->touch_visible ? 0.82f : 0.52f);
             {
-                float led_r = L->toggle_btn.hh * 0.24f;
-                float pad_tx = L->toggle_btn.cx;
+                float led_r = L->toggle_btn.hh * 0.23f;
+                float pad_ix = L->toggle_btn.cx;
                 if (L->toggle_btn.hw >= L->toggle_btn.hh * 1.45f) {
-                    push_status_led(L->toggle_btn.cx - L->toggle_btn.hw * 0.52f, L->toggle_btn.cy, led_r,
+                    push_status_led(L->toggle_btn.cx - L->toggle_btn.hw * 0.54f, L->toggle_btn.cy, led_r,
                                     cfg->touch_visible ? 0.24f : 0.76f,
                                     cfg->touch_visible ? 0.90f : 0.18f,
                                     cfg->touch_visible ? 0.44f : 0.22f,
                                     cfg->touch_visible ? 0.95f : 0.70f);
-                    pad_tx = L->toggle_btn.cx + led_r * 0.65f;
+                    pad_ix = L->toggle_btn.cx + led_r * 0.70f;
                 }
-                draw_label_shadowed("PAD", pad_tx, L->toggle_btn.cy,
-                                    fit_pill_label_h(&L->toggle_btn, "PAD"), thick * 0.9f,
-                                    0.94f, 0.96f, 0.98f, cfg->touch_visible ? 0.92f : 0.60f);
+                draw_icon_gamepad(cfg->touch_visible == 0, pad_ix, L->toggle_btn.cy,
+                                  pill_icon_size(&L->toggle_btn), thick * 0.88f,
+                                  0.94f, 0.96f, 0.98f, cfg->touch_visible ? 0.92f : 0.65f);
             }
 
-            /* PIP pill: charcoal hardware key with LCD-active LED (amber border/LED on Day Care Egg alert) */
+            /* PIP pill: charcoal hardware key with LCD-active LED + PiP window glyph */
             push_pill(&L->pip_btn, L->pip_btn.hh * 0.72f, thick * 0.90f,
                       pip_open ? 0.12f : 0.10f, pip_open ? 0.26f : 0.14f, pip_open ? 0.34f : 0.18f,
                       pip_open ? 0.68f : 0.38f,
@@ -1101,55 +1270,56 @@ static void build_geometry(const TouchLayout *L)
                       egg_alert ? 0.22f : (pip_open ? 0.94f : 0.18f),
                       (pip_open || egg_alert) ? 0.92f : 0.56f);
             {
-                float led_r = L->pip_btn.hh * 0.24f;
-                float pip_tx = L->pip_btn.cx;
+                float led_r = L->pip_btn.hh * 0.23f;
+                float pip_ix = L->pip_btn.cx;
                 if (L->pip_btn.hw >= L->pip_btn.hh * 1.45f) {
-                    push_status_led(L->pip_btn.cx - L->pip_btn.hw * 0.52f, L->pip_btn.cy, led_r,
+                    push_status_led(L->pip_btn.cx - L->pip_btn.hw * 0.54f, L->pip_btn.cy, led_r,
                                     egg_alert ? 0.98f : (pip_open ? 0.22f : 0.42f),
                                     egg_alert ? 0.84f : (pip_open ? 0.88f : 0.46f),
                                     egg_alert ? 0.24f : (pip_open ? 0.96f : 0.52f),
                                     (pip_open || egg_alert) ? 0.96f : 0.65f);
-                    pip_tx = L->pip_btn.cx + led_r * 0.65f;
+                    pip_ix = L->pip_btn.cx + led_r * 0.70f;
                 }
-                draw_label_shadowed("PIP", pip_tx, L->pip_btn.cy,
-                                    fit_pill_label_h(&L->pip_btn, "PIP"), thick * 0.9f,
-                                    0.94f, 0.96f, 0.98f, (pip_open || egg_alert) ? 0.96f : 0.68f);
+                draw_icon_pip(pip_open, egg_alert, pip_ix, L->pip_btn.cy,
+                              pill_icon_size(&L->pip_btn), thick * 0.88f,
+                              0.94f, 0.96f, 0.98f, (pip_open || egg_alert) ? 0.96f : 0.72f);
             }
 
-            /* FF pill: charcoal + amber LED ring when active */
+            /* FF pill: charcoal + amber glow when active + fast-forward icon */
             push_pill(&L->ff_btn, L->ff_btn.hh * 0.72f, thick * 0.90f,
                       ff_on ? 0.86f : 0.11f, ff_on ? 0.52f : 0.15f, ff_on ? 0.08f : 0.18f,
                       ff_on ? 0.84f : 0.50f,
                       ff_on ? 1.0f : 0.84f, ff_on ? 0.84f : 0.14f, ff_on ? 0.36f : 0.18f,
                       ff_on ? 0.98f : 0.75f);
-            draw_label_shadowed(ff_label, L->ff_btn.cx, L->ff_btn.cy,
-                                fit_pill_label_h(&L->ff_btn, ff_label), thick * 0.88f,
-                                0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.90f);
+            draw_icon_ff(ff_on, cfg->fast_forward_speed, L->ff_btn.cx, L->ff_btn.cy,
+                         pill_icon_size(&L->ff_btn), thick * 0.85f,
+                         0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.90f);
 
-            /* DEX Menu pill: Kanto crimson casing + glowing miniature blue camera lens */
+            /* Menu pill: Kanto crimson casing + glowing blue camera lens + menu bars */
             push_pill(&L->menu_btn, L->menu_btn.hh * 0.72f, thick * 0.95f,
                       menu_open ? 0.86f : 0.68f, menu_open ? 0.16f : 0.09f, menu_open ? 0.22f : 0.13f,
                       menu_open ? 0.92f : 0.74f,
                       menu_open ? 0.36f : 0.88f, menu_open ? 0.86f : 0.88f, menu_open ? 0.98f : 0.92f,
                       menu_open ? 0.98f : 0.84f);
             {
-                float lh = fit_pill_label_h(&L->menu_btn, "DEX");
+                float ih = pill_icon_size(&L->menu_btn);
                 float lens_r = L->menu_btn.hh * 0.42f;
-                float lens_x = L->menu_btn.cx - L->menu_btn.hw * 0.50f;
-                float txt_x = L->menu_btn.cx + lens_r * 0.62f;
+                float lens_x = L->menu_btn.cx - L->menu_btn.hw * 0.48f;
+                float icon_x = L->menu_btn.cx + lens_r * 0.68f;
                 if (L->menu_btn.hw < L->menu_btn.hh * 1.45f) {
-                    txt_x = L->menu_btn.cx;
+                    icon_x = L->menu_btn.cx;
                 } else {
                     push_pokedex_lens(lens_x, L->menu_btn.cy, lens_r, menu_open ? 0.98f : 0.88f);
                 }
-                draw_label_shadowed("DEX", txt_x, L->menu_btn.cy, lh, thick * 0.90f,
+                draw_icon_menu_bars(icon_x, L->menu_btn.cy, ih, thick * 0.92f,
                                     0.96f, 0.98f, 1.0f, menu_open ? 0.98f : 0.92f);
             }
         } else {
             push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.85f,
                       0.10f, 0.12f, 0.16f, fa, 0.78f, 0.84f, 0.94f, ba);
-            draw_label("PAD", L->toggle_btn.cx, L->toggle_btn.cy, fit_pill_label_h(&L->toggle_btn, "PAD"), thick * 0.9f,
-                       0.92f, 0.95f, 1.0f, cfg->touch_visible ? 0.85f : 0.55f);
+            draw_icon_gamepad(cfg->touch_visible == 0, L->toggle_btn.cx, L->toggle_btn.cy,
+                              pill_icon_size(&L->toggle_btn), thick * 0.88f,
+                              0.92f, 0.95f, 1.0f, cfg->touch_visible ? 0.85f : 0.55f);
 
             push_pill(&L->pip_btn, L->pip_btn.hh * 0.72f, thick * 0.85f,
                       egg_alert ? 0.62f : (pip_open ? 0.20f : 0.10f),
@@ -1160,23 +1330,25 @@ static void build_geometry(const TouchLayout *L)
                       egg_alert ? 0.82f : 0.84f,
                       egg_alert ? 0.28f : 0.94f,
                       (pip_open || egg_alert) ? 0.95f : 0.60f);
-            draw_label("PIP", L->pip_btn.cx, L->pip_btn.cy, fit_pill_label_h(&L->pip_btn, "PIP"), thick * 0.9f,
-                       0.92f, 0.95f, 1.0f, (pip_open || egg_alert) ? 0.96f : 0.65f);
+            draw_icon_pip(pip_open, egg_alert, L->pip_btn.cx, L->pip_btn.cy,
+                          pill_icon_size(&L->pip_btn), thick * 0.88f,
+                          0.92f, 0.95f, 1.0f, (pip_open || egg_alert) ? 0.96f : 0.65f);
 
             push_pill(&L->ff_btn, L->ff_btn.hh * 0.72f, thick * 0.85f,
                       ff_on ? 0.88f : 0.10f, ff_on ? 0.54f : 0.12f, ff_on ? 0.10f : 0.16f,
                       ff_on ? 0.78f : 0.30f,
                       ff_on ? 1.0f : 0.78f, ff_on ? 0.84f : 0.84f, ff_on ? 0.38f : 0.94f,
                       ff_on ? 0.96f : 0.65f);
-            draw_label(ff_label, L->ff_btn.cx, L->ff_btn.cy, fit_pill_label_h(&L->ff_btn, ff_label), thick * 0.88f,
-                       0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.85f);
+            draw_icon_ff(ff_on, cfg->fast_forward_speed, L->ff_btn.cx, L->ff_btn.cy,
+                         pill_icon_size(&L->ff_btn), thick * 0.85f,
+                         0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.85f);
 
             push_pill(&L->menu_btn, L->menu_btn.hh * 0.72f, thick * 0.85f,
                       menu_open ? 0.28f : 0.10f, menu_open ? 0.50f : 0.12f, menu_open ? 0.80f : 0.16f,
                       menu_open ? 0.72f : 0.32f,
                       0.78f, 0.84f, 0.94f, menu_open ? 0.95f : 0.65f);
-            draw_label("MENU", L->menu_btn.cx, L->menu_btn.cy, fit_pill_label_h(&L->menu_btn, "MENU"), thick * 0.85f,
-                       0.92f, 0.95f, 1.0f, menu_open ? 0.98f : 0.85f);
+            draw_icon_menu_bars(L->menu_btn.cx, L->menu_btn.cy, pill_icon_size(&L->menu_btn), thick * 0.92f,
+                                0.92f, 0.95f, 1.0f, menu_open ? 0.98f : 0.85f);
         }
     }
 
@@ -1310,38 +1482,50 @@ static void build_geometry(const TouchLayout *L)
         }
     }
 
-    /* Shoulder & System pills: L, R, SEL, STA */
+    /* Shoulder & System pills: L, R, SEL, STA (vector symbols) */
     {
         struct {
             const RectGeom *rc;
             unsigned bit;
-            const char *txt;
+            int kind; /* 0 = L, 1 = R, 2 = SELECT, 3 = START */
         } pills[4] = {
-            { &L->l_btn,      VPAD_L,      "L"   },
-            { &L->r_btn,      VPAD_R,      "R"   },
-            { &L->select_btn, VPAD_SELECT, "SEL" },
-            { &L->start_btn,  VPAD_START,  "STA" },
+            { &L->l_btn,      VPAD_L,      0 },
+            { &L->r_btn,      VPAD_R,      1 },
+            { &L->select_btn, VPAD_SELECT, 2 },
+            { &L->start_btn,  VPAD_START,  3 },
         };
         int i;
 
         for (i = 0; i < 4; i++) {
             int pressed = (m & pills[i].bit) != 0;
             const RectGeom *rc = pills[i].rc;
+            float ih = pill_icon_size(rc);
+            float fg_a = (pressed ? (pokedex ? 1.00f : 0.98f) : (pokedex ? 0.88f : 0.78f)) * op;
             if (pokedex) {
                 push_pill(rc, rc->hh * 0.72f, thick * 1.05f,
                           pressed ? 0.16f : 0.11f, pressed ? 0.62f : 0.14f, pressed ? 0.84f : 0.17f,
                           (pressed ? 0.84f : 0.52f) * op,
                           pressed ? 0.42f : 0.80f, pressed ? 0.90f : 0.16f, pressed ? 1.00f : 0.20f,
                           (pressed ? 0.98f : 0.72f) * op);
-                draw_label_shadowed(pills[i].txt, rc->cx, rc->cy, fit_pill_label_h(rc, pills[i].txt), thick,
-                                    0.96f, 0.98f, 1.0f, (pressed ? 1.00f : 0.88f) * op);
             } else {
                 push_pill(rc, rc->hh * 0.72f, thick,
                           pressed ? 0.35f : 0.12f, pressed ? 0.62f : 0.15f, pressed ? 0.95f : 0.20f,
                           (pressed ? 0.68f : 0.34f) * op,
                           0.78f, 0.85f, 0.96f, (pressed ? 0.95f : 0.56f) * op);
-                draw_label(pills[i].txt, rc->cx, rc->cy, fit_pill_label_h(rc, pills[i].txt), thick,
-                           0.94f, 0.96f, 1.0f, (pressed ? 0.98f : 0.78f) * op);
+            }
+            switch (pills[i].kind) {
+            case 0:
+                draw_icon_bumper(0, rc->cx, rc->cy, ih, thick * 0.92f, 0.96f, 0.98f, 1.0f, fg_a);
+                break;
+            case 1:
+                draw_icon_bumper(1, rc->cx, rc->cy, ih, thick * 0.92f, 0.96f, 0.98f, 1.0f, fg_a);
+                break;
+            case 2:
+                draw_icon_select(rc->cx, rc->cy, ih, thick * 0.90f, 0.96f, 0.98f, 1.0f, fg_a);
+                break;
+            default:
+                draw_icon_start(rc->cx, rc->cy, ih, thick * 0.90f, 0.96f, 0.98f, 1.0f, fg_a);
+                break;
             }
         }
     }

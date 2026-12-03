@@ -6430,74 +6430,297 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
 
 void draw_pip_route_screen(const PokebwGearSnapshot *gear)
 {
-    static const char *const k_season_names[4] = { "Spring", "Summer", "Autumn", "Winter" };
-    static const ImVec4 k_season_cols[4] = {
-        ImVec4(0.45f, 0.88f, 0.52f, 1.0f),
-        ImVec4(0.96f, 0.78f, 0.26f, 1.0f),
-        ImVec4(0.92f, 0.50f, 0.24f, 1.0f),
-        ImVec4(0.55f, 0.82f, 0.98f, 1.0f)
-    };
+    static const char *const k_season_names[4] = { "SPRING", "SUMMER", "AUTUMN", "WINTER" };
     static const char *const k_hab_short[POKEBW_GEAR_HABITATS] = {
-        "Grass", "DkGrs", "Phenom", "Surf", "RipSrf", "Fish", "RipFsh"
+        "GRASS", "DK GRS", "PHENOM", "SURF", "RIPPLE", "FISH", "RIP F"
     };
-    static const ImVec4 k_hab_cols[POKEBW_GEAR_HABITATS] = {
-        ImVec4(0.45f, 0.86f, 0.45f, 1.0f),
-        ImVec4(0.32f, 0.68f, 0.36f, 1.0f),
-        ImVec4(0.96f, 0.72f, 0.28f, 1.0f),
-        ImVec4(0.42f, 0.74f, 0.98f, 1.0f),
-        ImVec4(0.52f, 0.88f, 1.00f, 1.0f),
-        ImVec4(0.68f, 0.80f, 0.96f, 1.0f),
-        ImVec4(0.84f, 0.66f, 0.98f, 1.0f)
-    };
+    static int s_pip_hab_filter = 0; /* 0 = ALL, 1..7 = h + 1 */
+    static bool s_pip_uncaught_only = false;
+    static int s_pip_sel_flat = 0;
+    static uint16_t s_pip_selected_sp = 0u;
+    static uint32_t s_pip_last_zone = 0xFFFFFFFFu;
+    static double s_pip_last_dex_req_t = -10.0;
 
-    if (gear == nullptr || gear->valid == 0u) {
-        ImGui::TextDisabled("Enter overworld to track route.");
-        return;
-    }
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float outer_w = std::max(140.0f, avail.x);
+    float outer_h = std::max(96.0f, avail.y);
+    float k = std::clamp(outer_w / 290.0f, 0.72f, 2.20f);
 
-    int season = static_cast<int>(gear->season & 3u);
-    ImGui::Text("%s", gear->zone_name);
-    ImGui::SameLine();
-    ImGui::TextColored(k_season_cols[season], "[%s]", k_season_names[season]);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+    if (ImGui::BeginChild("##pip_radar_kosmos", ImVec2(outer_w, outer_h),
+                          ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        ImVec2 wp = ImGui::GetWindowPos();
+        ImVec2 ws = ImGui::GetWindowSize();
+        float inset = std::max(3.0f, 4.0f * k);
+        float inner_w = std::max(100.0f, ws.x - inset * 2.0f);
+        float hdr_h = 20.0f * k;
+        float footer_h = 16.0f * k;
+        float footer_top_rel = std::max(inset + hdr_h + 24.0f * k, ws.y - inset - footer_h);
 
-    if (gear->has_encounters == 0u) {
-        ImGui::TextDisabled("No wild encounters in this area.");
-        return;
-    }
+        draw_dex_panel_frame(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
+                             7.5f * k, 0x0C0C0Eu, 0x780E20u, k, true);
+        draw_chamfer_poly(dl, ImVec2(wp.x + 2.0f * k, wp.y + 2.0f * k),
+                          ImVec2(wp.x + ws.x - 2.0f * k, wp.y + ws.y - 2.0f * k),
+                          6.5f * k, 0, eidos_u32(0x3C0812u, 255), std::max(1.0f, 0.85f * k));
 
-    if (ImGui::BeginTable("##pip_route_tbl", 4,
-                          ImGuiTableFlags_RowBg |
-                              ImGuiTableFlags_SizingFixedFit |
-                              ImGuiTableFlags_ScrollY,
-                          ImVec2(0.0f, 0.0f))) {
-        ImGui::TableSetupColumn("Dex", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Pokemon", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Method", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("%", ImGuiTableColumnFlags_WidthFixed);
+        /* Full-width bottom hint bar (#181818 + 1px #780E20 top rule) */
+        dl->AddRectFilled(ImVec2(wp.x + inset, wp.y + footer_top_rel),
+                          ImVec2(wp.x + ws.x - inset, wp.y + ws.y - inset),
+                          eidos_u32(0x181818u, 244));
+        dl->AddRectFilled(ImVec2(wp.x + inset, wp.y + footer_top_rel),
+                          ImVec2(wp.x + ws.x - inset,
+                                 wp.y + footer_top_rel + std::max(1.0f, k)),
+                          eidos_u32(0x780E20u, 255));
 
-        for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
-            const PokebwGearHabitat &hab = gear->habitats[h];
-            for (int e = 0; e < (int)hab.count && e < POKEBW_GEAR_MAX_ENC; e++) {
-                const PokebwGearEncEntry &en = hab.entries[e];
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                if (en.dex_state == 2u) {
-                    ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.45f, 1.0f), "[C]");
-                } else if (en.dex_state == 1u) {
-                    ImGui::TextColored(ImVec4(0.96f, 0.78f, 0.24f, 1.0f), "[S]");
-                } else {
-                    ImGui::TextColored(ImVec4(0.42f, 0.86f, 0.98f, 1.0f), "[N]");
+        if (gear == nullptr || gear->valid == 0u) {
+            draw_dex_modal_header(dl, ImVec2(wp.x + inset, wp.y + inset), inner_w, hdr_h,
+                                  "RADAR", "OFFLINE", nullptr, k);
+            ImVec2 msg_p0(wp.x + inset, wp.y + inset + hdr_h + 4.0f * k);
+            ImVec2 msg_p1(wp.x + ws.x - inset, wp.y + footer_top_rel - 3.0f * k);
+            draw_dex_panel_frame(dl, msg_p0, msg_p1, 5.5f * k, 0x08080Au, 0x780E20u, k, true);
+            const char *msg = "Enter overworld to scan.";
+            ImVec2 msz = dex_calc_text_sz(10.6f * k, msg);
+            dex_draw_text_sz(dl,
+                             ImVec2((msg_p0.x + msg_p1.x - msz.x) * 0.5f,
+                                    (msg_p0.y + msg_p1.y - msz.y) * 0.5f),
+                             10.6f * k, 0x9C9C9Cu, 0x393939, msg);
+        } else {
+            if (gear->zone_id != s_pip_last_zone) {
+                s_pip_last_zone = gear->zone_id;
+                s_pip_sel_flat = 0;
+                s_pip_selected_sp = 0u;
+            }
+
+            const PokebwDexIndex *dex_idx = host_dex_index_get();
+            sync_dex_textures(nullptr, nullptr);
+            if ((dex_idx->valid == 0u || g_dex_icon_atlas_tex == 0u) &&
+                gear->has_encounters != 0u) {
+                double now_s = ImGui::GetTime();
+                if (now_s - s_pip_last_dex_req_t > 1.5) {
+                    s_pip_last_dex_req_t = now_s;
+                    host_dex_request_submit(
+                        1, 0u, 0u, static_cast<unsigned long long>(now_s * 1000.0) + 1ULL);
                 }
-                ImGui::TableNextColumn();
-                ImGui::Text("%s", en.name);
-                ImGui::TableNextColumn();
-                ImGui::TextColored(k_hab_cols[h], "%s", k_hab_short[h]);
-                ImGui::TableNextColumn();
-                ImGui::Text("%u%%", (unsigned)en.chance_pct);
+            }
+
+            const char *tab_labels[POKEBW_GEAR_HABITATS + 1];
+            int hab_map[POKEBW_GEAR_HABITATS + 1];
+            int tab_count = 0;
+            tab_labels[tab_count] = "ALL";
+            hab_map[tab_count] = 0;
+            tab_count++;
+
+            uint8_t seen_sp[POKEBW_DEX_MAX_SPECIES + 1] = {};
+            int zone_unique = 0;
+            int zone_caught = 0;
+            for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
+                const PokebwGearHabitat &hb = gear->habitats[h];
+                if (hb.count > 0u) {
+                    tab_labels[tab_count] = k_hab_short[h];
+                    hab_map[tab_count] = h + 1;
+                    tab_count++;
+                }
+                for (int e = 0; e < static_cast<int>(hb.count) && e < POKEBW_GEAR_MAX_ENC; e++) {
+                    uint16_t sp = hb.entries[e].species;
+                    if (sp >= 1u && sp <= POKEBW_DEX_MAX_SPECIES && seen_sp[sp] == 0u) {
+                        seen_sp[sp] = 1u;
+                        zone_unique++;
+                        uint8_t ds = hb.entries[e].dex_state;
+                        if (dex_idx->valid != 0u && dex_idx->dex_state[sp] > ds) {
+                            ds = dex_idx->dex_state[sp];
+                        }
+                        if (ds >= 2u) {
+                            zone_caught++;
+                        }
+                    }
+                }
+            }
+
+            int active_tab_idx = 0;
+            for (int t = 0; t < tab_count; t++) {
+                if (hab_map[t] == s_pip_hab_filter) {
+                    active_tab_idx = t;
+                    break;
+                }
+            }
+            if (active_tab_idx == 0) {
+                s_pip_hab_filter = 0;
+            }
+
+            int season = static_cast<int>(gear->season & 3u);
+            char hdr_right[48];
+            if (zone_unique > 0) {
+                std::snprintf(hdr_right, sizeof(hdr_right), "OWN %d/%d  %s",
+                              zone_caught, zone_unique, k_season_names[season]);
+            } else {
+                std::snprintf(hdr_right, sizeof(hdr_right), "%s", k_season_names[season]);
+            }
+            draw_dex_modal_header(dl, ImVec2(wp.x + inset, wp.y + inset), inner_w, hdr_h,
+                                  "RADAR", gear->zone_name, hdr_right, k);
+
+            float cur_y = inset + hdr_h + 3.0f * k;
+            if (gear->has_encounters == 0u) {
+                ImVec2 msg_p0(wp.x + inset, wp.y + cur_y);
+                ImVec2 msg_p1(wp.x + ws.x - inset, wp.y + footer_top_rel - 3.0f * k);
+                draw_dex_panel_frame(dl, msg_p0, msg_p1, 5.5f * k, 0x08080Au, 0x780E20u, k, true);
+                const char *msg = "No wild encounters here.";
+                ImVec2 msz = dex_calc_text_sz(10.6f * k, msg);
+                dex_draw_text_sz(dl,
+                                 ImVec2((msg_p0.x + msg_p1.x - msz.x) * 0.5f,
+                                        (msg_p0.y + msg_p1.y - msz.y) * 0.5f),
+                                 10.6f * k, 0x9C9C9Cu, 0x393939, msg);
+            } else {
+                if (tab_count > 2) {
+                    ImGui::SetCursorPos(ImVec2(inset, cur_y));
+                    if (draw_dex_tab_bar("##pip_radar_tabs", tab_labels, tab_count,
+                                         active_tab_idx, k * 0.86f,
+                                         0x780E20u, 0xE61E3Cu, inner_w, true)) {
+                        s_pip_hab_filter = hab_map[active_tab_idx];
+                        s_pip_sel_flat = 0;
+                    }
+                    cur_y = ImGui::GetCursorPosY() + 2.0f * k;
+                }
+
+                RadarFlatEntry entries[POKEBW_GEAR_HABITATS * POKEBW_GEAR_MAX_ENC];
+                int ecount = 0;
+                for (int h = 0; h < POKEBW_GEAR_HABITATS; h++) {
+                    if (s_pip_hab_filter != 0 && s_pip_hab_filter != h + 1) {
+                        continue;
+                    }
+                    const PokebwGearHabitat &hb = gear->habitats[h];
+                    for (int e = 0; e < static_cast<int>(hb.count) && e < POKEBW_GEAR_MAX_ENC; e++) {
+                        const PokebwGearEncEntry &src = hb.entries[e];
+                        if (src.species == 0u || src.species > POKEBW_DEX_MAX_SPECIES) {
+                            continue;
+                        }
+                        uint8_t ds = src.dex_state;
+                        if (dex_idx->valid != 0u && dex_idx->dex_state[src.species] > ds) {
+                            ds = dex_idx->dex_state[src.species];
+                        }
+                        if (s_pip_uncaught_only && ds >= 2u) {
+                            continue;
+                        }
+                        RadarFlatEntry &dst = entries[ecount++];
+                        dst.species = src.species;
+                        dst.min_lv = src.min_lv;
+                        dst.max_lv = src.max_lv;
+                        dst.chance_pct = src.chance_pct;
+                        dst.dex_state = ds;
+                        dst.hab_idx = h;
+                        std::snprintf(dst.name, sizeof(dst.name), "%s",
+                                      (src.name[0] != '\0')
+                                          ? src.name
+                                          : (dex_idx->valid ? dex_idx->names[src.species] : "..."));
+                    }
+                }
+
+                if (ecount > 0) {
+                    int match_i = -1;
+                    if (s_pip_sel_flat >= 0 && s_pip_sel_flat < ecount &&
+                        entries[s_pip_sel_flat].species == s_pip_selected_sp) {
+                        match_i = s_pip_sel_flat;
+                    } else {
+                        for (int i = 0; i < ecount; i++) {
+                            if (entries[i].species == s_pip_selected_sp) {
+                                match_i = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (match_i < 0) {
+                        match_i = 0;
+                    }
+                    s_pip_sel_flat = match_i;
+                    s_pip_selected_sp = entries[match_i].species;
+                } else {
+                    s_pip_sel_flat = 0;
+                }
+
+                float list_h = std::max(32.0f * k, footer_top_rel - cur_y - 3.0f * k);
+                ImVec2 list_p0(wp.x + inset, wp.y + cur_y);
+                ImVec2 list_p1(wp.x + inset + inner_w, wp.y + cur_y + list_h);
+                draw_dex_panel_frame(dl, list_p0, list_p1, 5.5f * k, 0x08080Au, 0x780E20u, k, true);
+
+                if (ecount == 0) {
+                    const char *msg = "All matching species caught!";
+                    ImVec2 msz = dex_calc_text_sz(10.2f * k, msg);
+                    dex_draw_text_sz(dl,
+                                     ImVec2((list_p0.x + list_p1.x - msz.x) * 0.5f,
+                                            (list_p0.y + list_p1.y - msz.y) * 0.5f),
+                                     10.2f * k, 0x94EE18u, 0x393939, msg);
+                } else {
+                    float lpad = std::max(2.0f, 3.0f * k);
+                    float list_in_w = std::max(80.0f, inner_w - lpad * 2.0f);
+                    float list_in_h = std::max(24.0f, list_h - lpad * 2.0f);
+
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 1.5f * k));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.0f * k));
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, eidos_u32(0x181818u, 220));
+                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0x780E20u, 255));
+                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xA8142Eu, 255));
+                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, eidos_u32(0xCC1432u, 255));
+                    ImGui::SetCursorPos(ImVec2(inset + lpad, cur_y + lpad));
+                    if (ImGui::BeginChild("##pip_radar_list", ImVec2(list_in_w, list_in_h),
+                                          ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                        float avail_row_w = ImGui::GetContentRegionAvail().x;
+                        float row_h = std::clamp(22.0f * k, 18.0f, 54.0f);
+                        for (int i = 0; i < ecount; i++) {
+                            bool clicked = false;
+                            draw_radar_enc_row(i, entries[i],
+                                               k_hab_short[entries[i].hab_idx],
+                                               (s_pip_hab_filter == 0),
+                                               (i == s_pip_sel_flat),
+                                               avail_row_w, row_h, k, clicked);
+                            if (clicked) {
+                                s_pip_sel_flat = i;
+                                s_pip_selected_sp = entries[i].species;
+                            }
+                        }
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor(6);
+                    ImGui::PopStyleVar(3);
+                }
+
+                /* Footer actions: [X] Uncaught toggle + optional CEA pill */
+                float fy = footer_top_rel + std::max(1.5f, (footer_h - 13.0f * k) * 0.5f);
+                ImGui::SetCursorPos(ImVec2(inset + 4.0f * k, fy));
+                if (draw_dex_footer_btn("X", s_pip_uncaught_only ? "All" : "Uncaught",
+                                        s_pip_uncaught_only, true, k * 0.86f)) {
+                    s_pip_uncaught_only = !s_pip_uncaught_only;
+                    s_pip_sel_flat = 0;
+                }
+            }
+
+            if (pokebw_settings_get(POKEBW_SET_CATCH_EM_ALL) != 0) {
+                const char *cea = "CEA";
+                float c_fs = 8.4f * k;
+                ImVec2 c_sz = dex_calc_text_sz(c_fs, cea);
+                float c_w = c_sz.x + 8.0f * k;
+                float c_h = 11.5f * k;
+                ImVec2 cp0(wp.x + ws.x - inset - 4.0f * k - c_w,
+                           wp.y + footer_top_rel + (footer_h - c_h) * 0.5f);
+                ImVec2 cp1(cp0.x + c_w, cp0.y + c_h);
+                draw_chamfer_poly(dl, cp0, cp1, 2.5f * k,
+                                  eidos_u32(0x163820u, 255), eidos_u32(0x2E9648u, 255),
+                                  std::max(1.0f, 0.8f * k));
+                dex_draw_text_sz(dl,
+                                 ImVec2(cp0.x + (c_w - c_sz.x) * 0.5f,
+                                        cp0.y + (c_h - c_sz.y) * 0.5f - 0.3f * k),
+                                 c_fs, 0x94EE18u, 0x102814, cea);
             }
         }
-        ImGui::EndTable();
     }
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(1);
 }
 
 void draw_pip_minimap_screen(const PokebwGearSnapshot *gear)
@@ -6686,7 +6909,7 @@ void draw_pip_hud(const SDL_Rect &safe, PokebwSettings *cfg)
     int screen = std::clamp(cfg->pip_screen, 0, 2);
     bool pokedex = (cfg->ui_theme == 0);
     int et = active_eidos_style();
-    static const char *const k_hdr_titles[3] = { "1/3 Route", "2/3 Mini-Map", "3/3 Day Care" };
+    static const char *const k_hdr_titles[3] = { "1/3 Radar", "2/3 Mini-Map", "3/3 Day Care" };
 
     float top_offset = std::clamp(static_cast<float>(safe.h) * 0.068f, 52.0f, 145.0f);
     ImVec2 anchor(static_cast<float>(safe.x) + 8.0f, static_cast<float>(safe.y) + top_offset);

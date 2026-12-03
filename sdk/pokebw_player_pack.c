@@ -80,6 +80,25 @@ struct PokebwMmdlParamView {
 typedef char pokebw_pp_param_size_check[
     sizeof(struct PokebwMmdlParamView) == PARAM_RECORD_SIZE ? 1 : -1];
 
+struct PokebwPlayerMmdlSysArcView {
+    uint32_t statusBit;        /* 0x00 */
+    uint16_t mmdlMax;          /* 0x04 */
+    int16_t  mmdlCount;        /* 0x06 */
+    uint16_t sysHeapId;        /* 0x08 */
+    uint16_t heapId;           /* 0x0A */
+    uint16_t tcbPriority;      /* 0x0C */
+    uint8_t  pad_0E[2];        /* 0x0E */
+    void    *resArcHandle;     /* 0x10: archive 0x31 (a/0/4/9) */
+    void    *objCodeArcHandle; /* 0x14: archive 0x30 (a/0/4/8) */
+};
+
+#if defined(__wasm32__) || defined(__ILP32__)
+typedef char pokebw_pp_mmdlsys_res_off_check[
+    offsetof(struct PokebwPlayerMmdlSysArcView, resArcHandle) == 0x10u ? 1 : -1];
+typedef char pokebw_pp_mmdlsys_obj_off_check[
+    offsetof(struct PokebwPlayerMmdlSysArcView, objCodeArcHandle) == 0x14u ? 1 : -1];
+#endif
+
 struct PokebwStrbufView {
     uint16_t capacity;
     uint16_t length;
@@ -160,6 +179,7 @@ static int      g_applied_pack_mode = -1;
 static int      g_applied_skate_mode = -1;
 static char     g_applied_user_path[1024] = "";
 static int      g_need_mmdl_refresh = 0;
+static int      g_need_res_arc_reopen = 0;
 static uint32_t g_pack_version = 1u;
 
 static int  g_in_alloc_string = 0;
@@ -187,7 +207,10 @@ extern void     ov010_FLDMMDL_SysWaitBlActResLoad(void *sys) POKEBW_PP_WEAK;
 extern void    *ov010_FLDMMDL_SysGetBlActCont(void *sys) POKEBW_PP_WEAK;
 extern int      ov010_FLDMMDL_CheckSameObjCodeOther(void *mmdl, uint32_t objCode) POKEBW_PP_WEAK;
 extern int      ov021_FLDMMDL_BLACT_FindRes(void *cont, uint32_t code, uint16_t *slotIndex, uint16_t *flags) POKEBW_PP_WEAK;
+extern int      ov021_FLDMMDL_BLACT_CancelReservedRes(void *cont, uint32_t code) POKEBW_PP_WEAK;
 extern void     ov021_FLDMMDL_BLACT_DeleteRes(void *cont, uint16_t code) POKEBW_PP_WEAK;
+extern void    *ARC_TOOL_CreateHandle(uint32_t archiveID, uint32_t heapID) POKEBW_PP_WEAK;
+extern void     ARC_TOOL_DeleteHandle(void *handle) POKEBW_PP_WEAK;
 
 extern void *STRBUF_Create(uint32_t capacity, uint32_t heapId) POKEBW_PP_WEAK;
 extern void  STRBUF_Delete(void *strbuf) POKEBW_PP_WEAK;
@@ -841,6 +864,26 @@ int pokebw_player_pack_register(void)
     return 0;
 }
 
+static int is_player_objcode(uint32_t objCode)
+{
+    switch (objCode) {
+    case 1u:
+    case 2u:
+    case 3u:
+    case 4u:
+    case 5u:
+    case 0x88u:
+    case 0x8Au:
+    case 0x8Cu:
+    case 0x9Cu:
+    case 0x9Eu:
+    case 0xA0u:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out)
 {
     struct PokebwMmdlParamView *p = (struct PokebwMmdlParamView *)out;
@@ -854,12 +897,22 @@ void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out)
     pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
     skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
     s = pick_ow_slot_for_objcode(objCode, pack_mode, skate_mode);
-    if (s == NULL) {
+    if (s != NULL) {
+        wr16_le(p->resource, s->ow_member);
+        if (s->ow_has_tex) {
+            p->texSize = s->ow_tex_size;
+        }
         return;
     }
-    wr16_le(p->resource, s->ow_member);
-    if (s->ow_has_tex) {
-        p->texSize = s->ow_tex_size;
+    if (is_player_objcode(objCode) && g_orig_table.valid &&
+        g_orig_table.data != NULL && g_orig_table.size > 4u) {
+        uint32_t rows = (g_orig_table.size - 4u) / PARAM_RECORD_SIZE;
+        if (objCode < rows) {
+            const struct PokebwMmdlParamView *orig =
+                (const struct PokebwMmdlParamView *)(g_orig_table.data + 4u + objCode * PARAM_RECORD_SIZE);
+            memcpy(p->resource, orig->resource, sizeof(p->resource));
+            p->texSize = orig->texSize;
+        }
     }
 }
 
@@ -887,6 +940,7 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
             snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
             if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {
                 push_ow_set_to_vfs(&g_user, g_user_ow_base);
+                g_need_res_arc_reopen = 1;
             }
         }
         g_applied_pack_mode = pack_mode;
@@ -917,11 +971,26 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
                                  ? ov010_FLDMMDL_SysGetBlActCont(mmdlSys)
                                  : NULL;
 
+                if (mmdlSys != NULL && ARC_TOOL_DeleteHandle != NULL && ARC_TOOL_CreateHandle != NULL) {
+                    struct PokebwPlayerMmdlSysArcView *sv = (struct PokebwPlayerMmdlSysArcView *)mmdlSys;
+                    if (sv->objCodeArcHandle != NULL) {
+                        ARC_TOOL_DeleteHandle(sv->objCodeArcHandle);
+                        sv->objCodeArcHandle = ARC_TOOL_CreateHandle(0x30u, (uint32_t)sv->sysHeapId);
+                    }
+                    if (g_need_res_arc_reopen && sv->resArcHandle != NULL) {
+                        ARC_TOOL_DeleteHandle(sv->resArcHandle);
+                        sv->resArcHandle = ARC_TOOL_CreateHandle(0x31u, (uint32_t)sv->heapId);
+                        g_need_res_arc_reopen = 0;
+                    }
+                }
+
                 ov010_FLDMMDL_ChangeObjCode(mmdl, tmp);
                 if (cont != NULL &&
                     ov021_FLDMMDL_BLACT_FindRes != NULL &&
                     ov021_FLDMMDL_BLACT_DeleteRes != NULL) {
-                    const uint16_t k_evict_codes[6] = { cur, 1u, 2u, 3u, 4u, 5u };
+                    const uint16_t k_evict_codes[12] = {
+                        cur, 1u, 2u, 3u, 4u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Cu, 0x9Eu, 0xA0u
+                    };
                     size_t ei;
                     for (ei = 0u; ei < sizeof(k_evict_codes) / sizeof(k_evict_codes[0]); ei++) {
                         uint16_t code = k_evict_codes[ei];
@@ -932,6 +1001,9 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
                         if (ov010_FLDMMDL_CheckSameObjCodeOther != NULL &&
                             ov010_FLDMMDL_CheckSameObjCodeOther(mmdl, code) != 0) {
                             continue;
+                        }
+                        if (ov021_FLDMMDL_BLACT_CancelReservedRes != NULL) {
+                            (void)ov021_FLDMMDL_BLACT_CancelReservedRes(cont, code);
                         }
                         if (ov021_FLDMMDL_BLACT_FindRes(cont, code, &slot, &flags) != 0 &&
                             slot != 0xFFFFu) {
@@ -946,6 +1018,9 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
                     (ov010_FLDMMDL_CheckSameObjCodeOther == NULL ||
                      ov010_FLDMMDL_CheckSameObjCodeOther(mmdl, tmp) == 0)) {
                     uint16_t tslot = 0xFFFFu, tflags = 0u;
+                    if (ov021_FLDMMDL_BLACT_CancelReservedRes != NULL) {
+                        (void)ov021_FLDMMDL_BLACT_CancelReservedRes(cont, tmp);
+                    }
                     if (ov021_FLDMMDL_BLACT_FindRes(cont, tmp, &tslot, &tflags) != 0 &&
                         tslot != 0xFFFFu) {
                         ov021_FLDMMDL_BLACT_DeleteRes(cont, tmp);

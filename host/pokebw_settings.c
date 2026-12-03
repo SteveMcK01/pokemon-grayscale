@@ -8,6 +8,7 @@
 #include "pokebw_settings_ids.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1415,6 +1416,208 @@ void host_ow_pack_set(const char *name)
     }
     (void)host_settings_save();
     host_ow_pack_bump_gen();
+}
+
+static uint16_t bwsp_rd16(const uint8_t *p)
+{
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t bwsp_rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void bwsp_wr16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static int flip_btx0_up_down_frames(uint8_t *btx, uint32_t btx_size, uint8_t mdl_size)
+{
+    uint32_t file_size, sec_off, tex0_avail, td_off, td_avail, ofs_entries, ofs_tex;
+    uint16_t tex_ofs, params;
+    uint32_t fmt, s_code, t_code, tex_w, tex_h, cell_h, pair_bytes;
+    uint8_t *tex0;
+    const uint8_t *td;
+    uint8_t *texels;
+    uint8_t *tmp;
+
+    if (btx == NULL || btx_size < 0x54u ||
+        btx[0] != 'B' || btx[1] != 'T' || btx[2] != 'X' || btx[3] != '0') {
+        return 0;
+    }
+    file_size = bwsp_rd32(btx + 0x08u);
+    if (file_size < 0x54u || file_size > btx_size) {
+        file_size = btx_size;
+    }
+    sec_off = bwsp_rd32(btx + 0x10u);
+    if (sec_off < 0x10u || sec_off + 0x3Cu > file_size) {
+        return 0;
+    }
+    tex0 = btx + sec_off;
+    tex0_avail = file_size - sec_off;
+    if (tex0[0] != 'T' || tex0[1] != 'E' || tex0[2] != 'X' || tex0[3] != '0') {
+        return 0;
+    }
+    td_off = bwsp_rd16(tex0 + 0x0Eu);
+    ofs_tex = bwsp_rd32(tex0 + 0x14u);
+    if (td_off < 0x3Cu || td_off + 24u > tex0_avail || ofs_tex > tex0_avail) {
+        return 0;
+    }
+    td = tex0 + td_off;
+    td_avail = tex0_avail - td_off;
+    ofs_entries = bwsp_rd16(td + 6u);
+    if (ofs_entries < 8u || ofs_entries + 8u > td_avail) {
+        return 0;
+    }
+    tex_ofs = bwsp_rd16(td + ofs_entries + 4u);
+    params = bwsp_rd16(td + ofs_entries + 6u);
+    fmt = (params >> 10) & 7u;
+    if (fmt != 3u) {
+        return 0;
+    }
+    s_code = (params >> 4) & 7u;
+    t_code = (params >> 7) & 7u;
+    tex_w = 8u << s_code;
+    tex_h = 8u << t_code;
+    cell_h = (mdl_size == 1u) ? 16u : ((mdl_size == 2u) ? 64u : 32u);
+    if (tex_h < cell_h * 4u) {
+        return 0;
+    }
+    if ((uint64_t)ofs_tex + ((uint64_t)tex_ofs << 3) + ((uint64_t)tex_w * tex_h) / 2u > tex0_avail) {
+        return 0;
+    }
+
+    pair_bytes = 2u * cell_h * (tex_w / 2u);
+    if (pair_bytes == 0u) {
+        return 0;
+    }
+    texels = tex0 + ofs_tex + ((uint32_t)tex_ofs << 3);
+    tmp = (uint8_t *)malloc(pair_bytes);
+    if (tmp == NULL) {
+        return 0;
+    }
+    memcpy(tmp, texels, pair_bytes);
+    memcpy(texels, texels + pair_bytes, pair_bytes);
+    memcpy(texels + pair_bytes, tmp, pair_bytes);
+    free(tmp);
+    return 1;
+}
+
+int host_ow_pack_flip_ud_active(void)
+{
+    char path[1152];
+    char tmp_path[1160];
+    int kind = host_ow_pack_active_path(path, (unsigned)sizeof(path));
+    FILE *f;
+    long sz;
+    uint8_t *buf;
+    uint32_t count, i, flipped = 0u;
+    const char *base;
+    uint16_t flags;
+
+    if (kind != 4 || path[0] == '\0') {
+        host_ow_pack_import_set_status("ERR:Select a custom imported .bwsp pack to swap Up/Down.");
+        return -1;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        host_ow_pack_import_set_status("ERR:Could not open active .bwsp pack.");
+        return -1;
+    }
+    if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 16L ||
+        sz > (64L * 1024L * 1024L) || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        host_ow_pack_import_set_status("ERR:Invalid or oversized .bwsp pack file.");
+        return -1;
+    }
+    buf = (uint8_t *)malloc((size_t)sz);
+    if (buf == NULL) {
+        fclose(f);
+        host_ow_pack_import_set_status("ERR:Out of memory reading .bwsp pack.");
+        return -1;
+    }
+    if (fread(buf, 1u, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        host_ow_pack_import_set_status("ERR:Failed to read .bwsp pack bytes.");
+        return -1;
+    }
+    fclose(f);
+
+    if (buf[0] != 'B' || buf[1] != 'W' || buf[2] != 'S' || buf[3] != 'P' ||
+        bwsp_rd16(buf + 4u) != 1u) {
+        free(buf);
+        host_ow_pack_import_set_status("ERR:Unrecognized BWSP pack header.");
+        return -1;
+    }
+    count = bwsp_rd32(buf + 8u);
+    if (16ull + (uint64_t)count * 20ull > (uint64_t)sz) {
+        free(buf);
+        host_ow_pack_import_set_status("ERR:Truncated BWSP entry table.");
+        return -1;
+    }
+
+    for (i = 0u; i < count; i++) {
+        const uint8_t *ent = buf + 16u + i * 20u;
+        uint8_t mdl_size = ent[4];
+        uint32_t doff = bwsp_rd32(ent + 12u);
+        uint32_t dsize = bwsp_rd32(ent + 16u);
+        if (dsize == 0u || (uint64_t)doff + (uint64_t)dsize > (uint64_t)sz) {
+            continue;
+        }
+        if (flip_btx0_up_down_frames(buf + doff, dsize, mdl_size)) {
+            flipped++;
+        }
+    }
+
+    flags = bwsp_rd16(buf + 6u);
+    bwsp_wr16(buf + 6u, (uint16_t)(flags ^ 0x0001u));
+
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    f = fopen(tmp_path, "wb");
+    if (f == NULL || fwrite(buf, 1u, (size_t)sz, f) != (size_t)sz ||
+        fflush(f) != 0 || fclose(f) != 0) {
+        if (f != NULL) fclose(f);
+        remove(tmp_path);
+        /* Direct overwrite fallback */
+        f = fopen(path, "wb");
+        if (f == NULL || fwrite(buf, 1u, (size_t)sz, f) != (size_t)sz ||
+            fflush(f) != 0 || fclose(f) != 0) {
+            if (f != NULL) fclose(f);
+            free(buf);
+            host_ow_pack_import_set_status("ERR:Could not write updated .bwsp pack.");
+            return -1;
+        }
+    } else {
+        (void)remove(path);
+        if (rename(tmp_path, path) != 0) {
+            remove(tmp_path);
+            f = fopen(path, "wb");
+            if (f == NULL || fwrite(buf, 1u, (size_t)sz, f) != (size_t)sz ||
+                fflush(f) != 0 || fclose(f) != 0) {
+                if (f != NULL) fclose(f);
+                free(buf);
+                host_ow_pack_import_set_status("ERR:Could not finalize updated .bwsp pack.");
+                return -1;
+            }
+        }
+    }
+    free(buf);
+    host_ow_pack_bump_gen();
+
+    base = strrchr(path, '/');
+    base = (base != NULL) ? (base + 1) : path;
+    {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Swapped Up/Down frames in %s (%u sprites)",
+                 base, (unsigned)flipped);
+        host_ow_pack_import_set_status(msg);
+    }
+    return 0;
 }
 
 const char *host_ow_pack_import_status(void)

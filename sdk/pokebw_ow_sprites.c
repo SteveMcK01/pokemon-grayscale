@@ -89,6 +89,25 @@ struct PokebwMmdlObjCodeParam {
 typedef char pokebw_mmdl_param_size_check[
     sizeof(struct PokebwMmdlObjCodeParam) == PARAM_RECORD_SIZE ? 1 : -1];
 
+struct PokebwMmdlSysArcView {
+    uint32_t statusBit;        /* 0x00 */
+    uint16_t mmdlMax;          /* 0x04 */
+    int16_t  mmdlCount;        /* 0x06 */
+    uint16_t sysHeapId;        /* 0x08 */
+    uint16_t heapId;           /* 0x0A */
+    uint16_t tcbPriority;      /* 0x0C */
+    uint8_t  pad_0E[2];        /* 0x0E */
+    void    *resArcHandle;     /* 0x10: archive 0x31 (a/0/4/9) */
+    void    *objCodeArcHandle; /* 0x14: archive 0x30 (a/0/4/8) */
+};
+
+#if defined(__wasm32__) || defined(__ILP32__)
+typedef char pokebw_ow_mmdlsys_res_off_check[
+    offsetof(struct PokebwMmdlSysArcView, resArcHandle) == 0x10u ? 1 : -1];
+typedef char pokebw_ow_mmdlsys_obj_off_check[
+    offsetof(struct PokebwMmdlSysArcView, objCodeArcHandle) == 0x14u ? 1 : -1];
+#endif
+
 struct PokebwOwEntry {
     uint16_t species;
     uint8_t  form;
@@ -118,8 +137,11 @@ static uint16_t g_base_objcode[POKEBW_OW_SPECIES_MAX + 1u][2];
 
 extern void *G3D_SYSTEM_GetResourceFile(void *res) POKEBW_OW_WEAK;
 extern void  pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out) POKEBW_OW_WEAK;
+extern void *ARC_TOOL_CreateHandle(uint32_t archiveID, uint32_t heapID) POKEBW_OW_WEAK;
+extern void  ARC_TOOL_DeleteHandle(void *handle) POKEBW_OW_WEAK;
 extern void *ov010_FLDMMDL_SysGetBlActCont(void *sys) POKEBW_OW_WEAK;
 extern int   ov021_FLDMMDL_BLACT_FindRes(void *cont, uint32_t code, uint16_t *slotIndex, uint16_t *flags) POKEBW_OW_WEAK;
+extern int   ov021_FLDMMDL_BLACT_CancelReservedRes(void *cont, uint32_t code) POKEBW_OW_WEAK;
 extern void  ov021_FLDMMDL_BLACT_DeleteRes(void *cont, uint16_t code) POKEBW_OW_WEAK;
 extern void  pokebw_gear_mark_dirty(void) POKEBW_OW_WEAK;
 extern void  __real_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, void *out);
@@ -898,6 +920,9 @@ int pokebw_ow_sprites_reload(void *mmdlSys)
         for (i = 0u; i < g_entry_count; i++) {
             if (g_entries[i].active) {
                 uint16_t slot = 0xFFFFu, flags = 0u;
+                if (ov021_FLDMMDL_BLACT_CancelReservedRes != NULL) {
+                    (void)ov021_FLDMMDL_BLACT_CancelReservedRes(cont, g_entries[i].obj_code);
+                }
                 if (ov021_FLDMMDL_BLACT_FindRes(cont, g_entries[i].obj_code, &slot, &flags) != 0 &&
                     slot != 0xFFFFu) {
                     ov021_FLDMMDL_BLACT_DeleteRes(cont, g_entries[i].obj_code);
@@ -906,6 +931,9 @@ int pokebw_ow_sprites_reload(void *mmdlSys)
         }
         for (i = POKEBW_OW_WATER_OBJCODE_BASE; i < POKEBW_OW_WATER_OBJCODE_END; i++) {
             uint16_t slot = 0xFFFFu, flags = 0u;
+            if (ov021_FLDMMDL_BLACT_CancelReservedRes != NULL) {
+                (void)ov021_FLDMMDL_BLACT_CancelReservedRes(cont, i);
+            }
             if (ov021_FLDMMDL_BLACT_FindRes(cont, i, &slot, &flags) != 0 &&
                 slot != 0xFFFFu) {
                 ov021_FLDMMDL_BLACT_DeleteRes(cont, (uint16_t)i);
@@ -915,6 +943,13 @@ int pokebw_ow_sprites_reload(void *mmdlSys)
 
     mode = query_active_ow_pack(user_path, (unsigned)sizeof(user_path));
     load_active_pack_into_vfs(mode, user_path);
+    if (mmdlSys != NULL && ARC_TOOL_DeleteHandle != NULL && ARC_TOOL_CreateHandle != NULL) {
+        struct PokebwMmdlSysArcView *sv = (struct PokebwMmdlSysArcView *)mmdlSys;
+        if (sv->resArcHandle != NULL) {
+            ARC_TOOL_DeleteHandle(sv->resArcHandle);
+            sv->resArcHandle = ARC_TOOL_CreateHandle(0x31u, (uint32_t)sv->heapId);
+        }
+    }
     if (pokebw_gear_mark_dirty != NULL) {
         pokebw_gear_mark_dirty();
     }

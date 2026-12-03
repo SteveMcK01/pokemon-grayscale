@@ -56,6 +56,7 @@ public final class OwSpritePackImporter {
     private static final int MAX_SLOTS = 2048;
     private static final int MAX_SPECIES = 649;
     private static final int BWSP_VERSION = 1;
+    private static final int BWSP_FLAG_ORIENT_V2 = 0x0001;
     private static final int BWSP_HEADER_SIZE = 16;
     private static final int BWSP_ENTRY_SIZE = 20;
     private static final int ANIM_ID_DEFAULT = 14;
@@ -1697,7 +1698,7 @@ public final class OwSpritePackImporter {
             ByteBuffer hdr = ByteBuffer.allocate(BWSP_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
             hdr.put((byte) 'B').put((byte) 'W').put((byte) 'S').put((byte) 'P');
             hdr.putShort((short) BWSP_VERSION);
-            hdr.putShort((short) 0);
+            hdr.putShort((short) BWSP_FLAG_ORIENT_V2);
             hdr.putInt(count);
             hdr.putInt(0);
             out.write(hdr.array());

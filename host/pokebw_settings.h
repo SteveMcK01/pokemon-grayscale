@@ -124,6 +124,7 @@ const char *host_ow_packs_dir(void);
 int         host_ow_pack_active_path(char *out, unsigned n);
 void        host_ow_pack_set(const char *name);
 void        host_ow_pack_bump_gen(void);
+int         host_ow_pack_flip_ud_active(void);
 void        host_ow_pack_import_begin(void);
 void        host_ow_pack_import_pump(void);
 const char *host_ow_pack_import_status(void);

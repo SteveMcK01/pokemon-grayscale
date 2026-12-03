@@ -3402,9 +3402,14 @@ void draw_settings_gameplay_tab(PokebwSettings *cfg)
         if (ImGui::Combo("Pokemon Overworld Sprite Pack", &ow_cur, ow_labels, ow_count)) {
             host_ow_pack_set(ow_values[ow_cur]);
         }
-        help_marker("Swap live between HGSS/DS Overworld, Mystery Dungeon (PMD), Modern Gen 8 Box (PokeSprite), Gen 5 DS Mini Icons, or directly import PokeMMO Gen 5 Follower Sprites (.mod/.zip) and Pokemon Essentials follower packs (.zip).");
+        help_marker("Swap live between HGSS/DS Overworld, Mystery Dungeon (PMD), Modern Gen 8 Box (PokeSprite), Gen 5 DS Mini Icons, or directly import PokeMMO Gen 5 Follower Sprites (.mod/.zip) and Pokemon Essentials follower packs (.zip). Use Swap Up/Down if an older imported pack faces opposite vertically.");
         {
             int imp_busy = host_ow_pack_import_busy();
+            bool is_user_ow = (cfg->ow_sprite_pack[0] != '\0' &&
+                               std::strcmp(cfg->ow_sprite_pack, "hgss") != 0 &&
+                               std::strcmp(cfg->ow_sprite_pack, "pmd") != 0 &&
+                               std::strcmp(cfg->ow_sprite_pack, "gen8") != 0 &&
+                               std::strcmp(cfg->ow_sprite_pack, "rom_icons") != 0);
             if (pokedex
                     ? eidos_button_ex("Import .mod / .zip / .bwsp...", ImVec2(0, 0), 0x00D5C5u, false, imp_busy == 0, true, et)
                     : (imp_busy ? (ImGui::BeginDisabled(), ImGui::SmallButton("Import .mod / .zip / .bwsp..."), ImGui::EndDisabled(), false)
@@ -3417,6 +3422,15 @@ void draw_settings_gameplay_tab(PokebwSettings *cfg)
                     : ImGui::SmallButton("Rescan OW Packs")) {
                 host_ow_packs_refresh();
                 host_ow_pack_bump_gen();
+            }
+            if (is_user_ow) {
+                ImGui::SameLine();
+                if (pokedex
+                        ? eidos_button_ex("Swap Up/Down", ImVec2(0, 0), 0xFFBD29u, false, imp_busy == 0, true, et)
+                        : (imp_busy ? (ImGui::BeginDisabled(), ImGui::SmallButton("Swap Up/Down"), ImGui::EndDisabled(), false)
+                                    : ImGui::SmallButton("Swap Up/Down"))) {
+                    host_ow_pack_flip_ud_active();
+                }
             }
             const char *imp_st = host_ow_pack_import_status();
             if (imp_st != NULL && imp_st[0] != '\0') {

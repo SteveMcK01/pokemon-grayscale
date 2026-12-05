@@ -1567,13 +1567,156 @@ static void format_dex_evo_desc(const PokebwDexEvo &e, bool trade_fix, char *out
     }
 }
 
+struct TouchDragScrollState {
+    bool  pressed_inside = false;
+    bool  dragging       = false;
+    bool  stopped_fling  = false;
+    bool  suppress_click = false;
+    float start_y        = 0.0f;
+    float start_scroll_y = 0.0f;
+    float last_y         = 0.0f;
+    float velocity       = 0.0f;
+    float fade_alpha     = 0.0f;
+    bool  reset_pending  = false;
+};
+
+static void touch_drag_scroll_reset(TouchDragScrollState &st)
+{
+    st.pressed_inside = false;
+    st.dragging = false;
+    st.stopped_fling = false;
+    st.suppress_click = false;
+    st.velocity = 0.0f;
+    st.fade_alpha = 0.0f;
+    st.reset_pending = true;
+}
+
+static void touch_drag_scroll_begin(TouchDragScrollState &st, float k)
+{
+    if (st.reset_pending) {
+        st.reset_pending = false;
+        ImGui::SetScrollY(0.0f);
+    }
+
+    ImVec2 w0 = ImGui::GetWindowPos();
+    ImVec2 ws = ImGui::GetWindowSize();
+    ImVec2 w1(w0.x + ws.x, w0.y + ws.y);
+    ImGuiIO &io = ImGui::GetIO();
+    ImVec2 mp = io.MousePos;
+    float dt = std::clamp(io.DeltaTime, 0.001f, 0.05f);
+
+    bool in_rect = (mp.x >= w0.x && mp.x <= w1.x && mp.y >= w0.y && mp.y <= w1.y);
+    bool hovered_win = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    float max_scroll = ImGui::GetScrollMaxY();
+    float cur_scroll = ImGui::GetScrollY();
+    float drag_thresh = std::clamp(8.0f * k, 6.0f, 18.0f);
+    st.suppress_click = false;
+
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (in_rect && hovered_win && max_scroll > 0.5f) {
+            st.pressed_inside = true;
+            st.dragging = false;
+            st.stopped_fling = (std::fabs(st.velocity) > 80.0f);
+            st.start_y = mp.y;
+            st.last_y = mp.y;
+            st.start_scroll_y = cur_scroll;
+            st.velocity = 0.0f;
+        } else {
+            st.pressed_inside = false;
+            st.dragging = false;
+            st.stopped_fling = false;
+        }
+    }
+
+    if (st.pressed_inside && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        float total_dy = mp.y - st.start_y;
+        float step_dy = mp.y - st.last_y;
+        st.last_y = mp.y;
+        if (!st.dragging && std::fabs(total_dy) >= drag_thresh) {
+            st.dragging = true;
+            st.start_y = mp.y;
+            st.start_scroll_y = cur_scroll;
+        }
+        if (st.dragging) {
+            st.suppress_click = true;
+            float target = std::clamp(st.start_scroll_y - (mp.y - st.start_y), 0.0f, max_scroll);
+            ImGui::SetScrollY(target);
+            float inst_v = -step_dy / dt;
+            st.velocity = st.velocity * 0.55f + inst_v * 0.45f;
+            st.fade_alpha = 1.0f;
+        }
+    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (st.pressed_inside) {
+            if (st.dragging || st.stopped_fling) {
+                st.suppress_click = true;
+            }
+            if (st.dragging) {
+                st.velocity = std::clamp(st.velocity, -4000.0f, 4000.0f);
+                if (std::fabs(st.velocity) < 35.0f) {
+                    st.velocity = 0.0f;
+                }
+            }
+            st.pressed_inside = false;
+            st.dragging = false;
+            st.stopped_fling = false;
+        }
+        if (std::fabs(st.velocity) > 5.0f && max_scroll > 0.5f) {
+            float next_y = cur_scroll + st.velocity * dt;
+            if (next_y <= 0.0f || next_y >= max_scroll) {
+                next_y = std::clamp(next_y, 0.0f, max_scroll);
+                st.velocity = 0.0f;
+            } else {
+                st.velocity *= std::exp(-5.5f * dt);
+            }
+            ImGui::SetScrollY(next_y);
+            st.fade_alpha = 1.0f;
+        } else {
+            st.velocity = 0.0f;
+            if (hovered_win && max_scroll > 0.5f && std::fabs(io.MouseWheel) > 0.0f) {
+                st.fade_alpha = 1.0f;
+            } else {
+                st.fade_alpha = std::max(0.0f, st.fade_alpha - dt * 2.2f);
+            }
+        }
+    }
+}
+
+static void touch_drag_scroll_end(const TouchDragScrollState &st, float k, uint32_t thumb_rgb = 0xE61E3Cu)
+{
+    if (st.fade_alpha <= 0.01f) {
+        return;
+    }
+    float max_s = ImGui::GetScrollMaxY();
+    if (max_s <= 1.0f) {
+        return;
+    }
+
+    ImVec2 wp = ImGui::GetWindowPos();
+    ImVec2 ws = ImGui::GetWindowSize();
+    float bar_w = std::clamp(2.6f * k, 2.5f, 5.0f);
+    float pad_v = 3.0f;
+    float track_h = std::max(12.0f, ws.y - pad_v * 2.0f);
+    float total_h = ws.y + max_s;
+    float thumb_h = std::clamp(track_h * (ws.y / total_h), std::max(14.0f, 10.0f * k), track_h);
+    float frac = std::clamp(ImGui::GetScrollY() / max_s, 0.0f, 1.0f);
+    float ty0 = wp.y + pad_v + frac * (track_h - thumb_h);
+    float tx1 = wp.x + ws.x - 1.5f;
+    float tx0 = tx1 - bar_w;
+    uint8_t a = static_cast<uint8_t>(std::clamp(215.0f * st.fade_alpha, 0.0f, 255.0f));
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        ImVec2(tx0, ty0), ImVec2(tx1, ty0 + thumb_h),
+        eidos_u32(thumb_rgb, a), bar_w * 0.5f);
+}
+
 static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves, int count,
                                 int mode, float avail_w, float k)
 {
+    static TouchDragScrollState s_tbl_scroll[4];
     if (count <= 0) {
         ImGui::TextDisabled("None.");
         return;
     }
+    TouchDragScrollState &ts = s_tbl_scroll[mode & 3];
     float font_md = 11.2f * k;
     float font_sm = 9.6f * k;
     float row_h = 19.0f * k;
@@ -1583,12 +1726,10 @@ static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * k, 2.0f * k));
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.5f * k));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0x94EE18u, 230));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xB4FF48u, 255));
-    if (ImGui::BeginChild(table_id, ImVec2(avail_w, scroll_h), ImGuiChildFlags_None)) {
-        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+    if (ImGui::BeginChild(table_id, ImVec2(avail_w, scroll_h),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+        touch_drag_scroll_begin(ts, k);
+        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x);
         float pwr_col_w = std::max(dex_calc_text_sz(font_sm, "Pwr 120").x + 6.0f * k, 44.0f * k);
         float tag_col_w = (mode == 2) ? 0.0f : std::max(dex_calc_text_sz(font_sm, "Lv. 99").x + 8.0f * k, 42.0f * k);
 
@@ -1649,10 +1790,10 @@ static void draw_dex_move_table(const char *table_id, const PokebwDexMove *moves
                 dl->PopClipRect();
             }
         }
+        touch_drag_scroll_end(ts, k, 0x94EE18u);
     }
     ImGui::EndChild();
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(2);
 }
 
 static_assert(sizeof(PokebwMapSnapshot) == 9996u, "PokebwMapSnapshot ABI size mismatch");
@@ -3158,6 +3299,7 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
     static uint64_t s_radar_cry_anim_ms = 0ull;
     static uint16_t s_radar_last_auto_sp = 0u;
     static uint32_t s_radar_last_zone = 0xFFFFFFFFu;
+    static TouchDragScrollState s_radar_list_scroll;
 
     int et = active_eidos_style();
     bool wide = is_wide_companion_layout();
@@ -3218,6 +3360,7 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                 s_radar_sel_flat = 0;
                 s_radar_selected_form = 0u;
                 s_radar_last_auto_sp = 0u;
+                touch_drag_scroll_reset(s_radar_list_scroll);
             }
 
             PokebwDexDetail dex_det_copy = {};
@@ -3459,6 +3602,7 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                     if (draw_dex_tab_bar("##radar_habs", tab_labels, tab_count, active_tab_idx,
                                          k, 0x780E20u, 0xE61E3Cu, tabs_max_w, true)) {
                         s_radar_hab_filter = hab_map[active_tab_idx];
+                        touch_drag_scroll_reset(s_radar_list_scroll);
                     }
                     if (badge_w > 0.0f) {
                         float tab_h = 14.5f * k;
@@ -3528,11 +3672,9 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                     ImGui::SetCursorPos(ImVec2(inset, list_y));
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f * k));
-                    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.5f * k));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 235));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C6Cu, 255));
-                    if (ImGui::BeginChild("##radar_list", ImVec2(list_w, list_h), ImGuiChildFlags_None)) {
+                    if (ImGui::BeginChild("##radar_list", ImVec2(list_w, list_h),
+                                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+                        touch_drag_scroll_begin(s_radar_list_scroll, k);
                         if (ecount == 0) {
                             const char *empty_msg = s_radar_uncaught_only
                                                         ? "All species here are already caught!"
@@ -3540,7 +3682,7 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                             dex_draw_text_sz(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(),
                                              11.2f * k, 0x9C9C9Cu, 0x393939, empty_msg);
                         } else {
-                            float row_w = std::max(120.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+                            float row_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
                             float row_h = 33.0f * k;
                             bool show_hab_tag = (s_radar_hab_filter == 0);
                             for (int i = 0; i < ecount; i++) {
@@ -3548,7 +3690,7 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                                 draw_radar_enc_row(i, entries[i], k_hab_short[entries[i].hab_idx],
                                                    show_hab_tag, i == s_radar_sel_flat,
                                                    row_w, row_h, k, row_click);
-                                if (row_click) {
+                                if (row_click && !s_radar_list_scroll.suppress_click) {
                                     if (s_radar_sel_flat == i) {
                                         s_radar_view_mode = 1;
                                         host_dex_request_submit_ex(0, 1, s_radar_shiny ? 1 : 0,
@@ -3564,10 +3706,10 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                                 }
                             }
                         }
+                        touch_drag_scroll_end(s_radar_list_scroll, k);
                     }
                     ImGui::EndChild();
-                    ImGui::PopStyleColor(3);
-                    ImGui::PopStyleVar(3);
+                    ImGui::PopStyleVar(2);
 
                     if (wide) {
                         ImGui::SetCursorPos(ImVec2(inset + list_w + gap, pane_y));
@@ -3605,12 +3747,14 @@ void draw_companion_radar_tab(const PokebwGearSnapshot *gear)
                 ImGui::SameLine(0.0f, 7.0f * k);
                 if (draw_dex_footer_btn("X", "Uncaught", s_radar_uncaught_only, true, k)) {
                     s_radar_uncaught_only = !s_radar_uncaught_only;
+                    touch_drag_scroll_reset(s_radar_list_scroll);
                 }
                 ImGui::SameLine(0.0f, 7.0f * k);
                 if (draw_dex_footer_btn("Y", "Habitat", tab_count > 1 && s_radar_hab_filter != 0,
                                         tab_count > 1, k)) {
                     int next_t = (active_tab_idx + 1) % tab_count;
                     s_radar_hab_filter = hab_map[next_t];
+                    touch_drag_scroll_reset(s_radar_list_scroll);
                 }
                 ImGui::SameLine(0.0f, 7.0f * k);
                 if (draw_dex_footer_btn("L", "Sync", false, true, k)) {
@@ -3653,6 +3797,7 @@ static bool draw_map_chip_toggle(const char *id, const char *label, uint32_t acc
 static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_collected,
                                     int &wp_tab, float k, float list_w, float total_h)
 {
+    static TouchDragScrollState s_map_wp_scroll;
     float gap = 4.0f * k;
     float tab_h = 15.0f * k;
     float detail_h = 34.0f * k;
@@ -3665,15 +3810,18 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
     std::snprintf(t_nearby, sizeof(t_nearby), "NEARBY (%u)", (unsigned)amap->entity_count);
     const char *tab_lbls[3] = { t_items, t_exits, t_nearby };
     const uint32_t tab_cols[3] = { 0x39FFBDu, 0x31B4FFu, 0xEE527Bu };
-    (void)draw_dex_tab_bar("##map_wp_tabs", tab_lbls, 3, wp_tab, k,
-                           eidos_mix(0x181818u, tab_cols[wp_tab], 0.35f),
-                           tab_cols[wp_tab], list_w, false);
+    if (draw_dex_tab_bar("##map_wp_tabs", tab_lbls, 3, wp_tab, k,
+                         eidos_mix(0x181818u, tab_cols[wp_tab], 0.35f),
+                         tab_cols[wp_tab], list_w, false)) {
+        touch_drag_scroll_reset(s_map_wp_scroll);
+    }
 
     ImGui::Dummy(ImVec2(1.0f, 1.5f * k));
     if (ImGui::BeginChild("##map_wp_scroll", ImVec2(list_w, body_h),
-                          ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+        touch_drag_scroll_begin(s_map_wp_scroll, k);
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        float cw = std::max(80.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+        float cw = std::max(80.0f, ImGui::GetContentRegionAvail().x);
         float row_h = 26.0f * k;
         float font_md = 10.6f * k;
         float font_sm = 8.8f * k;
@@ -3709,7 +3857,7 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                 bool sel = (g_map_track.kind == MAP_TARGET_ITEM && g_map_track.idx == idx);
                 char bid[32];
                 std::snprintf(bid, sizeof(bid), "##mwi_%d", idx);
-                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h))) {
+                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h)) && !s_map_wp_scroll.suppress_click) {
                     g_map_track.zone_id = amap->zone_id;
                     if (sel) {
                         g_map_track.kind = MAP_TARGET_NONE;
@@ -3776,7 +3924,7 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                 bool sel = (g_map_track.kind == MAP_TARGET_WARP && g_map_track.idx == w);
                 char bid[32];
                 std::snprintf(bid, sizeof(bid), "##mww_%d", w);
-                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h))) {
+                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h)) && !s_map_wp_scroll.suppress_click) {
                     g_map_track.zone_id = amap->zone_id;
                     if (sel) {
                         g_map_track.kind = MAP_TARGET_NONE;
@@ -3824,7 +3972,7 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                 bool sel = (g_map_track.kind == MAP_TARGET_ENT && g_map_track.idx == e);
                 char bid[32];
                 std::snprintf(bid, sizeof(bid), "##mwe_%d", e);
-                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h))) {
+                if (ImGui::InvisibleButton(bid, ImVec2(cw, row_h)) && !s_map_wp_scroll.suppress_click) {
                     g_map_track.zone_id = amap->zone_id;
                     if (sel) {
                         g_map_track.kind = MAP_TARGET_NONE;
@@ -3870,6 +4018,7 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                 ImGui::Dummy(ImVec2(1.0f, 1.5f * k));
             }
         }
+        touch_drag_scroll_end(s_map_wp_scroll, k, tab_cols[wp_tab]);
     }
     ImGui::EndChild();
 
@@ -4660,6 +4809,8 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                           float panel_w, float panel_h, float k, uint64_t now_ms, int eidos_theme)
 {
     static int s_area_season = 0; /* 0 = All, 1 = Spring, 2 = Summer, 3 = Autumn, 4 = Winter */
+    static TouchDragScrollState s_dex_entry_scroll;
+    static uint16_t s_entry_last_sp = 0u;
     float font_md = 11.4f * k;
     float font_sm = 9.8f * k;
     (void)eidos_theme;
@@ -4695,18 +4846,23 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                                            dex_det->species, dex_det->form, now_ms);
             }
 
+            if (dex_det->species != s_entry_last_sp) {
+                s_entry_last_sp = dex_det->species;
+                touch_drag_scroll_reset(s_dex_entry_scroll);
+            }
+            if (prev_tab != s_dex_entry_tab) {
+                touch_drag_scroll_reset(s_dex_entry_scroll);
+            }
             float scroll_top = ImGui::GetCursorPosY();
             float scroll_h = std::max(72.0f, ws.y - scroll_top - pad);
             ImGui::SetCursorPos(ImVec2(pad, scroll_top));
-            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.5f * k));
-            ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 240));
-            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 235));
-            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
-            if (ImGui::BeginChild("##dex_entry_scroll", ImVec2(inner_w, scroll_h), ImGuiChildFlags_None)) {
+            if (ImGui::BeginChild("##dex_entry_scroll", ImVec2(inner_w, scroll_h),
+                                  ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+                touch_drag_scroll_begin(s_dex_entry_scroll, k);
                 ImDrawList *bdl = ImGui::GetWindowDrawList();
                 ImFont *fnt = ImGui::GetFont();
                 float sh_off = std::max(1.0f, font_md * 0.075f);
-                float body_w = std::max(60.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+                float body_w = std::max(60.0f, ImGui::GetContentRegionAvail().x);
 
                 if (s_dex_entry_tab == 0) {
                     /* INFO: Wrapped ROM flavor text + divider + Abilities + Breeding bars */
@@ -4909,7 +5065,8 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                     }
                     ImGui::Dummy(ImVec2(1.0f, 4.0f * k));
                     if (draw_dex_chip_btn("PLAY CRY##dex_cry_btn", "PLAY CRY", font_md,
-                                          0xE61E3Cu, playing, k, body_w)) {
+                                          0xE61E3Cu, playing, k, body_w) &&
+                        !s_dex_entry_scroll.suppress_click) {
                         s_cry_anim_ms = now_ms;
                         host_dex_request_submit_ex(0, 1, s_dex_shiny ? 1 : 0,
                                                    dex_det->species, dex_det->form, now_ms);
@@ -4919,12 +5076,14 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                     ImGui::Dummy(ImVec2(body_w, font_md + 2.0f * k));
                     dex_draw_text_sz(bdl, ImGui::GetItemRectMin(), font_md, 0xFFFFFFu, 0x393939, "SPRITE VARIANT");
                     ImGui::Dummy(ImVec2(1.0f, 2.0f * k));
-                    if (draw_dex_chip_btn("NORMAL##dex_nrm", "NORMAL", font_md, 0xE61E3Cu, !s_dex_shiny, k)) {
+                    if (draw_dex_chip_btn("NORMAL##dex_nrm", "NORMAL", font_md, 0xE61E3Cu, !s_dex_shiny, k) &&
+                        !s_dex_entry_scroll.suppress_click) {
                         s_dex_shiny = false;
                         host_dex_request_submit_ex(0, 0, 0, dex_det->species, dex_det->form, now_ms);
                     }
                     ImGui::SameLine(0.0f, 6.0f * k);
-                    if (draw_dex_chip_btn("SHINY##dex_sh2", "SHINY *", font_md, 0xFFBD29u, s_dex_shiny, k)) {
+                    if (draw_dex_chip_btn("SHINY##dex_sh2", "SHINY *", font_md, 0xFFBD29u, s_dex_shiny, k) &&
+                        !s_dex_entry_scroll.suppress_click) {
                         s_dex_shiny = true;
                         host_dex_request_submit_ex(0, 0, 1, dex_det->species, dex_det->form, now_ms);
                     }
@@ -4947,7 +5106,8 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                             char fid[24], fl[24];
                             std::snprintf(fid, sizeof(fid), "##df_%u", (unsigned)f);
                             std::snprintf(fl, sizeof(fl), "Form %u", (unsigned)f + 1u);
-                            if (draw_dex_chip_btn(fid, fl, font_md, 0x94EE18u, dex_det->form == f, k)) {
+                            if (draw_dex_chip_btn(fid, fl, font_md, 0x94EE18u, dex_det->form == f, k) &&
+                                !s_dex_entry_scroll.suppress_click) {
                                 s_selected_form = f;
                                 host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0,
                                                            dex_det->species, f, now_ms);
@@ -5014,7 +5174,8 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                             dex_draw_text_sz(bdl, ImVec2(ep0.x, ep0.y + 3.0f * k), font_sm, 0x9C9C9Cu, 0x393939, lbl_e);
                             ImGui::SameLine(0.0f, 2.0f * k);
                             std::snprintf(bid, sizeof(bid), "##pre_%d", i);
-                            if (draw_dex_chip_btn(bid, e.target_name, font_md, 0xE61E3Cu, false, k)) {
+                            if (draw_dex_chip_btn(bid, e.target_name, font_md, 0xE61E3Cu, false, k) &&
+                                !s_dex_entry_scroll.suppress_click) {
                                 s_selected_species = e.target_species;
                                 s_selected_form = 0u;
                                 host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
@@ -5031,7 +5192,8 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                             dex_draw_text_sz(bdl, ImVec2(ep0.x, ep0.y + 3.0f * k), font_sm, 0x9C9C9Cu, 0x393939, lbl_e);
                             ImGui::SameLine(0.0f, 2.0f * k);
                             std::snprintf(bid, sizeof(bid), "##evo_%d", i);
-                            if (draw_dex_chip_btn(bid, e.target_name, font_md, 0xE61E3Cu, false, k)) {
+                            if (draw_dex_chip_btn(bid, e.target_name, font_md, 0xE61E3Cu, false, k) &&
+                                !s_dex_entry_scroll.suppress_click) {
                                 s_selected_species = e.target_species;
                                 s_selected_form = 0u;
                                 host_dex_request_submit_ex(0, 0, s_dex_shiny ? 1 : 0, e.target_species, 0u, now_ms);
@@ -5059,10 +5221,9 @@ void draw_dex_detail_pane(const PokebwDexDetail *dex_det, const PokebwDexIndex *
                         draw_dex_move_table("##tbl_tut", dex_det->tutor_moves, (int)dex_det->tutor_count, 2, body_w, k);
                     }
                 }
+                touch_drag_scroll_end(s_dex_entry_scroll, k);
             }
             ImGui::EndChild();
-            ImGui::PopStyleColor(3);
-            ImGui::PopStyleVar();
         }
     }
     ImGui::EndChild();
@@ -5163,6 +5324,7 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
     static bool s_dex_show_party = false;
     static uint64_t s_cry_anim_ms = 0ull;
     static uint16_t s_filtered[POKEBW_DEX_MAX_SPECIES];
+    static TouchDragScrollState s_dex_list_scroll;
 
     const PokebwDexIndex *dex_idx = host_dex_index_get();
     if (gear->valid == 0u) {
@@ -5419,13 +5581,11 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                 ImGui::SetCursorPos(ImVec2(inset, pane_y));
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * k, 2.0f * k));
-                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.5f * k));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 245));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
-                if (ImGui::BeginChild("##dex_list", ImVec2(left_w, pane_h), ImGuiChildFlags_None)) {
+                if (ImGui::BeginChild("##dex_list", ImVec2(left_w, pane_h),
+                                      ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+                    touch_drag_scroll_begin(s_dex_list_scroll, k);
                     if (dex_idx->valid != 0u && fcount > 0) {
-                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x);
                         ImGuiListClipper clipper;
                         clipper.Begin(fcount, row_h + ImGui::GetStyle().ItemSpacing.y);
                         while (clipper.Step()) {
@@ -5434,7 +5594,7 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                                 bool clicked = false;
                                 draw_dex_list_row(dex_idx, sp, s_dex_region_mode == 1,
                                                   sp == s_selected_species, row_w, row_h, k, clicked);
-                                if (clicked) {
+                                if (clicked && !s_dex_list_scroll.suppress_click) {
                                     if (sp == s_selected_species) {
                                         s_dex_view_mode = 1;
                                     } else {
@@ -5451,10 +5611,10 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                                          0x9C9C9Cu, 0x393939,
                                          dex_idx->valid == 0u ? "Loading ROM Pokedex..." : "No matching species.");
                     }
+                    touch_drag_scroll_end(s_dex_list_scroll, k);
                 }
                 ImGui::EndChild();
-                ImGui::PopStyleColor(3);
-                ImGui::PopStyleVar(3);
+                ImGui::PopStyleVar(2);
 
                 ImGui::SetCursorPos(ImVec2(inset + left_w + gap, pane_y));
                 bool open_entry = false;
@@ -5468,13 +5628,11 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                 ImGui::SetCursorPos(ImVec2(inset, pane_y));
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * k, 2.0f * k));
-                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.5f * k));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(24, 24, 24, 245));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0xE61E3Cu, 245));
-                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xFF4C68u, 255));
-                if (ImGui::BeginChild("##dex_list", ImVec2(inner_w, pane_h), ImGuiChildFlags_None)) {
+                if (ImGui::BeginChild("##dex_list", ImVec2(inner_w, pane_h),
+                                      ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+                    touch_drag_scroll_begin(s_dex_list_scroll, k);
                     if (dex_idx->valid != 0u && fcount > 0) {
-                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - 2.0f * k);
+                        float row_w = std::max(100.0f, ImGui::GetContentRegionAvail().x);
                         ImGuiListClipper clipper;
                         clipper.Begin(fcount, row_h + ImGui::GetStyle().ItemSpacing.y);
                         while (clipper.Step()) {
@@ -5483,7 +5641,7 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                                 bool clicked = false;
                                 draw_dex_list_row(dex_idx, sp, s_dex_region_mode == 1,
                                                   sp == s_selected_species, row_w, row_h, k, clicked);
-                                if (clicked) {
+                                if (clicked && !s_dex_list_scroll.suppress_click) {
                                     s_selected_species = sp;
                                     s_selected_form = 0u;
                                     s_dex_view_mode = 1;
@@ -5497,10 +5655,10 @@ void draw_companion_dex_tab(const PokebwGearSnapshot *gear)
                                          0x9C9C9Cu, 0x393939,
                                          dex_idx->valid == 0u ? "Loading ROM Pokedex..." : "No matching species.");
                     }
+                    touch_drag_scroll_end(s_dex_list_scroll, k);
                 }
                 ImGui::EndChild();
-                ImGui::PopStyleColor(3);
-                ImGui::PopStyleVar(3);
+                ImGui::PopStyleVar(2);
             }
 
             /* List Footer Hint Strip */
@@ -6430,7 +6588,7 @@ void draw_settings_modal(const SDL_Rect &safe, PokebwSettings *cfg)
 
 void draw_pip_route_screen(const PokebwGearSnapshot *gear)
 {
-    static const char *const k_season_names[4] = { "SPRING", "SUMMER", "AUTUMN", "WINTER" };
+    static const char *const k_season_names[4] = { "SPR", "SUM", "AUT", "WIN" };
     static const char *const k_hab_short[POKEBW_GEAR_HABITATS] = {
         "GRASS", "DK GRS", "PHENOM", "SURF", "RIPPLE", "FISH", "RIP F"
     };
@@ -6440,11 +6598,13 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
     static uint16_t s_pip_selected_sp = 0u;
     static uint32_t s_pip_last_zone = 0xFFFFFFFFu;
     static double s_pip_last_dex_req_t = -10.0;
+    static TouchDragScrollState s_pip_radar_scroll;
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
     float outer_w = std::max(140.0f, avail.x);
     float outer_h = std::max(96.0f, avail.y);
-    float k = std::clamp(outer_w / 290.0f, 0.72f, 2.20f);
+    float k = std::clamp(outer_w / 240.0f, 0.88f, 2.85f);
+    float k_row = std::clamp(outer_w / 198.0f, 1.05f, 3.45f);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
@@ -6458,7 +6618,7 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
         float inset = std::max(3.0f, 4.0f * k);
         float inner_w = std::max(100.0f, ws.x - inset * 2.0f);
         float hdr_h = 20.0f * k;
-        float footer_h = 16.0f * k;
+        float footer_h = 16.5f * k;
         float footer_top_rel = std::max(inset + hdr_h + 24.0f * k, ws.y - inset - footer_h);
 
         draw_dex_panel_frame(dl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
@@ -6493,6 +6653,7 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
                 s_pip_last_zone = gear->zone_id;
                 s_pip_sel_flat = 0;
                 s_pip_selected_sp = 0u;
+                touch_drag_scroll_reset(s_pip_radar_scroll);
             }
 
             const PokebwDexIndex *dex_idx = host_dex_index_get();
@@ -6577,10 +6738,11 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
                 if (tab_count > 2) {
                     ImGui::SetCursorPos(ImVec2(inset, cur_y));
                     if (draw_dex_tab_bar("##pip_radar_tabs", tab_labels, tab_count,
-                                         active_tab_idx, k * 0.86f,
+                                         active_tab_idx, k * 0.92f,
                                          0x780E20u, 0xE61E3Cu, inner_w, true)) {
                         s_pip_hab_filter = hab_map[active_tab_idx];
                         s_pip_sel_flat = 0;
+                        touch_drag_scroll_reset(s_pip_radar_scroll);
                     }
                     cur_y = ImGui::GetCursorPosY() + 2.0f * k;
                 }
@@ -6658,44 +6820,42 @@ void draw_pip_route_screen(const PokebwGearSnapshot *gear)
                     float list_in_h = std::max(24.0f, list_h - lpad * 2.0f);
 
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 1.5f * k));
-                    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(4.0f, 5.0f * k));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 2.5f * k));
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
                     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, eidos_u32(0x181818u, 220));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, eidos_u32(0x780E20u, 255));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, eidos_u32(0xA8142Eu, 255));
-                    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, eidos_u32(0xCC1432u, 255));
                     ImGui::SetCursorPos(ImVec2(inset + lpad, cur_y + lpad));
                     if (ImGui::BeginChild("##pip_radar_list", ImVec2(list_in_w, list_in_h),
-                                          ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
+                        touch_drag_scroll_begin(s_pip_radar_scroll, k);
                         float avail_row_w = ImGui::GetContentRegionAvail().x;
-                        float row_h = std::clamp(22.0f * k, 18.0f, 54.0f);
+                        float row_h = std::max(34.0f, 34.0f * k_row);
                         for (int i = 0; i < ecount; i++) {
                             bool clicked = false;
                             draw_radar_enc_row(i, entries[i],
                                                k_hab_short[entries[i].hab_idx],
                                                (s_pip_hab_filter == 0),
                                                (i == s_pip_sel_flat),
-                                               avail_row_w, row_h, k, clicked);
-                            if (clicked) {
+                                               avail_row_w, row_h, k_row, clicked);
+                            if (clicked && !s_pip_radar_scroll.suppress_click) {
                                 s_pip_sel_flat = i;
                                 s_pip_selected_sp = entries[i].species;
                             }
                         }
+                        touch_drag_scroll_end(s_pip_radar_scroll, k);
                     }
                     ImGui::EndChild();
-                    ImGui::PopStyleColor(6);
-                    ImGui::PopStyleVar(3);
+                    ImGui::PopStyleColor(2);
+                    ImGui::PopStyleVar(2);
                 }
 
                 /* Footer actions: [X] Uncaught toggle + optional CEA pill */
                 float fy = footer_top_rel + std::max(1.5f, (footer_h - 13.0f * k) * 0.5f);
                 ImGui::SetCursorPos(ImVec2(inset + 4.0f * k, fy));
                 if (draw_dex_footer_btn("X", s_pip_uncaught_only ? "All" : "Uncaught",
-                                        s_pip_uncaught_only, true, k * 0.86f)) {
+                                        s_pip_uncaught_only, true, k * 0.92f)) {
                     s_pip_uncaught_only = !s_pip_uncaught_only;
                     s_pip_sel_flat = 0;
+                    touch_drag_scroll_reset(s_pip_radar_scroll);
                 }
             }
 

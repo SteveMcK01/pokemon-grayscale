@@ -101,11 +101,58 @@ struct PokebwMmdlSysArcView {
     void    *objCodeArcHandle; /* 0x14: archive 0x30 (a/0/4/8) */
 };
 
+/* ABI-matched partial views of ov021/fldmmdl_blact_types.h. */
+struct PokebwOwBlactAddRes {
+    uint8_t  isReady;   /* 0x00 */
+    uint8_t  pad_01[3]; /* 0x01 */
+    uint32_t flags;     /* 0x04 */
+    uint16_t code;      /* 0x08 */
+    uint8_t  mdlSize;   /* 0x0A */
+    uint8_t  texSize;   /* 0x0B */
+    uint8_t  pad_0C[4]; /* 0x0C */
+    void    *resHandle; /* 0x10 */
+};
+
+struct PokebwOwBlactReserve {
+    uint32_t                   isActive;      /* 0x00 */
+    uint16_t                   resReserveMax; /* 0x04 */
+    uint16_t                   addResMax;     /* 0x06 */
+    uint16_t                   actReserveMax; /* 0x08 */
+    uint8_t                    pad_0A[2];     /* 0x0A */
+    void                      *resReserve;    /* 0x0C */
+    struct PokebwOwBlactAddRes *addRes;       /* 0x10 */
+    void                      *actReserve;    /* 0x14 */
+};
+
+struct PokebwOwBlactSys {
+    uint8_t                     entryHookFlag;   /* 0x00 */
+    uint8_t                     pad_01;          /* 0x01 */
+    uint16_t                    resMax;          /* 0x02 */
+    void                       *bbdActSys;       /* 0x04 */
+    uint16_t                    slotBase;        /* 0x08 */
+    uint8_t                     pad_0A[6];       /* 0x0A */
+    void                       *mmdlSys;         /* 0x10 */
+    int                         resTableCount;   /* 0x14 */
+    void                       *resTableEntries; /* 0x18 */
+    struct PokebwOwBlactReserve *reserve;        /* 0x1C */
+    void                       *codeChanges;     /* 0x20 */
+};
+
 #if defined(__wasm32__) || defined(__ILP32__)
 typedef char pokebw_ow_mmdlsys_res_off_check[
     offsetof(struct PokebwMmdlSysArcView, resArcHandle) == 0x10u ? 1 : -1];
 typedef char pokebw_ow_mmdlsys_obj_off_check[
     offsetof(struct PokebwMmdlSysArcView, objCodeArcHandle) == 0x14u ? 1 : -1];
+typedef char pokebw_ow_blact_addres_size_check[
+    sizeof(struct PokebwOwBlactAddRes) == 0x14u ? 1 : -1];
+typedef char pokebw_ow_blact_addres_off_check[
+    offsetof(struct PokebwOwBlactAddRes, resHandle) == 0x10u ? 1 : -1];
+typedef char pokebw_ow_blact_reserve_size_check[
+    sizeof(struct PokebwOwBlactReserve) == 0x18u ? 1 : -1];
+typedef char pokebw_ow_blact_reserve_off_check[
+    offsetof(struct PokebwOwBlactReserve, addRes) == 0x10u ? 1 : -1];
+typedef char pokebw_ow_blact_sys_off_check[
+    offsetof(struct PokebwOwBlactSys, reserve) == 0x1Cu ? 1 : -1];
 #endif
 
 struct PokebwOwEntry {
@@ -145,8 +192,7 @@ extern int   ov021_FLDMMDL_BLACT_CancelReservedRes(void *cont, uint32_t code) PO
 extern void  ov021_FLDMMDL_BLACT_DeleteRes(void *cont, uint16_t code) POKEBW_OW_WEAK;
 extern void  pokebw_gear_mark_dirty(void) POKEBW_OW_WEAK;
 extern void  __real_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, void *out);
-extern void  __real_ov021_FLDMMDL_BLACT_AddRes(
-    void *cont, void *resHandle, uint16_t code, uint32_t mdlSize, uint8_t texSize, uint32_t flags);
+extern void  __real_ov021_FLDMMDL_BLACT_RegisterLoadedRes(void *mmdlSys);
 
 static uint16_t rd16_le(const uint8_t *p)
 {
@@ -956,14 +1002,77 @@ int pokebw_ow_sprites_reload(void *mmdlSys)
     return 0;
 }
 
-static void clip_btx0_bottom_30(uint8_t *btx, uint32_t mdl_size, uint8_t tex_size)
+static uint8_t get_px4(const uint8_t *texels, uint32_t row_bytes, uint32_t x, uint32_t y)
 {
-    uint32_t file_size, sec_off, tex0_avail, td_off, td_avail, ofs_entries, ofs_tex;
+    uint8_t b = texels[y * row_bytes + (x >> 1)];
+    return (x & 1u) ? (uint8_t)(b >> 4) : (uint8_t)(b & 0x0Fu);
+}
+
+static void set_px4(uint8_t *texels, uint32_t row_bytes, uint32_t x, uint32_t y, uint8_t val)
+{
+    uint8_t *p = &texels[y * row_bytes + (x >> 1)];
+    uint8_t v = (uint8_t)(val & 0x0Fu);
+    if (x & 1u) {
+        *p = (uint8_t)((*p & 0x0Fu) | (v << 4));
+    } else {
+        *p = (uint8_t)((*p & 0xF0u) | v);
+    }
+}
+
+static uint8_t pick_or_alloc_water_pal(
+    uint8_t *pal,
+    uint8_t used_pal[16],
+    uint16_t target_bgr555,
+    int avoid_idx)
+{
+    int tr = (int)(target_bgr555 & 31u);
+    int tg = (int)((target_bgr555 >> 5) & 31u);
+    int tb = (int)((target_bgr555 >> 10) & 31u);
+    uint32_t i;
+    int best_i = 1;
+    int best_d = 0x7FFFFFFF;
+
+    for (i = 1u; i < 16u; i++) {
+        if (used_pal[i] == 0u) {
+            wr16_le(pal + i * 2u, (uint16_t)(target_bgr555 & 0x7FFFu));
+            used_pal[i] = 1u;
+            return (uint8_t)i;
+        }
+    }
+
+    for (i = 1u; i < 16u; i++) {
+        uint16_t c = rd16_le(pal + i * 2u);
+        int r = (int)(c & 31u);
+        int g = (int)((c >> 5) & 31u);
+        int b = (int)((c >> 10) & 31u);
+        int d = (r - tr) * (r - tr) + (g - tg) * (g - tg) + (b - tb) * (b - tb);
+        if ((int)i == avoid_idx) {
+            d += 64;
+        }
+        if (d < best_d) {
+            best_d = d;
+            best_i = (int)i;
+        }
+    }
+    return (uint8_t)best_i;
+}
+
+static void clip_btx0_water_submerge(uint8_t *btx, uint32_t mdl_size, uint8_t tex_size)
+{
+    static const uint16_t FOAM_BGR555 = 0x7FFDu;
+    static const uint16_t WATER_BGR555 = 0x7F51u;
+    uint32_t file_size, sec_off, tex0_avail, td_off, td_avail, ofs_entries, ofs_tex, ofs_pal;
     uint16_t tex_ofs, params;
-    uint32_t fmt, s_code, t_code, tex_w, tex_h, cell_h, clip_rows, row_bytes, n_frames, f;
+    uint32_t fmt, s_code, t_code, tex_w, tex_h, cell_px, cols, rows, total_cells, row_bytes;
+    uint32_t min_top_y, max_bot_y, body_h, submerge_px, cut_src_y, waterline_dst_y;
+    int32_t shift_y;
+    int has_px = 0;
     uint8_t *tex0;
     const uint8_t *td;
     uint8_t *texels;
+    uint8_t tmp[64u * 64u];
+    uint8_t used_pal[16];
+    uint32_t cell_idx;
 
     if (btx == NULL || btx[0] != 'B' || btx[1] != 'T' || btx[2] != 'X' || btx[3] != '0') {
         return;
@@ -980,6 +1089,7 @@ static void clip_btx0_bottom_30(uint8_t *btx, uint32_t mdl_size, uint8_t tex_siz
     }
     td_off = rd16_le(tex0 + 0x0Eu);
     ofs_tex = rd32_le(tex0 + 0x14u);
+    ofs_pal = rd32_le(tex0 + 0x38u);
     if (td_off < 0x3Cu || td_off + 24u > tex0_avail || ofs_tex > tex0_avail) {
         return;
     }
@@ -993,31 +1103,197 @@ static void clip_btx0_bottom_30(uint8_t *btx, uint32_t mdl_size, uint8_t tex_siz
     params = rd16_le(td + ofs_entries + 6u);
     fmt = (params >> 10) & 7u;
     if (fmt != 3u) {
-        return; /* only clip 4bpp PAL16 textures */
+        return; /* only process 4bpp PAL16 textures */
     }
     s_code = (tex_size < 64u) ? ((uint32_t)tex_size >> 3) : ((params >> 4) & 7u);
     t_code = (tex_size < 64u) ? ((uint32_t)tex_size & 7u) : ((params >> 7) & 7u);
     tex_w = 8u << s_code;
     tex_h = 8u << t_code;
-    cell_h = cell_px_for_mdl((uint8_t)mdl_size);
-    if (tex_h < cell_h || ofs_tex + ((uint32_t)tex_ofs << 3) + (tex_w * tex_h) / 2u > tex0_avail) {
+    cell_px = cell_px_for_mdl((uint8_t)mdl_size);
+    if (cell_px == 0u || cell_px > 64u || tex_w > 512u || tex_h > 1024u ||
+        tex_w < cell_px || tex_h < cell_px ||
+        ofs_tex + ((uint32_t)tex_ofs << 3) + (tex_w * tex_h) / 2u > tex0_avail) {
         return;
     }
 
+    cols = tex_w / cell_px;
+    rows = tex_h / cell_px;
+    total_cells = cols * rows;
     row_bytes = tex_w / 2u;
-    n_frames = tex_h / cell_h;
-    clip_rows = (cell_h * 30u + 50u) / 100u; /* 16->5px, 32->10px, 64->19px */
-    if (clip_rows == 0u || clip_rows >= cell_h) {
+    if (total_cells == 0u) {
+        return;
+    }
+    texels = tex0 + ofs_tex + ((uint32_t)tex_ofs << 3);
+
+    /* Pass 1: find global opaque vertical bounds across all animation cells. */
+    min_top_y = cell_px;
+    max_bot_y = 0u;
+    for (cell_idx = 0u; cell_idx < total_cells; cell_idx++) {
+        uint32_t col = cell_idx % cols;
+        uint32_t row = cell_idx / cols;
+        uint32_t x0 = col * cell_px;
+        uint32_t y0 = row * cell_px;
+        uint32_t cy, cx;
+        for (cy = 0u; cy < cell_px; cy++) {
+            for (cx = 0u; cx < cell_px; cx++) {
+                if (get_px4(texels, row_bytes, x0 + cx, y0 + cy) != 0u) {
+                    if (!has_px) {
+                        min_top_y = cy;
+                        max_bot_y = cy;
+                        has_px = 1;
+                    } else {
+                        if (cy < min_top_y) min_top_y = cy;
+                        if (cy > max_bot_y) max_bot_y = cy;
+                    }
+                }
+            }
+        }
+    }
+    if (!has_px || max_bot_y < min_top_y) {
         return;
     }
 
-    texels = tex0 + ofs_tex + ((uint32_t)tex_ofs << 3);
-    for (f = 0u; f < n_frames; f++) {
-        uint8_t *frame = texels + f * cell_h * row_bytes;
-        uint32_t keep_bytes = (cell_h - clip_rows) * row_bytes;
-        uint32_t clear_bytes = clip_rows * row_bytes;
-        memmove(frame + clear_bytes, frame, keep_bytes);
-        memset(frame, 0, clear_bytes);
+    body_h = max_bot_y - min_top_y + 1u;
+    submerge_px = (body_h * 38u + 50u) / 100u;
+    if (body_h > 6u) {
+        if (submerge_px < 3u) {
+            submerge_px = 3u;
+        }
+        if (submerge_px > body_h - 5u) {
+            submerge_px = body_h - 5u;
+        }
+    } else {
+        submerge_px = body_h / 2u;
+    }
+    if (submerge_px == 0u || max_bot_y <= submerge_px) {
+        return;
+    }
+    cut_src_y = max_bot_y - submerge_px;
+    waterline_dst_y = (cell_px >= 32u) ? (cell_px - 3u) : (cell_px - 2u);
+    shift_y = (int32_t)waterline_dst_y - (int32_t)cut_src_y;
+
+    /* Pass 2: shift rows 0..cut_src_y to waterline_dst_y & record used palette indices. */
+    memset(used_pal, 0, sizeof(used_pal));
+    used_pal[0] = 1u;
+    for (cell_idx = 0u; cell_idx < total_cells; cell_idx++) {
+        uint32_t col = cell_idx % cols;
+        uint32_t row = cell_idx / cols;
+        uint32_t x0 = col * cell_px;
+        uint32_t y0 = row * cell_px;
+        uint32_t sy, cy, cx;
+
+        memset(tmp, 0, cell_px * cell_px);
+        for (sy = 0u; sy <= cut_src_y; sy++) {
+            int32_t dy = (int32_t)sy + shift_y;
+            if (dy >= 0 && (uint32_t)dy < cell_px) {
+                for (cx = 0u; cx < cell_px; cx++) {
+                    uint8_t px = get_px4(texels, row_bytes, x0 + cx, y0 + sy);
+                    tmp[(uint32_t)dy * cell_px + cx] = px;
+                    if (px != 0u) {
+                        used_pal[px & 0x0Fu] = 1u;
+                    }
+                }
+            }
+        }
+        for (cy = 0u; cy < cell_px; cy++) {
+            for (cx = 0u; cx < cell_px; cx++) {
+                set_px4(texels, row_bytes, x0 + cx, y0 + cy, tmp[cy * cell_px + cx]);
+            }
+        }
+    }
+
+    /* Pass 3: pick or allocate bright foam-white & water-highlight palette slots. */
+    if (ofs_pal + 32u > tex0_avail) {
+        return;
+    }
+    {
+        uint8_t *pal = tex0 + ofs_pal;
+        uint8_t foam_idx = pick_or_alloc_water_pal(pal, used_pal, FOAM_BGR555, -1);
+        uint8_t water_idx = pick_or_alloc_water_pal(pal, used_pal, WATER_BGR555, (int)foam_idx);
+
+        /* Pass 4: draw animated 2-phase waterline foam, outer tips, and water shimmer ring. */
+        for (cell_idx = 0u; cell_idx < total_cells; cell_idx++) {
+            uint32_t col = cell_idx % cols;
+            uint32_t row = cell_idx / cols;
+            uint32_t x0 = col * cell_px;
+            uint32_t y0 = row * cell_px;
+            uint32_t phase = cell_idx & 1u;
+            uint32_t scan_start = (waterline_dst_y >= 2u) ? (waterline_dst_y - 2u) : 0u;
+            uint32_t span_l = cell_px, span_r = 0u;
+            int has_span = 0;
+            uint32_t sy, cx;
+
+            for (sy = scan_start; sy <= waterline_dst_y; sy++) {
+                for (cx = 0u; cx < cell_px; cx++) {
+                    if (get_px4(texels, row_bytes, x0 + cx, y0 + sy) != 0u) {
+                        if (!has_span) {
+                            span_l = cx;
+                            span_r = cx;
+                            has_span = 1;
+                        } else {
+                            if (cx < span_l) span_l = cx;
+                            if (cx > span_r) span_r = cx;
+                        }
+                    }
+                }
+            }
+            if (!has_span || span_l > span_r) {
+                continue;
+            }
+
+            /* Waterline cut row: edge caps + dotted foam break + outward spray wings. */
+            set_px4(texels, row_bytes, x0 + span_l, y0 + waterline_dst_y, foam_idx);
+            set_px4(texels, row_bytes, x0 + span_r, y0 + waterline_dst_y, foam_idx);
+            for (cx = span_l; cx <= span_r; cx++) {
+                if (((cx + phase) & 3u) == 0u &&
+                    get_px4(texels, row_bytes, x0 + cx, y0 + waterline_dst_y) != 0u) {
+                    set_px4(texels, row_bytes, x0 + cx, y0 + waterline_dst_y, foam_idx);
+                }
+            }
+            if (span_l >= 1u) {
+                set_px4(texels, row_bytes, x0 + span_l - 1u, y0 + waterline_dst_y, foam_idx);
+            }
+            if (phase != 0u && span_l >= 2u) {
+                set_px4(texels, row_bytes, x0 + span_l - 2u, y0 + waterline_dst_y, water_idx);
+            }
+            if (span_r + 1u < cell_px) {
+                set_px4(texels, row_bytes, x0 + span_r + 1u, y0 + waterline_dst_y, foam_idx);
+            }
+            if (phase != 0u && span_r + 2u < cell_px) {
+                set_px4(texels, row_bytes, x0 + span_r + 2u, y0 + waterline_dst_y, water_idx);
+            }
+
+            /* Row below waterline: broken pixel-art foam & sky-blue ripple arc. */
+            if (waterline_dst_y + 1u < cell_px) {
+                uint32_t ry = waterline_dst_y + 1u;
+                uint32_t rl = (span_l > 1u + phase) ? (span_l - 1u - phase) : 0u;
+                uint32_t rr = (span_r + 1u + phase < cell_px) ? (span_r + 1u + phase) : (cell_px - 1u);
+                for (cx = rl; cx <= rr; cx++) {
+                    uint8_t col_idx;
+                    if (((cx + phase) % 7u) == 3u) {
+                        continue;
+                    }
+                    col_idx = (cx >= span_l && cx <= span_r && ((cx + phase) & 1u) == 0u)
+                                  ? foam_idx
+                                  : water_idx;
+                    set_px4(texels, row_bytes, x0 + cx, y0 + ry, col_idx);
+                }
+            }
+
+            /* Second row below waterline: subtle broken inner shimmer highlight. */
+            if (waterline_dst_y + 2u < cell_px) {
+                uint32_t ry2 = waterline_dst_y + 2u;
+                uint32_t span_w = span_r - span_l + 1u;
+                uint32_t trim = span_w / 5u;
+                uint32_t ml = span_l + trim;
+                uint32_t mr = span_r - trim;
+                for (cx = ml; cx <= mr; cx++) {
+                    if (((cx + phase) & 1u) == 0u) {
+                        set_px4(texels, row_bytes, x0 + cx, y0 + ry2, water_idx);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1135,13 +1411,23 @@ void __wrap_ov010_FLDMMDL_LoadObjCodeParam(const void *sys, uint32_t objCode, vo
     }
 }
 
-void __wrap_ov021_FLDMMDL_BLACT_AddRes(
-    void *cont, void *resHandle, uint16_t code, uint32_t mdlSize, uint8_t texSize, uint32_t flags)
+void __wrap_ov021_FLDMMDL_BLACT_RegisterLoadedRes(void *mmdlSys)
 {
-    if (code >= POKEBW_OW_WATER_OBJCODE_BASE && code < POKEBW_OW_WATER_OBJCODE_END &&
-        resHandle != NULL && G3D_SYSTEM_GetResourceFile != NULL) {
-        uint8_t *btx = (uint8_t *)G3D_SYSTEM_GetResourceFile(resHandle);
-        clip_btx0_bottom_30(btx, mdlSize, texSize);
+    if (mmdlSys != NULL && ov010_FLDMMDL_SysGetBlActCont != NULL && G3D_SYSTEM_GetResourceFile != NULL) {
+        struct PokebwOwBlactSys *cont = (struct PokebwOwBlactSys *)ov010_FLDMMDL_SysGetBlActCont(mmdlSys);
+        if (cont != NULL && cont->reserve != NULL && cont->reserve->isActive == 1u &&
+            cont->reserve->addRes != NULL) {
+            uint16_t i;
+            for (i = 0u; i < cont->reserve->addResMax; i++) {
+                struct PokebwOwBlactAddRes *ar = &cont->reserve->addRes[i];
+                if (ar->resHandle != NULL && ar->isReady == 1u &&
+                    ar->code >= POKEBW_OW_WATER_OBJCODE_BASE &&
+                    ar->code < POKEBW_OW_WATER_OBJCODE_END) {
+                    uint8_t *btx = (uint8_t *)G3D_SYSTEM_GetResourceFile(ar->resHandle);
+                    clip_btx0_water_submerge(btx, ar->mdlSize, ar->texSize);
+                }
+            }
+        }
     }
-    __real_ov021_FLDMMDL_BLACT_AddRes(cont, resHandle, code, mdlSize, texSize, flags);
+    __real_ov021_FLDMMDL_BLACT_RegisterLoadedRes(mmdlSys);
 }

@@ -10,7 +10,7 @@
  * battles on contact or A-button press.
  *
  * Linked into eidos_boot only (CMakeLists.txt) via pokebw_follower / portable_pc
- * field ticks plus -Wl,--wrap=ov021_FLDMMDL_BLACT_AddRes and
+ * field ticks plus -Wl,--wrap=ov021_FLDMMDL_BLACT_RegisterLoadedRes and
  * -Wl,--wrap=ov021_FIELD_ENCOUNT_CreatePersonality.
  */
 
@@ -467,17 +467,17 @@ static void slot_sync_mmdl(void *sys, struct WildSlot *s, int vanish)
         ov010_FLDMMDL_SetDirAll(s->mmdl, (s->dir <= 3u) ? s->dir : 1u);
     }
     if (ov010_FLDMMDL_SetDrawStatus != NULL) {
-        ov010_FLDMMDL_SetDrawStatus(s->mmdl, s->moving ? 1u : 0u);
+        ov010_FLDMMDL_SetDrawStatus(s->mmdl, (s->moving || s->habitat == 3u) ? 1u : 0u);
     }
     if (s->habitat == 3u) {
-        uint32_t phase = (g_frame_phase + (uint32_t)s->obj_id * 13u) & 31u;
-        int32_t bob = (phase < 16u) ? ((int32_t)phase * 0x00C0) : ((int32_t)(32u - phase) * 0x00C0);
+        uint32_t phase = (g_frame_phase + (uint32_t)s->obj_id * 19u) & 63u;
+        int32_t wave = (phase < 32u) ? (int32_t)phase : (int32_t)(64u - phase);
         if (s->submerged) {
-            /* Bottom 30% of sprite is clipped by add-res hook; gentle bob on surface. */
-            off.y = bob;
+            /* Gentle positive float bob so waterline foam stays above 3D water depth. */
+            off.y = wave * 0x0040;
         } else {
             /* Flying-type water Pokémon hover cleanly above water with shadow visible. */
-            off.y = 0x2800 + bob;
+            off.y = 0x2800 + wave * 0x0060;
         }
     }
     if (s->shiny && s->sparkle_frames > 0) {
@@ -674,6 +674,9 @@ static int spawn_wild_in_slot(
     obj_code = resolve_wild_objcode(species, form, shiny, submerged, &water_pool_slot);
     if (obj_code == 0u) {
         return 0;
+    }
+    if (submerged) {
+        pokebw_blact_cleanup_guest_res(sys, obj_code);
     }
     if (!pokebw_blact_has_res(sys, obj_code) && pokebw_blact_free_res_slots(sys) < 8) {
         return 0;

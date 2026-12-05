@@ -882,26 +882,148 @@ static void push_pill(const RectGeom *rc, float cr, float thick,
                       float fr, float fg, float fb, float fa,
                       float br, float bg, float bb, float ba)
 {
-    float x0 = rc->cx - rc->hw;
-    float y0 = rc->cy - rc->hh;
-    float x1 = rc->cx + rc->hw;
-    float y1 = rc->cy + rc->hh;
-    float rad = cr < rc->hh ? cr : rc->hh;
+    enum { ARC_SEGS = 6, PERIM_PTS = 4 * (ARC_SEGS + 1) };
+    static const float k_pi_2 = 1.5707963268f;
+    float x0, y0, x1, y1, rad, bt, r_in;
+    float ox[PERIM_PTS], oy[PERIM_PTS], ix[PERIM_PTS], iy[PERIM_PTS];
+    float ocx[4], ocy[4], icx[4], icy[4];
+    int c, j, k;
 
-    /* Fill */
-    push_quad(x0 + rad, y0, x1 - rad, y0, x1 - rad, y1, x0 + rad, y1, fr, fg, fb, fa);
-    push_quad(x0, y0 + rad, x0 + rad, y0 + rad, x0 + rad, y1 - rad, x0, y1 - rad, fr, fg, fb, fa);
-    push_quad(x1 - rad, y0 + rad, x1, y0 + rad, x1, y1 - rad, x1 - rad, y1 - rad, fr, fg, fb, fa);
-    push_circle(x0 + rad, y0 + rad, rad, fr, fg, fb, fa);
-    push_circle(x1 - rad, y0 + rad, rad, fr, fg, fb, fa);
-    push_circle(x0 + rad, y1 - rad, rad, fr, fg, fb, fa);
-    push_circle(x1 - rad, y1 - rad, rad, fr, fg, fb, fa);
+    if (rc == NULL || rc->hw <= 0.0f || rc->hh <= 0.0f) {
+        return;
+    }
+    x0 = rc->cx - rc->hw;
+    y0 = rc->cy - rc->hh;
+    x1 = rc->cx + rc->hw;
+    y1 = rc->cy + rc->hh;
 
-    /* Outline */
-    push_line(x0 + rad, y0, x1 - rad, y0, thick, br, bg, bb, ba);
-    push_line(x0 + rad, y1, x1 - rad, y1, thick, br, bg, bb, ba);
-    push_line(x0, y0 + rad, x0, y1 - rad, thick, br, bg, bb, ba);
-    push_line(x1, y0 + rad, x1, y1 - rad, thick, br, bg, bb, ba);
+    rad = fminf(cr, fminf(rc->hw, rc->hh));
+    if (rad < 0.0f) {
+        rad = 0.0f;
+    }
+    bt = (thick > 0.0f && ba > 0.0f) ? thick : 0.0f;
+    if (bt > fminf(rc->hw * 0.8f, rc->hh * 0.8f)) {
+        bt = fminf(rc->hw * 0.8f, rc->hh * 0.8f);
+    }
+    r_in = fmaxf(0.0f, rad - bt);
+
+    ocx[0] = x1 - rad;        ocy[0] = y0 + rad;        /* TR */
+    ocx[1] = x1 - rad;        ocy[1] = y1 - rad;        /* BR */
+    ocx[2] = x0 + rad;        ocy[2] = y1 - rad;        /* BL */
+    ocx[3] = x0 + rad;        ocy[3] = y0 + rad;        /* TL */
+
+    icx[0] = x1 - bt - r_in;  icy[0] = y0 + bt + r_in;  /* TR */
+    icx[1] = x1 - bt - r_in;  icy[1] = y1 - bt - r_in;  /* BR */
+    icx[2] = x0 + bt + r_in;  icy[2] = y1 - bt - r_in;  /* BL */
+    icx[3] = x0 + bt + r_in;  icy[3] = y0 + bt + r_in;  /* TL */
+
+    k = 0;
+    for (c = 0; c < 4; c++) {
+        float a_start = ((float)c - 1.0f) * k_pi_2;
+        for (j = 0; j <= ARC_SEGS; j++) {
+            float a = a_start + ((float)j / (float)ARC_SEGS) * k_pi_2;
+            float nx = cosf(a);
+            float ny = sinf(a);
+            ox[k] = ocx[c] + nx * rad;
+            oy[k] = ocy[c] + ny * rad;
+            ix[k] = icx[c] + nx * r_in;
+            iy[k] = icy[c] + ny * r_in;
+            k++;
+        }
+    }
+
+    if (fa > 0.0f) {
+        for (k = 0; k < PERIM_PTS; k++) {
+            int kn = (k + 1) % PERIM_PTS;
+            push_tri(rc->cx, rc->cy, ix[k], iy[k], ix[kn], iy[kn], fr, fg, fb, fa);
+        }
+    }
+    if (bt > 0.0f) {
+        for (k = 0; k < PERIM_PTS; k++) {
+            int kn = (k + 1) % PERIM_PTS;
+            push_quad(ix[k], iy[k], ox[k], oy[k], ox[kn], oy[kn], ix[kn], iy[kn],
+                      br, bg, bb, ba);
+        }
+    }
+}
+
+static void push_dpad_arm(float cx, float cy, float ux, float uy,
+                          float arm_w, float arm_len, float tip_rad, float thick,
+                          float fr, float fg, float fb, float fa,
+                          float br, float bg, float bb, float ba)
+{
+    enum { ARC_SEGS = 6, ARM_PTS = 1 + (ARC_SEGS + 1) + (ARC_SEGS + 1) + 1 };
+    static const float k_pi_2 = 1.5707963268f;
+    float vx = -uy;
+    float vy = ux;
+    float bt = (thick > 0.0f && ba > 0.0f) ? thick : 0.0f;
+    float max_tip = fminf(arm_w, fmaxf(0.0f, (arm_len - arm_w) - bt));
+    float rad = fminf(tip_rad, max_tip);
+    float mid_u = (arm_w + arm_len) * 0.5f;
+    float mid_x = cx + mid_u * ux;
+    float mid_y = cy + mid_u * uy;
+    float iu[ARM_PTS], iv[ARM_PTS], ou[ARM_PTS], ov[ARM_PTS];
+    float acx_l, acy_l, acx_r, acy_r;
+    int j, k = 0;
+
+    if (rad < 0.0f) {
+        rad = 0.0f;
+    }
+    acx_l = arm_len - rad;
+    acy_l = -arm_w + rad;
+    acx_r = arm_len - rad;
+    acy_r = arm_w - rad;
+
+    /* Hub miter start corner (45-degree seam shared with adjacent CCW arm) */
+    iu[k] = arm_w;       iv[k] = -arm_w;
+    ou[k] = arm_w + bt;  ov[k] = -arm_w - bt;
+    k++;
+
+    /* Far-left rounded tip arc (-PI/2 .. 0) */
+    for (j = 0; j <= ARC_SEGS; j++) {
+        float a = -k_pi_2 + ((float)j / (float)ARC_SEGS) * k_pi_2;
+        float ca = cosf(a), sa = sinf(a);
+        iu[k] = acx_l + ca * rad;
+        iv[k] = acy_l + sa * rad;
+        ou[k] = acx_l + ca * (rad + bt);
+        ov[k] = acy_l + sa * (rad + bt);
+        k++;
+    }
+
+    /* Far-right rounded tip arc (0 .. +PI/2) */
+    for (j = 0; j <= ARC_SEGS; j++) {
+        float a = ((float)j / (float)ARC_SEGS) * k_pi_2;
+        float ca = cosf(a), sa = sinf(a);
+        iu[k] = acx_r + ca * rad;
+        iv[k] = acy_r + sa * rad;
+        ou[k] = acx_r + ca * (rad + bt);
+        ov[k] = acy_r + sa * (rad + bt);
+        k++;
+    }
+
+    /* Hub miter end corner (45-degree seam shared with adjacent CW arm) */
+    iu[k] = arm_w;       iv[k] = arm_w;
+    ou[k] = arm_w + bt;  ov[k] = arm_w + bt;
+
+    if (fa > 0.0f) {
+        for (k = 0; k < ARM_PTS; k++) {
+            int kn = (k + 1) % ARM_PTS;
+            push_tri(mid_x, mid_y,
+                     cx + iu[k] * ux + iv[k] * vx,   cy + iu[k] * uy + iv[k] * vy,
+                     cx + iu[kn] * ux + iv[kn] * vx, cy + iu[kn] * uy + iv[kn] * vy,
+                     fr, fg, fb, fa);
+        }
+    }
+    if (bt > 0.0f) {
+        for (k = 0; k < ARM_PTS - 1; k++) {
+            int kn = k + 1;
+            push_quad(cx + iu[k] * ux + iv[k] * vx,   cy + iu[k] * uy + iv[k] * vy,
+                      cx + ou[k] * ux + ov[k] * vx,   cy + ou[k] * uy + ov[k] * vy,
+                      cx + ou[kn] * ux + ov[kn] * vx, cy + ou[kn] * uy + ov[kn] * vy,
+                      cx + iu[kn] * ux + iv[kn] * vx, cy + iu[kn] * uy + iv[kn] * vy,
+                      br, bg, bb, ba);
+        }
+    }
 }
 
 static void draw_glyph(char ch, float cx, float cy, float h, float t,
@@ -1401,20 +1523,15 @@ static void build_geometry(const TouchLayout *L)
         return;
     }
 
-    /* D-Pad base + 4 arms */
+    /* D-Pad base + unified mitered cross (hub + 4 arms) */
     {
         float cx = L->dpad.cx;
         float cy = L->dpad.cy;
         float r = L->dpad.r;
-        float arm_w = r * 0.36f;
+        float arm_w = r * 0.35f;
         float arm_len = r * 0.92f;
-        float inner = r * 0.28f;
+        float arm_mid = (arm_w + arm_len) * 0.5f;
         float ch_sz = r * 0.22f;
-        RectGeom up    = { cx, cy - (inner + arm_len) * 0.5f, arm_w, (arm_len - inner) * 0.5f };
-        RectGeom down  = { cx, cy + (inner + arm_len) * 0.5f, arm_w, (arm_len - inner) * 0.5f };
-        RectGeom left  = { cx - (inner + arm_len) * 0.5f, cy, (arm_len - inner) * 0.5f, arm_w };
-        RectGeom right = { cx + (inner + arm_len) * 0.5f, cy, (arm_len - inner) * 0.5f, arm_w };
-        RectGeom hub   = { cx, cy, arm_w, arm_w };
 
         if (pokedex) {
             /* Crimson Pokedex recessed dish + silver inner rim + charcoal hardware cross */
@@ -1422,60 +1539,64 @@ static void build_geometry(const TouchLayout *L)
             push_ring(cx, cy, r * 1.06f, thick * 1.1f, 0.88f, 0.24f, 0.28f, 0.58f * op);
             push_ring(cx, cy, r * 0.99f, thick * 0.65f, 0.78f, 0.84f, 0.88f, 0.30f * op);
 
-            push_pill(&hub, 4.0f, 0.0f, 0.11f, 0.13f, 0.16f, 0.58f * op, 0, 0, 0, 0);
+            push_quad(cx - arm_w, cy - arm_w, cx + arm_w, cy - arm_w,
+                      cx + arm_w, cy + arm_w, cx - arm_w, cy + arm_w,
+                      0.12f, 0.15f, 0.18f, 0.56f * op);
 
-            push_pill(&up, arm_w * 0.30f, thick,
-                      (m & VPAD_UP) ? 0.18f : 0.12f, (m & VPAD_UP) ? 0.76f : 0.15f, (m & VPAD_UP) ? 0.96f : 0.18f,
-                      ((m & VPAD_UP) ? 0.80f : 0.56f) * op,
-                      (m & VPAD_UP) ? 0.45f : 0.72f, (m & VPAD_UP) ? 0.92f : 0.78f, (m & VPAD_UP) ? 1.00f : 0.84f,
-                      ((m & VPAD_UP) ? 0.96f : 0.62f) * op);
-            push_pill(&down, arm_w * 0.30f, thick,
-                      (m & VPAD_DOWN) ? 0.18f : 0.12f, (m & VPAD_DOWN) ? 0.76f : 0.15f, (m & VPAD_DOWN) ? 0.96f : 0.18f,
-                      ((m & VPAD_DOWN) ? 0.80f : 0.56f) * op,
-                      (m & VPAD_DOWN) ? 0.45f : 0.72f, (m & VPAD_DOWN) ? 0.92f : 0.78f, (m & VPAD_DOWN) ? 1.00f : 0.84f,
-                      ((m & VPAD_DOWN) ? 0.96f : 0.62f) * op);
-            push_pill(&left, arm_w * 0.30f, thick,
-                      (m & VPAD_LEFT) ? 0.18f : 0.12f, (m & VPAD_LEFT) ? 0.76f : 0.15f, (m & VPAD_LEFT) ? 0.96f : 0.18f,
-                      ((m & VPAD_LEFT) ? 0.80f : 0.56f) * op,
-                      (m & VPAD_LEFT) ? 0.45f : 0.72f, (m & VPAD_LEFT) ? 0.92f : 0.78f, (m & VPAD_LEFT) ? 1.00f : 0.84f,
-                      ((m & VPAD_LEFT) ? 0.96f : 0.62f) * op);
-            push_pill(&right, arm_w * 0.30f, thick,
-                      (m & VPAD_RIGHT) ? 0.18f : 0.12f, (m & VPAD_RIGHT) ? 0.76f : 0.15f, (m & VPAD_RIGHT) ? 0.96f : 0.18f,
-                      ((m & VPAD_RIGHT) ? 0.80f : 0.56f) * op,
-                      (m & VPAD_RIGHT) ? 0.45f : 0.72f, (m & VPAD_RIGHT) ? 0.92f : 0.78f, (m & VPAD_RIGHT) ? 1.00f : 0.84f,
-                      ((m & VPAD_RIGHT) ? 0.96f : 0.62f) * op);
+            push_dpad_arm(cx, cy, 0.0f, -1.0f, arm_w, arm_len, arm_w * 0.30f, thick,
+                          (m & VPAD_UP) ? 0.18f : 0.12f, (m & VPAD_UP) ? 0.76f : 0.15f, (m & VPAD_UP) ? 0.96f : 0.18f,
+                          ((m & VPAD_UP) ? 0.80f : 0.56f) * op,
+                          (m & VPAD_UP) ? 0.45f : 0.72f, (m & VPAD_UP) ? 0.92f : 0.78f, (m & VPAD_UP) ? 1.00f : 0.84f,
+                          ((m & VPAD_UP) ? 0.96f : 0.62f) * op);
+            push_dpad_arm(cx, cy, 0.0f, 1.0f, arm_w, arm_len, arm_w * 0.30f, thick,
+                          (m & VPAD_DOWN) ? 0.18f : 0.12f, (m & VPAD_DOWN) ? 0.76f : 0.15f, (m & VPAD_DOWN) ? 0.96f : 0.18f,
+                          ((m & VPAD_DOWN) ? 0.80f : 0.56f) * op,
+                          (m & VPAD_DOWN) ? 0.45f : 0.72f, (m & VPAD_DOWN) ? 0.92f : 0.78f, (m & VPAD_DOWN) ? 1.00f : 0.84f,
+                          ((m & VPAD_DOWN) ? 0.96f : 0.62f) * op);
+            push_dpad_arm(cx, cy, -1.0f, 0.0f, arm_w, arm_len, arm_w * 0.30f, thick,
+                          (m & VPAD_LEFT) ? 0.18f : 0.12f, (m & VPAD_LEFT) ? 0.76f : 0.15f, (m & VPAD_LEFT) ? 0.96f : 0.18f,
+                          ((m & VPAD_LEFT) ? 0.80f : 0.56f) * op,
+                          (m & VPAD_LEFT) ? 0.45f : 0.72f, (m & VPAD_LEFT) ? 0.92f : 0.78f, (m & VPAD_LEFT) ? 1.00f : 0.84f,
+                          ((m & VPAD_LEFT) ? 0.96f : 0.62f) * op);
+            push_dpad_arm(cx, cy, 1.0f, 0.0f, arm_w, arm_len, arm_w * 0.30f, thick,
+                          (m & VPAD_RIGHT) ? 0.18f : 0.12f, (m & VPAD_RIGHT) ? 0.76f : 0.15f, (m & VPAD_RIGHT) ? 0.96f : 0.18f,
+                          ((m & VPAD_RIGHT) ? 0.80f : 0.56f) * op,
+                          (m & VPAD_RIGHT) ? 0.45f : 0.72f, (m & VPAD_RIGHT) ? 0.92f : 0.78f, (m & VPAD_RIGHT) ? 1.00f : 0.84f,
+                          ((m & VPAD_RIGHT) ? 0.96f : 0.62f) * op);
 
             /* Center recessed thumb dimple */
             push_circle(cx, cy, r * 0.18f, 0.06f, 0.08f, 0.10f, 0.62f * op);
             push_ring(cx, cy, r * 0.18f, thick * 0.75f, 0.46f, 0.52f, 0.58f, 0.42f * op);
 
-            draw_glyph_shadowed('^', up.cx,    up.cy,    ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_UP)    ? 0.98f : 0.78f) * op);
-            draw_glyph_shadowed('v', down.cx,  down.cy,  ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_DOWN)  ? 0.98f : 0.78f) * op);
-            draw_glyph_shadowed('<', left.cx,  left.cy,  ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_LEFT)  ? 0.98f : 0.78f) * op);
-            draw_glyph_shadowed('>', right.cx, right.cy, ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_RIGHT) ? 0.98f : 0.78f) * op);
+            draw_glyph_shadowed('^', cx, cy - arm_mid, ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_UP)    ? 0.98f : 0.78f) * op);
+            draw_glyph_shadowed('v', cx, cy + arm_mid, ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_DOWN)  ? 0.98f : 0.78f) * op);
+            draw_glyph_shadowed('<', cx - arm_mid, cy, ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_LEFT)  ? 0.98f : 0.78f) * op);
+            draw_glyph_shadowed('>', cx + arm_mid, cy, ch_sz, thick * 1.1f, 0.94f, 0.97f, 1.0f, ((m & VPAD_RIGHT) ? 0.98f : 0.78f) * op);
         } else {
             push_circle(cx, cy, r * 1.04f, 0.06f, 0.08f, 0.11f, 0.24f * op);
             push_ring(cx, cy, r * 1.04f, thick, 0.65f, 0.72f, 0.84f, 0.35f * op);
 
-            push_pill(&hub, 4.0f, 0.0f, 0.14f, 0.17f, 0.22f, 0.36f * op, 0, 0, 0, 0);
+            push_quad(cx - arm_w, cy - arm_w, cx + arm_w, cy - arm_w,
+                      cx + arm_w, cy + arm_w, cx - arm_w, cy + arm_w,
+                      0.14f, 0.17f, 0.22f, 0.38f * op);
 
-            push_pill(&up, arm_w * 0.35f, thick,
-                      (m & VPAD_UP) ? 0.35f : 0.14f, (m & VPAD_UP) ? 0.65f : 0.17f, (m & VPAD_UP) ? 0.95f : 0.22f,
-                      ((m & VPAD_UP) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_UP) ? 0.90f : 0.52f) * op);
-            push_pill(&down, arm_w * 0.35f, thick,
-                      (m & VPAD_DOWN) ? 0.35f : 0.14f, (m & VPAD_DOWN) ? 0.65f : 0.17f, (m & VPAD_DOWN) ? 0.95f : 0.22f,
-                      ((m & VPAD_DOWN) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_DOWN) ? 0.90f : 0.52f) * op);
-            push_pill(&left, arm_w * 0.35f, thick,
-                      (m & VPAD_LEFT) ? 0.35f : 0.14f, (m & VPAD_LEFT) ? 0.65f : 0.17f, (m & VPAD_LEFT) ? 0.95f : 0.22f,
-                      ((m & VPAD_LEFT) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_LEFT) ? 0.90f : 0.52f) * op);
-            push_pill(&right, arm_w * 0.35f, thick,
-                      (m & VPAD_RIGHT) ? 0.35f : 0.14f, (m & VPAD_RIGHT) ? 0.65f : 0.17f, (m & VPAD_RIGHT) ? 0.95f : 0.22f,
-                      ((m & VPAD_RIGHT) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_RIGHT) ? 0.90f : 0.52f) * op);
+            push_dpad_arm(cx, cy, 0.0f, -1.0f, arm_w, arm_len, arm_w * 0.35f, thick,
+                          (m & VPAD_UP) ? 0.35f : 0.14f, (m & VPAD_UP) ? 0.65f : 0.17f, (m & VPAD_UP) ? 0.95f : 0.22f,
+                          ((m & VPAD_UP) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_UP) ? 0.90f : 0.52f) * op);
+            push_dpad_arm(cx, cy, 0.0f, 1.0f, arm_w, arm_len, arm_w * 0.35f, thick,
+                          (m & VPAD_DOWN) ? 0.35f : 0.14f, (m & VPAD_DOWN) ? 0.65f : 0.17f, (m & VPAD_DOWN) ? 0.95f : 0.22f,
+                          ((m & VPAD_DOWN) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_DOWN) ? 0.90f : 0.52f) * op);
+            push_dpad_arm(cx, cy, -1.0f, 0.0f, arm_w, arm_len, arm_w * 0.35f, thick,
+                          (m & VPAD_LEFT) ? 0.35f : 0.14f, (m & VPAD_LEFT) ? 0.65f : 0.17f, (m & VPAD_LEFT) ? 0.95f : 0.22f,
+                          ((m & VPAD_LEFT) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_LEFT) ? 0.90f : 0.52f) * op);
+            push_dpad_arm(cx, cy, 1.0f, 0.0f, arm_w, arm_len, arm_w * 0.35f, thick,
+                          (m & VPAD_RIGHT) ? 0.35f : 0.14f, (m & VPAD_RIGHT) ? 0.65f : 0.17f, (m & VPAD_RIGHT) ? 0.95f : 0.22f,
+                          ((m & VPAD_RIGHT) ? 0.68f : 0.38f) * op, 0.75f, 0.82f, 0.94f, ((m & VPAD_RIGHT) ? 0.90f : 0.52f) * op);
 
-            draw_glyph('^', up.cx,    up.cy,    ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_UP)    ? 0.95f : 0.68f) * op);
-            draw_glyph('v', down.cx,  down.cy,  ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_DOWN)  ? 0.95f : 0.68f) * op);
-            draw_glyph('<', left.cx,  left.cy,  ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_LEFT)  ? 0.95f : 0.68f) * op);
-            draw_glyph('>', right.cx, right.cy, ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_RIGHT) ? 0.95f : 0.68f) * op);
+            draw_glyph('^', cx, cy - arm_mid, ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_UP)    ? 0.95f : 0.68f) * op);
+            draw_glyph('v', cx, cy + arm_mid, ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_DOWN)  ? 0.95f : 0.68f) * op);
+            draw_glyph('<', cx - arm_mid, cy, ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_LEFT)  ? 0.95f : 0.68f) * op);
+            draw_glyph('>', cx + arm_mid, cy, ch_sz, thick * 1.1f, 0.92f, 0.96f, 1.0f, ((m & VPAD_RIGHT) ? 0.95f : 0.68f) * op);
         }
     }
 

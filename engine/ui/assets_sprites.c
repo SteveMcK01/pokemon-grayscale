@@ -99,6 +99,9 @@ static int g_walk1_done, g_walk2_done, g_heroine_done;
 static u8 *g_pal_f;
 static u32 g_pal_f_size;
 
+extern u32 pokebw_player_pack_version(void) __attribute__((weak));
+extern int pokebw_player_pack_get_walk_rgba32(int dir, int frame, u8 out_rgba[32 * 32 * 4]) __attribute__((weak));
+
 static u32 rd16(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8); }
 static u32 rd32(const u8 *p) { return rd16(p) | (rd16(p + 2) << 16); }
 
@@ -526,14 +529,89 @@ static void build_figure(int sprite, int ncer_m, int nanr_m, int ncgr_m, int arc
                       pal_data, pal_size, subpal_from_cell);
 }
 
+static int build_custom_pack_figure_into(UiImage *dst[DIRS][FRAMES])
+{
+    const size_t cell_bytes = 32u * 32u * 4u;
+    u8 *raw;
+    int d, f, x, y;
+    int min_x = 32, min_y = 32, max_x = -1, max_y = -1;
+    int bw, bh;
+
+    if (pokebw_player_pack_get_walk_rgba32 == NULL) {
+        return 0;
+    }
+    raw = (u8 *)malloc((size_t)DIRS * (size_t)FRAMES * cell_bytes);
+    if (raw == NULL) {
+        return 0;
+    }
+    for (d = 0; d < DIRS; d++) {
+        for (f = 0; f < FRAMES; f++) {
+            int arg_f = (f == 0) ? -1 : (f - 1);
+            u8 *cell = raw + ((size_t)(d * FRAMES + f) * cell_bytes);
+            if (!pokebw_player_pack_get_walk_rgba32(d, arg_f, cell)) {
+                free(raw);
+                return 0;
+            }
+            for (y = 0; y < 32; y++) {
+                for (x = 0; x < 32; x++) {
+                    if (cell[(y * 32 + x) * 4 + 3] >= 128) {
+                        if (x < min_x) min_x = x;
+                        if (x > max_x) max_x = x;
+                        if (y < min_y) min_y = y;
+                        if (y > max_y) max_y = y;
+                    }
+                }
+            }
+        }
+    }
+    if (max_x < min_x || max_y < min_y) {
+        free(raw);
+        return 0;
+    }
+    bw = max_x - min_x + 1;
+    bh = max_y - min_y + 1;
+    for (d = 0; d < DIRS; d++) {
+        for (f = 0; f < FRAMES; f++) {
+            const u8 *cell = raw + ((size_t)(d * FRAMES + f) * cell_bytes);
+            u8 *rgba = (u8 *)malloc((size_t)bw * (size_t)bh * 4u);
+            UiImage *im = rgba != NULL ? (UiImage *)malloc(sizeof(*im)) : NULL;
+            if (rgba == NULL || im == NULL) {
+                free(rgba);
+                free(im);
+                dst[d][f] = NULL;
+                continue;
+            }
+            for (y = 0; y < bh; y++) {
+                memcpy(rgba + (size_t)y * (size_t)bw * 4u,
+                       cell + (((size_t)(min_y + y) * 32u + (size_t)min_x) * 4u),
+                       (size_t)bw * 4u);
+            }
+            im->w = bw;
+            im->h = bh;
+            im->rgba = rgba;
+            dst[d][f] = im;
+        }
+    }
+    free(raw);
+    return 1;
+}
+
 static void build_figure_into(UiImage *dst[DIRS][FRAMES], int avatar, const AvatarLook *look, int ncer_m,
                               int nanr_m, int ncgr_m, int arc, const u8 *pal_data, u32 pal_size,
                               int subpal_from_cell)
 {
     u32 s1 = 0, s2 = 0, s3 = 0;
-    u8 *ncer = ui_arc_member(arc, (u32)ncer_m, &s1);
-    u8 *nanr = ui_arc_member(arc, (u32)nanr_m, &s2);
-    u8 *ncgr = ui_arc_member(arc, (u32)ncgr_m, &s3);
+    u8 *ncer;
+    u8 *nanr;
+    u8 *ncgr;
+
+    if (avatar != 0 && build_custom_pack_figure_into(dst)) {
+        return;
+    }
+
+    ncer = ui_arc_member(arc, (u32)ncer_m, &s1);
+    nanr = ui_arc_member(arc, (u32)nanr_m, &s2);
+    ncgr = ui_arc_member(arc, (u32)ncgr_m, &s3);
     Sheet sheet;
     Bank bank;
     static const char *const stand[DIRS] = { "bottom", "top", "left", "right" };
@@ -661,16 +739,20 @@ static void sprites_ensure(int sprite)
     }
 }
 
-/* The player's figures again when the look changed (avatar.h). */
+/* The player's figures again when the look or player sprite pack changed. */
 static void avatar_refresh(void)
 {
     static u32 seen;
+    static u32 seen_pack;
+    u32 cur_av = avatar_version();
+    u32 cur_pk = pokebw_player_pack_version != NULL ? pokebw_player_pack_version() : 0u;
     int s, d, f;
 
-    if (avatar_version() == seen) {
+    if (cur_av == seen && cur_pk == seen_pack) {
         return;
     }
-    seen = avatar_version();
+    seen = cur_av;
+    seen_pack = cur_pk;
     for (s = 0; s < SPRITE_COUNT; s++) {
         if (s != 0 && s != SPRITE_HEROINE) {
             continue;
@@ -687,6 +769,7 @@ static void avatar_refresh(void)
     }
     g_walk1_done = 0;
     g_heroine_done = 0;
+    looks_reset();
 }
 
 const UiImage *ui_overworld(u16 sprite, int dir, int frame)
@@ -745,6 +828,7 @@ const UiImage *ui_overworld_look(const AvatarLook *look, int dir, int frame)
     if (look == NULL || dir < 0 || dir >= DIRS) {
         return NULL;
     }
+    avatar_refresh();
     sprites_ensure(look->body ? SPRITE_HEROINE : 0);   /* the palettes are read */
     for (k = 0; k < LOOKS_KEPT; k++) {
         if (g_looks[k].used && memcmp(&g_looks[k].look, look, sizeof *look) == 0) {

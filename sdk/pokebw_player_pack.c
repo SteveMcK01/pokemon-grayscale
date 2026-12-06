@@ -151,6 +151,8 @@ static const char *const k_slot_filenames[POKEBW_PP_SLOT_COUNT] = {
     "hero_title.nclr",
     "skateboard_icon.ncgr",
     "skateboard_icon.nclr",
+    "hero_xtrans.ncgr",
+    "hero_xtrans.nclr",
 };
 
 static struct PokebwPackSet g_bundled;
@@ -185,10 +187,18 @@ static uint32_t g_pack_version = 1u;
 static int  g_in_alloc_string = 0;
 
 /* Weak engine/game references */
+extern void       *bw_ds_ptr(uint32_t addr) POKEBW_PP_WEAK;
 extern const void *bw_arm9_rodata(uint32_t addr, uint32_t size) POKEBW_PP_WEAK;
 extern void        ui_assets_reset(void) POKEBW_PP_WEAK;
 extern void        ui_icons_reset(void) POKEBW_PP_WEAK;
 extern void        ui_sprites_reset(void) POKEBW_PP_WEAK;
+extern void        CLACT_SetActorDrawEnable(void *actor, uint32_t enable) POKEBW_PP_WEAK;
+extern void        GX_BeginLoadBGExtPltt(void) POKEBW_PP_WEAK;
+extern void        GX_LoadBGExtPltt(const void *pSrc, uint32_t destSlotAddr, uint32_t szByte) POKEBW_PP_WEAK;
+extern void        GX_EndLoadBGExtPltt(void) POKEBW_PP_WEAK;
+
+extern char *__real_ov174_LOCAL_TVT_CHARA_Create(char *p, int index) POKEBW_PP_WEAK;
+extern void  __real_ov174_LOCAL_TVT_CHARA_Update(uint8_t *p, uint8_t *q) POKEBW_PP_WEAK;
 
 extern void *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_PP_WEAK;
 extern int   GAMESYSTEM_IsEventActive(void *gameSystem) POKEBW_PP_WEAK;
@@ -916,7 +926,7 @@ void pokebw_player_pack_patch_objcode_param(uint32_t objCode, void *out)
     }
 }
 
-void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
+static void sync_pack_mode_if_changed(void)
 {
     int pack_mode;
     int skate_mode;
@@ -949,6 +959,14 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
         apply_non_ow_vfs(pack_mode, skate_mode);
         g_need_mmdl_refresh = 1;
     }
+}
+
+void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
+{
+    if (!g_registered) {
+        return;
+    }
+    sync_pack_mode_if_changed();
 
     if (g_need_mmdl_refresh && gameSystem != NULL && fieldMap != NULL &&
         ov021_FIELDMAP_GetFieldPlayer != NULL && ov021_FIELD_PLAYER_GetMmdl != NULL &&
@@ -1048,6 +1066,7 @@ void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_sl
 
 uint32_t pokebw_player_pack_version(void)
 {
+    sync_pack_mode_if_changed();
     return g_pack_version;
 }
 
@@ -1158,6 +1177,7 @@ int pokebw_player_pack_get_front_rgba80(uint8_t out_rgba[80 * 80 * 4])
     if (!g_registered || out_rgba == NULL) {
         return 0;
     }
+    sync_pack_mode_if_changed();
     pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
     if (pack_mode <= 0) {
         return 0;
@@ -1251,6 +1271,382 @@ int pokebw_player_pack_get_front_rgba80(uint8_t out_rgba[80 * 80 * 4])
 
     free(dec_buf);
     return 1;
+}
+
+int pokebw_player_pack_get_walk_rgba32(int dir, int frame, uint8_t out_rgba[32 * 32 * 4])
+{
+    static const int k_stand_f[4] = { 3, 0, 6, 9 };
+    static const int k_walk_f[4][4] = {
+        { 4, 3, 5, 3 },   /* Down */
+        { 1, 0, 2, 0 },   /* Up */
+        { 7, 6, 8, 6 },   /* Left */
+        { 10, 9, 11, 9 }, /* Right */
+    };
+    int pack_mode;
+    const struct PokebwPackSlot *walk_slot;
+    const uint8_t *btx;
+    uint32_t n, tex_off = 0u, ofs_tex, ofs_pal, frame_idx, texel_off;
+    uint16_t pal[16];
+    uint32_t i;
+
+    if (!g_registered || out_rgba == NULL || dir < 0 || dir >= 4) {
+        return 0;
+    }
+    sync_pack_mode_if_changed();
+    pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    if (pack_mode <= 0) {
+        return 0;
+    }
+    walk_slot = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_WALK);
+    if (walk_slot == NULL || walk_slot->data == NULL || walk_slot->size < 0x54u) {
+        return 0;
+    }
+    btx = walk_slot->data;
+    n = walk_slot->size;
+    if (memcmp(btx, "TEX0", 4) == 0) {
+        tex_off = 0u;
+    } else if (memcmp(btx, "BTX0", 4) == 0) {
+        uint32_t sec_off = rd32_le(btx + 0x10u);
+        if (sec_off >= 0x10u && sec_off + 0x3Cu <= n &&
+            memcmp(btx + sec_off, "TEX0", 4) == 0) {
+            tex_off = sec_off;
+        } else {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (tex_off + 0x3Cu > n) {
+        return 0;
+    }
+    ofs_tex = tex_off + rd32_le(btx + tex_off + 0x14u);
+    ofs_pal = tex_off + rd32_le(btx + tex_off + 0x38u);
+    frame_idx = (frame < 0) ? (uint32_t)k_stand_f[dir]
+                            : (uint32_t)k_walk_f[dir][frame & 3];
+    texel_off = ofs_tex + frame_idx * 512u;
+    if (texel_off + 512u > n || ofs_pal + 32u > n) {
+        return 0;
+    }
+    for (i = 0u; i < 16u; i++) {
+        pal[i] = rd16_le(btx + ofs_pal + i * 2u);
+    }
+    for (i = 0u; i < 1024u; i++) {
+        uint8_t b = btx[texel_off + (i >> 1)];
+        uint32_t pi = (i & 1u) ? (uint32_t)(b >> 4) : (uint32_t)(b & 0x0Fu);
+        uint8_t *dst = out_rgba + i * 4u;
+        if (pi == 0u) {
+            dst[0] = dst[1] = dst[2] = dst[3] = 0u;
+        } else {
+            uint16_t c = pal[pi];
+            dst[0] = (uint8_t)((c & 31u) * 255u / 31u);
+            dst[1] = (uint8_t)(((c >> 5) & 31u) * 255u / 31u);
+            dst[2] = (uint8_t)(((c >> 10) & 31u) * 255u / 31u);
+            dst[3] = 255u;
+        }
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Xtransceiver story call (ov174) Custom Boy portrait injection       */
+/* ------------------------------------------------------------------ */
+
+static uint8_t  g_xtrans_tiles[0x6000];
+static uint16_t g_xtrans_pal[256];
+static uint32_t g_xtrans_cache_ver = 0u;
+static int      g_xtrans_cache_mode = -1;
+static int      g_xtrans_cache_ok = 0;
+
+static int build_xtrans_from_front_fallback(int pack_mode)
+{
+    const struct PokebwPackSlot *ncgr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR);
+    const struct PokebwPackSlot *nclr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR);
+    uint8_t *dec_buf = NULL;
+    const uint8_t *char_buf = NULL;
+    uint32_t char_size = 0u;
+    const uint8_t *rahc, *ttlp, *px;
+    uint32_t rahc_sz = 0u, ttlp_sz = 0u, tw, linear, data_off, px_avail, cofs, col_avail, n_cols;
+    uint32_t x, y, i;
+
+    if (ncgr == NULL || ncgr->data == NULL || ncgr->size < 16u ||
+        nclr == NULL || nclr->data == NULL || nclr->size < 32u) {
+        return 0;
+    }
+    if (memcmp(ncgr->data, "RGCN", 4) == 0) {
+        char_buf = ncgr->data;
+        char_size = ncgr->size;
+    } else if (ncgr->data[0] == 0x10u) {
+        dec_buf = decompress_lz10_buf(ncgr->data, ncgr->size, &char_size);
+        if (dec_buf == NULL || char_size < 16u || memcmp(dec_buf, "RGCN", 4) != 0) {
+            free(dec_buf);
+            return 0;
+        }
+        char_buf = dec_buf;
+    } else {
+        return 0;
+    }
+
+    rahc = find_nitro_section(char_buf, char_size, "RAHC", &rahc_sz);
+    ttlp = find_nitro_section(nclr->data, nclr->size, "TTLP", &ttlp_sz);
+    if (rahc == NULL || rahc_sz < 0x20u || ttlp == NULL || ttlp_sz < 0x18u) {
+        free(dec_buf);
+        return 0;
+    }
+    tw = rd16_le(rahc + 0x0Au);
+    if (tw == 0xFFFFu || tw == 0u) tw = 32u;
+    if (rd32_le(rahc + 0x0Cu) != 3u || tw * 8u < 80u) {
+        free(dec_buf);
+        return 0;
+    }
+    linear = rd32_le(rahc + 0x14u);
+    data_off = 8u + rd32_le(rahc + 0x1Cu);
+    if (data_off >= rahc_sz) {
+        free(dec_buf);
+        return 0;
+    }
+    px = rahc + data_off;
+    px_avail = rahc_sz - data_off;
+    cofs = 8u + rd32_le(ttlp + 0x14u);
+    if (cofs >= ttlp_sz) {
+        free(dec_buf);
+        return 0;
+    }
+    col_avail = (ttlp_sz - cofs) / 2u;
+    n_cols = col_avail < 16u ? col_avail : 16u;
+    memset(g_xtrans_pal, 0, sizeof(g_xtrans_pal));
+    for (i = 0u; i < n_cols; i++) {
+        g_xtrans_pal[i] = rd16_le(ttlp + cofs + i * 2u);
+    }
+    memset(g_xtrans_tiles, 0, sizeof(g_xtrans_tiles));
+    for (y = 48u; y < 192u; y++) {
+        uint32_t sy = (y - 48u) >> 1;
+        if (sy > 56u) sy = 56u;
+        for (x = 0u; x < 128u; x++) {
+            uint32_t sx = 8u + (x >> 1);
+            uint32_t spid, sbyte, pi, dtid, dpid;
+            if (linear != 0u) {
+                spid = sy * (tw * 8u) + sx;
+            } else {
+                spid = ((sy >> 3) * tw + (sx >> 3)) * 64u + (sy & 7u) * 8u + (sx & 7u);
+            }
+            sbyte = spid >> 1;
+            pi = (sbyte < px_avail)
+                     ? ((spid & 1u) ? (uint32_t)(px[sbyte] >> 4)
+                                    : (uint32_t)(px[sbyte] & 0x0Fu))
+                     : 0u;
+            dtid = (y >> 3) * 16u + (x >> 3);
+            dpid = dtid * 64u + (y & 7u) * 8u + (x & 7u);
+            g_xtrans_tiles[dpid] = (uint8_t)(pi < n_cols ? pi : 0u);
+        }
+    }
+    free(dec_buf);
+    return 1;
+}
+
+static int prepare_xtrans_8bpp(int pack_mode, const uint8_t **out_tiles, const uint16_t **out_pal)
+{
+    const struct PokebwPackSlot *ncgr;
+    const struct PokebwPackSlot *nclr;
+
+    if (pack_mode <= 0) {
+        return 0;
+    }
+    if (g_xtrans_cache_ver == g_pack_version && g_xtrans_cache_mode == pack_mode) {
+        if (!g_xtrans_cache_ok) {
+            return 0;
+        }
+        *out_tiles = g_xtrans_tiles;
+        *out_pal = g_xtrans_pal;
+        return 1;
+    }
+
+    g_xtrans_cache_ver = g_pack_version;
+    g_xtrans_cache_mode = pack_mode;
+    g_xtrans_cache_ok = 0;
+
+    ncgr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_XTRANS_NCGR);
+    nclr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_XTRANS_NCLR);
+    if (ncgr != NULL && ncgr->data != NULL && ncgr->size >= 16u &&
+        nclr != NULL && nclr->data != NULL && nclr->size >= 40u) {
+        uint8_t *dec_buf = NULL;
+        const uint8_t *char_buf = NULL;
+        uint32_t char_size = 0u;
+
+        if (memcmp(ncgr->data, "RGCN", 4) == 0) {
+            char_buf = ncgr->data;
+            char_size = ncgr->size;
+        } else if (ncgr->data[0] == 0x10u) {
+            dec_buf = decompress_lz10_buf(ncgr->data, ncgr->size, &char_size);
+            if (dec_buf != NULL && char_size >= 16u && memcmp(dec_buf, "RGCN", 4) == 0) {
+                char_buf = dec_buf;
+            }
+        }
+        if (char_buf != NULL) {
+            uint32_t rahc_sz = 0u, ttlp_sz = 0u;
+            const uint8_t *rahc = find_nitro_section(char_buf, char_size, "RAHC", &rahc_sz);
+            const uint8_t *ttlp = find_nitro_section(nclr->data, nclr->size, "TTLP", &ttlp_sz);
+            if (rahc != NULL && rahc_sz >= 0x20u && ttlp != NULL && ttlp_sz >= 0x18u) {
+                uint32_t data_off = 8u + rd32_le(rahc + 0x1Cu);
+                uint32_t fmt = rd32_le(rahc + 0x0Cu);
+                uint32_t cofs = 8u + rd32_le(ttlp + 0x14u);
+                if (fmt == 4u && data_off + 0x6000u <= rahc_sz && cofs < ttlp_sz) {
+                    uint32_t col_avail = (ttlp_sz - cofs) / 2u;
+                    uint32_t n_cols = col_avail < 256u ? col_avail : 256u;
+                    uint32_t i;
+                    memcpy(g_xtrans_tiles, rahc + data_off, 0x6000u);
+                    memset(g_xtrans_pal, 0, sizeof(g_xtrans_pal));
+                    for (i = 0u; i < n_cols; i++) {
+                        g_xtrans_pal[i] = rd16_le(ttlp + cofs + i * 2u);
+                    }
+                    g_xtrans_cache_ok = 1;
+                }
+            }
+        }
+        free(dec_buf);
+    }
+
+    if (!g_xtrans_cache_ok) {
+        g_xtrans_cache_ok = build_xtrans_from_front_fallback(pack_mode);
+    }
+    if (!g_xtrans_cache_ok) {
+        return 0;
+    }
+    *out_tiles = g_xtrans_tiles;
+    *out_pal = g_xtrans_pal;
+    return 1;
+}
+
+static void xtrans_copy_vram(uint32_t dst_addr, const uint8_t *src, uint32_t bytes)
+{
+    uint32_t off = 0u;
+    if (bw_ds_ptr == NULL || src == NULL || bytes == 0u) {
+        return;
+    }
+    while (off < bytes) {
+        uint32_t cur = dst_addr + off;
+        uint32_t page_rem = 0x1000u - (cur & 0xFFFu);
+        uint32_t chunk = bytes - off;
+        void *dst;
+        if (chunk > page_rem) {
+            chunk = page_rem;
+        }
+        dst = bw_ds_ptr(cur);
+        if (dst != NULL) {
+            memcpy(dst, src + off, chunk);
+        }
+        off += chunk;
+    }
+}
+
+char *__wrap_ov174_LOCAL_TVT_CHARA_Create(char *p, int index)
+{
+    char *q;
+    int pack_mode;
+    const uint8_t *tiles = NULL;
+    const uint16_t *pal = NULL;
+    uint8_t char_id;
+
+    if (__real_ov174_LOCAL_TVT_CHARA_Create == NULL) {
+        return NULL;
+    }
+    q = __real_ov174_LOCAL_TVT_CHARA_Create(p, index);
+
+    if (!g_registered || q == NULL || p == NULL) {
+        return q;
+    }
+    sync_pack_mode_if_changed();
+    pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+    if (pack_mode <= 0) {
+        return q;
+    }
+    char_id = ((const uint8_t *)q)[0x02];
+    if (char_id != 0u && char_id != 5u) {
+        return q;
+    }
+    if (!prepare_xtrans_8bpp(pack_mode, &tiles, &pal)) {
+        return q;
+    }
+
+    if (CLACT_SetActorDrawEnable != NULL) {
+        void *actorA = *(void **)(q + 0x28);
+        void *actorB = *(void **)(q + 0x2C);
+        if (actorA != NULL) CLACT_SetActorDrawEnable(actorA, 0u);
+        if (actorB != NULL) CLACT_SetActorDrawEnable(actorB, 0u);
+    }
+    if (GX_BeginLoadBGExtPltt != NULL &&
+        GX_LoadBGExtPltt != NULL &&
+        GX_EndLoadBGExtPltt != NULL) {
+        GX_BeginLoadBGExtPltt();
+        GX_LoadBGExtPltt(pal, 0x4000u + (uint32_t)index * 0x200u, 0x200u);
+        GX_EndLoadBGExtPltt();
+    }
+    {
+        int chara_count = *(const int *)(p + 0x08);
+        uint32_t step = (chara_count == 2) ? 0x6000u : 0x3000u;
+        uint32_t base = (chara_count == 2) ? 0u : 0x1C00u;
+        if (base + step <= 0x6000u) {
+            xtrans_copy_vram(0x06010000u + step * (uint32_t)index, tiles + base, step);
+            xtrans_copy_vram(0x0601C000u + step * (uint32_t)index, tiles + base, step);
+        }
+    }
+    return q;
+}
+
+void __wrap_ov174_LOCAL_TVT_CHARA_Update(uint8_t *p, uint8_t *q)
+{
+    uint32_t prev_state = 0u;
+    uint8_t prev_step = 0u;
+    uint8_t index = 0u;
+    uint8_t char_id = 0xFFu;
+    int chara_count = 2;
+    uint8_t high_base = 0u;
+
+    if (p != NULL && q != NULL) {
+        prev_state = *(const uint32_t *)(q + 0x08);
+        prev_step = q[0x01];
+        index = q[0x00];
+        char_id = q[0x02];
+        chara_count = *(const int *)(p + 0x08);
+        high_base = p[0x0D];
+    }
+
+    if (__real_ov174_LOCAL_TVT_CHARA_Update == NULL) {
+        return;
+    }
+    __real_ov174_LOCAL_TVT_CHARA_Update(p, q);
+
+    if (!g_registered || p == NULL || q == NULL) {
+        return;
+    }
+    if (char_id != 0u && char_id != 5u) {
+        return;
+    }
+    {
+        int pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
+        const uint8_t *tiles = NULL;
+        const uint16_t *pal = NULL;
+        if (!prepare_xtrans_8bpp(pack_mode, &tiles, &pal)) {
+            return;
+        }
+        if (CLACT_SetActorDrawEnable != NULL) {
+            void *actorA = *(void **)(q + 0x28);
+            void *actorB = *(void **)(q + 0x2C);
+            if (actorA != NULL) CLACT_SetActorDrawEnable(actorA, 0u);
+            if (actorB != NULL) CLACT_SetActorDrawEnable(actorB, 0u);
+        }
+        if (prev_state == 2u) {
+            uint32_t size = (chara_count == 2) ? 0x6000u : 0x3000u;
+            uint32_t base = (chara_count == 2) ? 0u : 0x1C00u;
+            uint32_t pal_ofs = (high_base == 0u) ? 0u : 0xC000u;
+            uint32_t step_off = (uint32_t)prev_step * 0x3000u;
+            if (base + step_off + 0x3000u <= 0x6000u) {
+                xtrans_copy_vram(
+                    0x06010000u + pal_ofs + step_off + size * (uint32_t)index,
+                    tiles + base + step_off,
+                    0x3000u);
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */

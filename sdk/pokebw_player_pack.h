@@ -54,7 +54,11 @@ enum {
     POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR   = 20,
     POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR   = 21,
 
-    POKEBW_PP_SLOT_COUNT                  = 22,
+    /* Xtransceiver story call portrait (ov174: 128x192 8bpp tiled NCGR + 256 NCLR) */
+    POKEBW_PP_SLOT_HERO_XTRANS_NCGR       = 22,
+    POKEBW_PP_SLOT_HERO_XTRANS_NCLR       = 23,
+
+    POKEBW_PP_SLOT_COUNT                  = 24,
 };
 
 int  pokebw_player_pack_register(void);
@@ -63,6 +67,7 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap);
 void pokebw_player_pack_stats(uint32_t *out_bundled_slots, uint32_t *out_user_slots);
 uint32_t pokebw_player_pack_version(void);
 int  pokebw_player_pack_get_front_rgba80(uint8_t out_rgba[80 * 80 * 4]);
+int  pokebw_player_pack_get_walk_rgba32(int dir, int frame, uint8_t out_rgba[32 * 32 * 4]);
 
 /* Live Skateboard text replacement helpers (safe across all scenes). */
 void pokebw_skateboard_patch_strbuf(void *strbuf);

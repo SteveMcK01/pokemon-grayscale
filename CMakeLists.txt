@@ -3477,6 +3477,11 @@ if(NOT _eidos_ovls STREQUAL "")
         target_link_options(eidos_boot PRIVATE
             "-Wl,--wrap=MSGDATA_AllocString"
             "-Wl,--wrap=MSGDATA_ReadUnits")
+        if(_eidos_ovls STREQUAL "ALL" OR ";${_eidos_ovls};" MATCHES ";174;")
+            target_link_options(eidos_boot PRIVATE
+                "-Wl,--wrap=ov174_LOCAL_TVT_CHARA_Create"
+                "-Wl,--wrap=ov174_LOCAL_TVT_CHARA_Update")
+        endif()
     endif()
 
     # test_ovlink_title: every overlay of the set loaded from the extract in

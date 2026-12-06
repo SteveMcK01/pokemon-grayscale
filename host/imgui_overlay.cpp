@@ -2840,6 +2840,20 @@ void draw_party_member_card(const PokebwGearMon &mon)
                 ImGui::TextColored(st_col, "[%s]", st_label);
             }
         }
+        {
+            char fr_buf[24];
+            uint32_t fr_rgb = (mon.friendship >= 220u) ? 0x3C9E4Au : 0xD85080u;
+            ImVec4 fr_col = (mon.friendship >= 220u)
+                                ? ImVec4(0.42f, 0.92f, 0.50f, 1.0f)
+                                : ImVec4(0.94f, 0.56f, 0.72f, 1.0f);
+            std::snprintf(fr_buf, sizeof(fr_buf), "FRND %u/255", (unsigned)mon.friendship);
+            ImGui::SameLine();
+            if (pokedex) {
+                eidos_badge(fr_buf, fr_rgb);
+            } else {
+                ImGui::TextColored(fr_col, "Frnd %u/255", (unsigned)mon.friendship);
+            }
+        }
 
         float frac = mon.max_hp > 0u
                          ? std::clamp(static_cast<float>(mon.hp) / static_cast<float>(mon.max_hp), 0.0f, 1.0f)

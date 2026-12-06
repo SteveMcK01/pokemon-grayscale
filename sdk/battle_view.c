@@ -50,6 +50,8 @@
 #define WEAK __attribute__((weak))
 
 extern void *bw_dsref__GameSystemGlobal WEAK;
+extern void *ov021_FIELDMAP_GetEffect(void *fieldMap) WEAK;
+extern void *ov021_FIELD_EFFECT_GetResource(void *effectSys, int id) WEAK;
 
 void __real_G3D_SYSTEM_DrawObject(void *obj, void *status);
 
@@ -2331,6 +2333,32 @@ static FieldObj g_fo[BV_LIVE_MAX];
 static unsigned g_nfo, g_fo_zone = 0xFFFFFFFFu;
 static uint32_t g_fo_last;
 
+static int is_transient_field_effect(uintptr_t fm, const void *obj_)
+{
+    void *eff;
+    uintptr_t gyoe;
+    uint32_t i;
+
+    if (ov021_FIELDMAP_GetEffect == NULL || ov021_FIELD_EFFECT_GetResource == NULL ||
+        fm == 0 || obj_ == NULL) {
+        return 0;
+    }
+    eff = ov021_FIELDMAP_GetEffect((void *)fm);
+    if (!gptr_ok((uintptr_t)eff)) {
+        return 0;
+    }
+    /* FLDEFF_GYOE (resource id 4) holds 4 persistent mark objects (!, ?, !!, ...) at +0x24..+0x30. */
+    gyoe = (uintptr_t)ov021_FIELD_EFFECT_GetResource(eff, 4);
+    if (gptr_ok(gyoe)) {
+        for (i = 0u; i < 4u; i++) {
+            if (rd32(gyoe, 0x24u + i * 4u) == (uint32_t)(uintptr_t)obj_) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void field_note(void *obj_, const void *status_)
 {
     const GObject *o = (const GObject *)obj_;
@@ -2347,6 +2375,9 @@ static void field_note(void *obj_, const void *status_)
     fm = gs != 0 ? (uintptr_t)*(void **)(gs + 0x20) : 0;
     if (fm == 0 || battle_on() || o->render == NULL || o->render->mdl == NULL) {
         return;                         /* (not in the field) */
+    }
+    if (is_transient_field_effect(fm, obj_)) {
+        return;
     }
     {
         const uint8_t *pw = *(uint8_t **)(gs + 0x1C) + 4 + 4 * 0x44;

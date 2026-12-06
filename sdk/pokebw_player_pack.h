@@ -58,7 +58,11 @@ enum {
     POKEBW_PP_SLOT_HERO_XTRANS_NCGR       = 22,
     POKEBW_PP_SLOT_HERO_XTRANS_NCLR       = 23,
 
-    POKEBW_PP_SLOT_COUNT                  = 24,
+    /* Overworld VS Cut-In mugshot (ov021 FLD3D_CI a/1/8/0: members 0,1 NCGR + 22,23 NCLR) */
+    POKEBW_PP_SLOT_HERO_VS_NCGR           = 24,
+    POKEBW_PP_SLOT_HERO_VS_NCLR           = 25,
+
+    POKEBW_PP_SLOT_COUNT                  = 26,
 };
 
 int  pokebw_player_pack_register(void);

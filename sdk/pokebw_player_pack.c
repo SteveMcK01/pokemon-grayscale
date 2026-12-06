@@ -153,6 +153,8 @@ static const char *const k_slot_filenames[POKEBW_PP_SLOT_COUNT] = {
     "skateboard_icon.nclr",
     "hero_xtrans.ncgr",
     "hero_xtrans.nclr",
+    "hero_vs.ncgr",
+    "hero_vs.nclr",
 };
 
 static struct PokebwPackSet g_bundled;
@@ -176,6 +178,7 @@ static struct PokebwVfsBackup g_orig_front[3];  /* a/0/7/2 block 0: 0, 1, 7 */
 static struct PokebwVfsBackup g_orig_front_f[3];/* a/0/7/2 block 1: 8, 9, 15 */
 static struct PokebwVfsBackup g_orig_title[2];  /* a/0/3/1: 5, 4 */
 static struct PokebwVfsBackup g_orig_icon[2];   /* a/0/2/5: lo, hi */
+static struct PokebwVfsBackup g_orig_vs[4];     /* a/1/8/0: 0, 1 (NCGR) + 22, 23 (NCLR) */
 
 static int      g_applied_pack_mode = -1;
 static int      g_applied_skate_mode = -1;
@@ -751,6 +754,13 @@ static void apply_non_ow_vfs(int pack_mode, int skate_mode)
     apply_vfs_member("a/0/3/1", 4u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCLR), &g_orig_title[1]);
     bw_vfs_flush_path("a/0/3/1");
 
+    /* VS Cut-In mugshot (ov021 FLD3D_CI a/1/8/0: 0,1 LZ10 NCGR + 22,23 NCLR) */
+    apply_vfs_member_lz10("a/1/8/0", 0u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_VS_NCGR), &g_orig_vs[0]);
+    apply_vfs_member_lz10("a/1/8/0", 1u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_VS_NCGR), &g_orig_vs[1]);
+    apply_vfs_member     ("a/1/8/0", 22u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_VS_NCLR), &g_orig_vs[2]);
+    apply_vfs_member     ("a/1/8/0", 23u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_VS_NCLR), &g_orig_vs[3]);
+    bw_vfs_flush_path("a/1/8/0");
+
     /* Bag Bicycle -> Skateboard Icon (a/0/2/5) */
     if (g_bike_icon_known) {
         if (skate_mode) {
@@ -835,6 +845,10 @@ int pokebw_player_pack_register(void)
     backup_arc_member("a/0/7/2", 15u, &g_orig_front_f[2]);
     backup_arc_member("a/0/3/1", 5u, &g_orig_title[0]);
     backup_arc_member("a/0/3/1", 4u, &g_orig_title[1]);
+    backup_arc_member("a/1/8/0", 0u,  &g_orig_vs[0]);
+    backup_arc_member("a/1/8/0", 1u,  &g_orig_vs[1]);
+    backup_arc_member("a/1/8/0", 22u, &g_orig_vs[2]);
+    backup_arc_member("a/1/8/0", 23u, &g_orig_vs[3]);
 
     if (bw_arm9_rodata != NULL) {
         const uint8_t *tab = (const uint8_t *)bw_arm9_rodata(

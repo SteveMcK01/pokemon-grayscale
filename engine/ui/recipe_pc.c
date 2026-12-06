@@ -2286,8 +2286,9 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     PcWin *w = &g_w;
     PcBoxHead hd;
     int cw = c->canvas->w, ch = c->canvas->h, k = c->canvas->k;
-    int i, hover = -1, hover_pip = -1, popup, limit, frame = (int)in->frame, mouse_in, mouse_live;
+    int i, hover = -1, hover_pip = -1, popup, limit, frame = (int)in->frame, mouse_in, mouse_live, mouse_hit;
     int over_prev = 0, over_next = 0, over_name = 0, hover_chip = -1;
+    int vis_hover, vis_pip, vis_prev, vis_next, vis_name, vis_chip;
     u32 keys, vk;
     char boxname[48], line[128];
 
@@ -2310,6 +2311,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     /* the keys used last: the pointer resting over the screen selects
      * nothing until it moves or clicks again */
     mouse_live = mouse_in && !eidos_ui_keys_lit();
+    mouse_hit = mouse_in && (mouse_live || mouse.up || mouse.pressed || mouse.down);
 
     /* the keys: the recipe's own while nothing of the game's is open */
     vk = g_vkey;
@@ -2331,8 +2333,8 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         g_sc_start = in->frame;
     }
 
-    /* what is under the mouse */
-    if (mouse_live && !popup && g_ov == OV_NONE) {
+    /* what is under the mouse (on touch screens, taps must still hit-test on release) */
+    if (mouse_hit && !popup && g_ov == OV_NONE) {
         hover = pc_slot_at(&l, mouse.x, mouse.y);
         hover_pip = pc_pip_at(&l, limit, mouse.x, mouse.y);
         over_prev = in_rect(mouse.x, mouse.y, hd.hx, hd.hy, 16, 18);
@@ -2404,6 +2406,12 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                     g_ov_cur = g->cur_box;
                 } else if (hover_chip >= 0) {
                     if (act_enabled(g, hover_chip, g_sel)) {
+                        if (g_hand >= 0) {
+                            g_hand = -1;
+                            g_dragging = 0;
+                            g_probe_have = 0;
+                            g_msg[0] = '\0';
+                        }
                         pc_act(g, w, hover_chip, g_sel, in->frame);
                     }
                 } else if (hover_pip >= 0) {
@@ -2561,14 +2569,21 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         last_hover = hover;
     }
 
+    vis_hover = mouse_live ? hover : -1;
+    vis_pip = mouse_live ? hover_pip : -1;
+    vis_prev = mouse_live ? over_prev : 0;
+    vis_next = mouse_live ? over_next : 0;
+    vis_name = mouse_live ? over_name : 0;
+    vis_chip = mouse_live ? hover_chip : -1;
+
     /* the rules for the target of a carried Pokemon */
     if (g_hand >= 0 && !popup) {
-        int tgt = hover >= 0 ? hover : (!mouse_in || eidos_ui_keys_lit()) ? focus_slot() : -1;
+        int tgt = vis_hover >= 0 ? vis_hover : (!mouse_in || eidos_ui_keys_lit()) ? focus_slot() : -1;
 
         if (g_ov == OV_BOXES) {
             pc_probe(g, -1, g_ov_cur);
-        } else if (hover_pip >= 0) {
-            pc_probe(g, -1, hover_pip);
+        } else if (vis_pip >= 0) {
+            pc_probe(g, -1, vis_pip);
         } else if (tgt >= 0) {
             pc_probe(g, tgt, 0);
         }
@@ -2587,8 +2602,8 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
     {
         int carry_from_box = g_hand >= 0 && g_hand < SLOT_PARTY0 && g->cur_box == g_hand_box;
-        int tgt = hover >= 0 ? hover : (!mouse_in || eidos_ui_keys_lit()) ? focus_slot() : -1;
-        int ds = hover >= 0 ? hover : (g_focus >= 0 && g_focus < SLOT_COUNT ? g_focus : g_sel);
+        int tgt = vis_hover >= 0 ? vis_hover : (!mouse_in || eidos_ui_keys_lit()) ? focus_slot() : -1;
+        int ds = vis_hover >= 0 ? vis_hover : (g_focus >= 0 && g_focus < SLOT_COUNT ? g_focus : g_sel);
         int keys_on = eidos_ui_keys_lit() && g_ov == OV_NONE && !popup;
         int probe_bad = g_probe_have && !g_probe_ok;
         int items = g->mode == PC_MODE_ITEMS;
@@ -2599,7 +2614,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
             (void)pc_mon(g, slot, 0, &mon[slot]);
             party_chip(c, l.px, y, l.pw, l.row_h, i, &mon[slot], keys_on && g_focus == slot,
-                       hover == slot, g_hand == slot && !items, frame);
+                       vis_hover == slot, g_hand == slot && !items, frame);
             if (mon[slot].exists && mon[slot].item > 0 && g_hand != slot) {
                 item_dot(c, l.px + 26, y + l.row_h / 2 + 4);
             }
@@ -2621,13 +2636,13 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             char cnt[24];
 
             ui_panel(c, hd.hx, hd.hy, 16, 18, UI_CUT_TL | UI_CUT_BR, 3,
-                     over_prev || (keys_on && g_focus == FOC_BOX_PREV) ? UI_NAVY2 : UI_NAVY, UI_SKY, 255);
+                     vis_prev || (keys_on && g_focus == FOC_BOX_PREV) ? UI_NAVY2 : UI_NAVY, UI_SKY, 255);
             draw_chevron(c, hd.hx + 5, hd.hy + 4, -1);
             ui_panel(c, hd.hx + hd.hw - 16, hd.hy, 16, 18, UI_CUT_TL | UI_CUT_BR, 3,
-                     over_next || (keys_on && g_focus == FOC_BOX_NEXT) ? UI_NAVY2 : UI_NAVY, UI_SKY, 255);
+                     vis_next || (keys_on && g_focus == FOC_BOX_NEXT) ? UI_NAVY2 : UI_NAVY, UI_SKY, 255);
             draw_chevron(c, hd.hx + hd.hw - 16 + 5, hd.hy + 4, 1);
             ui_panel(c, hd.hx + 19, hd.hy, hd.hw - 38, 18, UI_CUT_TL | UI_CUT_BR, 3,
-                     over_name || (keys_on && g_focus == FOC_BOX_NAME) ? UI_WHITE : UI_LIGHT, UI_GREY, 255);
+                     vis_name || (keys_on && g_focus == FOC_BOX_NAME) ? UI_WHITE : UI_LIGHT, UI_GREY, 255);
             ui_text(c, hd.hx + 24, hd.hy + ui_text_y(18, UI_FONT_LARGE), boxname, UI_INK, -1,
                     UI_FONT_LARGE, 1);
             fmt_int(cnt, "", box_count(g, g->cur_box));
@@ -2649,7 +2664,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             int hide = carry_from_box && g_hand == i, hide_mon = hide && !items;
 
             (void)pc_mon(g, i, 0, &mon[i]);
-            draw_cell(c, cx, cy, p, hover == i, 0);
+            draw_cell(c, cx, cy, p, vis_hover == i, 0);
             if (!mon[i].exists && ui_theme_active_has_frame() == 0) {
                 ui_ellipse(c, cx + p / 2 - 5, cy + p / 2 - 5, 9, 9, UI_NONE, 0x0B3A62u, 255);
             }
@@ -2684,7 +2699,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 if (i == g->cur_box) {
                     rect_outline(c, x - 1, yy - 1, pw + 1, 9, UI_WHITE, 255);
                 }
-                if (i == hover_pip && g_hand >= 0) {
+                if (i == vis_pip && g_hand >= 0) {
                     rect_outline(c, x - 1, yy - 1, pw + 1, 9, UI_LIME, 255);
                 }
             }
@@ -2715,7 +2730,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             int cx, cy, cwid, chh = chip_geom(&l, i, &cx, &cy, &cwid);
             int en = act_enabled(g, i, g_sel);
 
-            chip(c, cx, cy, cwid, chh, lab[i], hover_chip == i && en, en);
+            chip(c, cx, cy, cwid, chh, lab[i], vis_chip == i && en, en);
             if (keys_on && g_focus == FOC_CHIP0 + i) {
                 ui_cursor_corners(c, cx - 1, cy - 1, cwid + 2, chh + 2, UI_CYAN);
             }
@@ -2796,11 +2811,12 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 UI_WHITE, UI_EDGE, UI_FONT_LARGE, 1);
         for (i = 0; i < limit; i++) {
             int tx = x + 8 + (i % cols) * (mw + 4), ty = y + 26 + (i / cols) * (mh + 4);
+            int hit_now = mouse_hit && in_rect(mouse.x, mouse.y, tx, ty, mw, mh);
             int hov = mouse_live && in_rect(mouse.x, mouse.y, tx, ty, mw, mh);
             char nm[48];
 
             box_title(g, i, nm, (int)sizeof(nm));
-            if (hov && mouse.pressed == 0 && mouse.up) {
+            if (hit_now && mouse.pressed == 0 && mouse.up) {
                 if (g_hand >= 0) {
                     pc_drop(g, w, -1, i, in->frame);
                 } else {
@@ -2810,7 +2826,7 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
             mini_box(c, tx, ty, mw, mh, nm, box_count(g, i), i == g->cur_box,
                      (g_hand >= 0 || 1) && (i == g_ov_cur), hov);
-            if (hov) {
+            if (hov || (hit_now && mouse.pressed)) {
                 g_ov_cur = i;
             }
         }
@@ -2828,17 +2844,19 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         ui_fill(c, 0, 0, cw, ch - ui_bar_h(c), 0x000000u, 150);
         ui_panel(c, mx - 3, my - 3, mw + 6, 5 * (bh + 1) + 5, UI_CUT_TL | UI_CUT_BR, 5, UI_BODY, UI_SKY, 248);
         for (i = 0; i < 5; i++) {
-            int by = my + i * (bh + 1), hov = mouse_live && in_rect(mouse.x, mouse.y, mx, by, mw, bh);
+            int by = my + i * (bh + 1);
+            int hit_now = mouse_hit && in_rect(mouse.x, mouse.y, mx, by, mw, bh);
+            int hov = mouse_live && in_rect(mouse.x, mouse.y, mx, by, mw, bh);
             int en = i == 4 || act_enabled(g, i == 0 ? ACT_SUMMARY : i == 1 ? ACT_ITEM : i == 2 ? ACT_MARK
                                            : ACT_RELEASE, g_ov_slot);
 
-            if (hov) {
+            if (hov || (hit_now && mouse.pressed)) {
                 g_ov_cur = i;
             }
             ui_row(c, mx, by, mw, bh, i == g_ov_cur, hov, &UI_THEME_PARTY);
             ui_text(c, mx + 7, by + ui_text_y(bh, UI_FONT_LARGE), k_menu_label[i], en ? UI_WHITE : UI_EDGE2,
                     UI_EDGE, UI_FONT_LARGE, 1);
-            if (hov && mouse.up) {
+            if (hit_now && mouse.up) {
                 g_ov = OV_NONE;
                 if (i < 4 && en) {
                     pc_act(g, w, i == 0 ? ACT_SUMMARY : i == 1 ? ACT_ITEM : i == 2 ? ACT_MARK : ACT_RELEASE,
@@ -2862,15 +2880,16 @@ static void pc_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         ui_text(c, mx + 6, my + 3, "MARKING", UI_WHITE, UI_EDGE, UI_FONT_LARGE, 1);
         for (i = 0; i < 6; i++) {
             int on = (mm.mark >> i) & 1, bx = mx + 6 + i * 20;
+            int hit_now = mouse_hit && in_rect(mouse.x, mouse.y, bx, my + 20, 18, 18);
             int hov = mouse_live && in_rect(mouse.x, mouse.y, bx, my + 20, 18, 18);
 
-            if (hov) {
+            if (hov || (hit_now && mouse.pressed)) {
                 g_ov_cur = i;
             }
             ui_panel(c, bx, my + 20, 18, 18, UI_CUT_TL | UI_CUT_BR, 3, on ? UI_CYAN2 : UI_BODY2,
                      i == g_ov_cur ? UI_CYAN_EDGE : UI_EDGE, 255);
             mark_shape(c, bx + 5, my + 25, i, on ? UI_WHITE : UI_EDGE2);
-            if (hov && mouse.up && !g_op.pending) {
+            if (hit_now && mouse.up && !g_op.pending) {
                 (void)pc_op_start(OP_MARK, g_ov_slot, 0, g->cur_box, -1, mm.mark ^ (1 << i));
             }
         }

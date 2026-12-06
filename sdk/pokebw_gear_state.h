@@ -80,6 +80,8 @@ typedef struct {
     uint8_t        egg_hatch_boost; /* 1 if Flame Body / Magma Armor in party */
     uint16_t       egg_steps_left;
     uint16_t       egg_steps_max;
+    uint8_t        friendship;
+    uint8_t        pad_f[3];
     char           name[24];
     char           species_name[24];
     PokebwGearMove moves[POKEBW_GEAR_MAX_MOVES];

@@ -35,6 +35,7 @@
 #endif
 
 #define P_SPECIES        0x05u
+#define P_FRIENDSHIP     0x09u
 #define P_MOVE1          0x36u
 #define P_PP1            0x3Au
 #define P_MAXPP1         0x42u
@@ -630,6 +631,7 @@ void pokebw_gear_on_field_tick(void *gameSystem, void *fieldMap)
             dst->level   = (uint8_t)POKE_TOOL_GetPartyValue(pp, P_LEVEL, 0u);
             dst->hp      = (uint16_t)POKE_TOOL_GetPartyValue(pp, P_HP, 0u);
             dst->max_hp  = (uint16_t)POKE_TOOL_GetPartyValue(pp, P_MAX_HP, 0u);
+            dst->friendship = dst->is_egg ? 0u : (uint8_t)POKE_TOOL_GetPartyValue(pp, P_FRIENDSHIP, 0u);
 
             if (dst->is_egg) {
                 snprintf(dst->name, sizeof(dst->name), "Egg");

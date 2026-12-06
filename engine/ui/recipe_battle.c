@@ -3327,10 +3327,15 @@ static void target_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     Bt b;
     Shell sh;
     int cw, x, y, i, rows = 0, back_y, hovered = -1, cur, corner, group, back_hot = 0;
-    int vp_list[6], legal[6];
+    int vp_list[6], legal[6], has_mr[6];
+    EidosUiRect mr[6];
     int themed = ui_theme_active()->battle_layout != NULL;
     UiBattleLayout tl;
     EidosUiRect back;
+    int list_x, list_y, list_w, list_bot;
+    int pick = -1, ci = -1, first = -1, back_st, list_clicked = 0, ptr_in_ui = 0;
+    int row_st[6];
+    int mx = -1, my = -1;
     char prompt_buf[96];
     const u8 *targets;
     int count;
@@ -3350,220 +3355,64 @@ static void target_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     cur = input_cursor(&b);
     targets = b.aux + 0x80;
     count = targets[0];
-    /* foes first, then the own side */
+    group = count == 0 && targets[1] != 0;
+
+    /* Foes first, then the own side: exclude fainted Pokémon, and when at
+     * least one legal living target exists, list only legal targets. */
     {
+        int all_vp[6], all_legal[6], all_n = 0, any_legal = 0;
         int vp;
 
         for (vp = 3; vp <= 7; vp += 2) {
-            if (poke_at_view(&b, vp) != NULL) {
-                vp_list[rows++] = vp;
-            }
+            u8 *poke = poke_at_view(&b, vp);
+            MonView mvw;
+            if (poke == NULL) continue;
+            mon_view(poke, &mvw);
+            if (mvw.hp <= 0) continue;
+            all_vp[all_n++] = vp;
         }
         for (vp = 2; vp <= 6; vp += 2) {
-            if (poke_at_view(&b, vp) != NULL) {
-                vp_list[rows++] = vp;
+            u8 *poke = poke_at_view(&b, vp);
+            MonView mvw;
+            if (poke == NULL) continue;
+            mon_view(poke, &mvw);
+            if (mvw.hp <= 0) continue;
+            all_vp[all_n++] = vp;
+        }
+        for (i = 0; i < all_n; i++) {
+            int slot = view_slot(&b, all_vp[i]), j, n = group ? targets[1] : count;
+
+            all_legal[i] = 0;
+            for (j = 0; j < n && j < 6; j++) {
+                if (targets[3 + j] == slot) {
+                    all_legal[i] = 1;
+                    any_legal = 1;
+                }
+            }
+        }
+        for (i = 0; i < all_n; i++) {
+            if (!any_legal || all_legal[i]) {
+                vp_list[rows] = all_vp[i];
+                legal[rows] = all_legal[i];
+                rows++;
             }
         }
     }
-    /* BtlvTargetSet: count, altCount, altKind, slots[6]; a move that hits
-     * several at once (Earthquake, Surf) lists them as the alternate set,
-     * one choice for all of them */
-    group = count == 0 && targets[1] != 0;
+
+    corner = rows > 0;
     for (i = 0; i < rows; i++) {
-        int slot = view_slot(&b, vp_list[i]), j, n = group ? targets[1] : count;
-
-        legal[i] = 0;
-        for (j = 0; j < n && j < 6; j++) {
-            if (targets[3 + j] == slot) {
-                legal[i] = 1;
-            }
+        has_mr[i] = mon_rect(c, vp_list[i], &mr[i]);
+        if (!has_mr[i]) {
+            memset(&mr[i], 0, sizeof mr[i]);
+            corner = legal[i] ? 0 : corner;
+        }
+        if (legal[i] && first < 0) {
+            first = i;
         }
     }
-    /* Every legal target drawn this frame: corners on the Pokemon
-     * themselves stand for the list, the arrows go by where they stand and
-     * a click on one picks it.  Drawn first, under the interface. */
-    {
-        EidosUiRect mr[6];
-        int first = -1;
+    corner = corner && first >= 0;
 
-        corner = rows > 0;
-        for (i = 0; i < rows; i++) {
-            if (!mon_rect(c, vp_list[i], &mr[i])) {
-                memset(&mr[i], 0, sizeof mr[i]);
-                corner = legal[i] ? 0 : corner;
-            }
-            if (legal[i] && first < 0) {
-                first = i;
-            }
-        }
-        corner = corner && first >= 0;
-        if (corner) {
-            /* the target lit is the interface's own while the screen is up;
-             * it starts on the game's choice, or on the first foe */
-            static int sel_vp = -1;
-            static u32 seen;
-            int ci = -1, hov = -1, to, pick = -1;
-            u32 k = eidos_ui_keys_pressed();
-
-            if (in->frame - seen > 30u) {
-                /* a new choice: the game's pick, a foe first */
-                sel_vp = cur + 2;
-                for (i = 0; (sel_vp & 1) == 0 && i < rows; i++) {
-                    if (legal[i] && (vp_list[i] & 1) != 0) {
-                        sel_vp = -1;
-                    }
-                }
-            }
-            seen = in->frame;
-            for (i = 0; i < rows; i++) {
-                if (legal[i] && vp_list[i] == sel_vp) {
-                    ci = i;
-                }
-            }
-            if (ci < 0) {
-                ci = first;
-                sel_vp = vp_list[ci];
-            }
-            /* the arrows move among the targets as they stand; A takes the
-             * one lit, as a touch on it, so the game's own cursor is not
-             * used */
-            to = spatial_step(mr, legal, rows, ci, k);
-            eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT | BW_KEY_A);
-            if (to >= 0) {
-                eidos_ui_sound(0x552);     /* BTLV_INPUT_PlayCursorSe */
-                sel_vp = vp_list[to];
-                ci = to;
-            }
-            if (k & BW_KEY_A) {
-                pick = ci;
-            }
-            /* the mouse: of the targets under it, the one whose centre is
-             * nearest; hovering one selects it */
-            {
-                int mx = -1, my = -1, clicked = 0;
-                long best = 0;
-
-                (void)eidos_ui_mouse_pos(&mx, &my);
-                for (i = 0; i < rows; i++) {
-                    int st;
-                    long dx, dy;
-
-                    if (!legal[i]) {
-                        continue;
-                    }
-                    st = hit(c, mr[i].x, mr[i].y, mr[i].w, mr[i].h);
-                    clicked |= (st & EIDOS_UI_CLICK) != 0;
-                    if ((st & EIDOS_UI_HOVER) == 0) {
-                        continue;
-                    }
-                    dx = (long)(mr[i].x + mr[i].w / 2 - mx);
-                    dy = (long)(mr[i].y + mr[i].h / 2 - my);
-                    if (hov < 0 || dx * dx + dy * dy < best) {
-                        hov = i;
-                        best = dx * dx + dy * dy;
-                    }
-                }
-                if (hov >= 0 && !eidos_ui_keys_lit() && hov != ci) {
-                    sel_vp = vp_list[hov];
-                    ci = hov;
-                }
-                if (clicked && hov >= 0) {
-                    pick = hov;
-                }
-            }
-            if (pick >= 0) {
-                int vp = vp_list[pick];
-
-                tap_request(b.rule == 2 ? t_x[vp - 2] : d_x[vp - 2],
-                            b.rule == 2 ? t_y[vp - 2] : d_y[vp - 2], bt_sig(&b, 3), in->frame);
-            }
-            /* one lit at a time, a move that hits several too (taking any
-             * of them takes the move) */
-            if (themed) {
-                /* every Pokemon that can be chosen is marked, the chosen
-                 * one with the theme's own mark */
-                for (i = 0; i < rows; i++) {
-                    int fx = mr[i].x, fy = mr[i].y, fw = mr[i].w, fh = i == ci ? -mr[i].h : mr[i].h;
-
-                    if (legal[i] && !ui_app_window(c, "target-mark", &fx, &fy, &fw, &fh) && i == ci) {
-                        ui_cursor_corners(c, mr[i].x, mr[i].y, mr[i].w, mr[i].h, UI_CYAN);
-                    }
-                }
-            } else
-            ui_cursor_corners(c, mr[ci].x, mr[ci].y, mr[ci].w, mr[ci].h, UI_CYAN);
-        }
-    }
-    /* The game lays the targets out as two rows (foes over the own side);
-     * the list shows one column, so up and down walk the column and the
-     * game's cursor follows them. */
-    if (!corner) {
-        int order[6], en[8] = { 0 };
-        int to;
-
-        for (i = 0; i < rows; i++) {
-            order[i] = vp_list[i] - 2;
-            en[vp_list[i] - 2] = legal[i];
-        }
-        /* the game's cursor starts hidden, on no legal target: the first
-         * arrow lands on the first one of the column */
-        if (cur < 0 || cur > 7 || !en[cur]) {
-            u32 k = eidos_ui_keys_pressed() & (BW_KEY_UP | BW_KEY_DOWN);
-
-            to = -1;
-            for (i = 0; k != 0 && i < rows && to < 0; i++) {
-                if (legal[i]) {
-                    to = order[i];
-                }
-            }
-            eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT);
-        } else {
-            to = column_step(order, rows, en, cur);
-        }
-        if (to >= 0) {
-            set_input_cursor(&b, to);
-            cur = to;
-        }
-    }
-    /* the targets stand on the plates, BACK nearest them */
     back_y = sh.top - 20;
-    y = back_y - 3 - rows * 25;
-    for (i = 0; !corner && i < rows; i++) {
-        int ry = y + i * 25;
-        int st = hit(c, x, ry, cw, 22);
-        int vp = vp_list[i];
-        int tx = b.rule == 2 ? t_x[vp - 2] : d_x[vp - 2];
-        int ty = b.rule == 2 ? t_y[vp - 2] : d_y[vp - 2];
-        u8 *poke = poke_at_view(&b, vp);
-        MonView mvw;
-        const UiImage *icon;
-        int own = (vp & 1) == 0;
-        int sel;
-
-        if (st & EIDOS_UI_HOVER) {
-            hovered = i;
-        }
-        if ((st & EIDOS_UI_CLICK) && legal[i]) {
-            tap_request(tx, ty, bt_sig(&b, 3), in->frame);
-        }
-        mon_view(poke, &mvw);
-        sel = hovered >= 0 ? hovered == i : cur == vp - 2;
-        ui_panel(c, x, ry, cw, 22, UI_CUT_TL | UI_CUT_BR, 5, own ? UI_NAVY : UI_BODY,
-                 sel && legal[i] ? UI_CURSOR : UI_EDGE, 235);
-        icon = ui_mon_icon((u16)mvw.species, (u8)mvw.form, 0);
-        if (icon != NULL) {
-            ui_image(c, x + 4, ry + (22 - icon->h) / 2, icon, 1);
-        }
-        {
-            int tx2 = ui_text(c, x + 30, ry + 2, mvw.name, legal[i] ? UI_WHITE : UI_EDGE2, UI_EDGE,
-                              UI_FONT_LARGE, 1);
-
-            ui_gender(c, tx2 + 2, ry + 2, mvw.gender, UI_FONT_LARGE);
-        }
-        ui_bar(c, x + 30, ry + 17, cw - 40, 3, mvw.hp, mvw.maxhp);
-        if (!legal[i]) {
-            ui_fill(c, x + 3, ry + 3, cw - 6, 16, UI_INK, 120);
-        }
-    }
     back.x = x;
     back.y = back_y;
     back.w = cw;
@@ -3575,17 +3424,195 @@ static void target_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         back.x = tl.msg.x + tl.msg.w - 10 - back.w;
         back.y = tl.msg.w >= 400 ? tl.msg.y + (tl.msg.h - back.h) / 2 : tl.msg.y - back.h - 4;
     }
-    {
-        int st = hit(c, back.x, back.y, back.w, back.h);
 
-        back_hot = (st & EIDOS_UI_HOVER) != 0;
-        if (st & EIDOS_UI_CLICK) {
-            tap_request(215, 167, bt_sig(&b, 3), in->frame);
+    list_w = clampi(cw, 140, 176);
+    list_x = x;
+    list_bot = back_y - 3;
+    if (themed) {
+        int pl = 0, pr = 0, pt = 0, pb = 0;
+        int row_b = eidos_ui_touch_bottom_row();
+        int safe_b;
+
+        eidos_ui_touch_insets(&pl, &pr, &pt, &pb);
+        list_x = tl.n_own > 0 ? tl.own[0].x : x;
+        if (tl.n_own > 0 && tl.own[0].w > list_w) {
+            list_w = tl.own[0].w;
         }
-        if (!themed) {
-            ui_cmd_button(c, back.x, back.y, back.w, back.h, "BACK", UI_GREY, back_hot);
+        list_bot = (tl.n_own > 0 ? tl.own[0].y : tl.msg.y) - 4;
+        if (pl > 0 || pr > 0) {
+            int safe_l = pl + 4, safe_r = c->canvas->w - pr - 4;
+            if (list_x + list_w > safe_r) list_x = safe_r - list_w;
+            if (list_x < safe_l) list_x = safe_l;
+        }
+        safe_b = pb > 0 ? c->canvas->h - pb - 4 : (row_b > 0 ? c->canvas->h - row_b - 4 : c->canvas->h - 21);
+        if (list_bot > safe_b) {
+            list_bot = safe_b;
+        }
+        if (back.x < list_x + list_w && back.x + back.w > list_x &&
+            back.y < list_bot && back.y + back.h > list_bot - rows * 25) {
+            list_bot = back.y - 4;
         }
     }
+    list_y = list_bot - rows * 25;
+    if (list_y < 6) {
+        list_y = 6;
+    }
+
+    {
+        static int sel_vp = -1;
+        static u32 seen;
+        int to = -1;
+        u32 k = eidos_ui_keys_pressed();
+
+        if (in->frame - seen > 30u) {
+            sel_vp = cur + 2;
+            for (i = 0; (sel_vp & 1) == 0 && i < rows; i++) {
+                if (legal[i] && (vp_list[i] & 1) != 0) {
+                    sel_vp = -1;
+                }
+            }
+        }
+        seen = in->frame;
+        for (i = 0; i < rows; i++) {
+            if (legal[i] && vp_list[i] == sel_vp) {
+                ci = i;
+            }
+        }
+        if (ci < 0 && first >= 0) {
+            ci = first;
+            sel_vp = vp_list[ci];
+        }
+
+        eidos_ui_take_keys(BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT | BW_KEY_RIGHT | BW_KEY_A);
+        if (ci >= 0 && rows > 0) {
+            if (k & (BW_KEY_UP | BW_KEY_DOWN)) {
+                int step = (k & BW_KEY_UP) ? -1 : 1;
+                int s;
+                for (s = 1; s < rows; s++) {
+                    int idx = (ci + step * s + rows * 4) % rows;
+                    if (legal[idx]) {
+                        to = idx;
+                        break;
+                    }
+                }
+            } else if (k & (BW_KEY_LEFT | BW_KEY_RIGHT)) {
+                if (corner) {
+                    to = spatial_step(mr, legal, rows, ci, k);
+                }
+                if (to < 0) {
+                    int step = (k & BW_KEY_LEFT) ? -1 : 1;
+                    int s;
+                    for (s = 1; s < rows; s++) {
+                        int idx = (ci + step * s + rows * 4) % rows;
+                        if (legal[idx]) {
+                            to = idx;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (to >= 0 && to != ci) {
+            eidos_ui_sound(0x552);     /* BTLV_INPUT_PlayCursorSe */
+            sel_vp = vp_list[to];
+            ci = to;
+            set_input_cursor(&b, vp_list[ci] - 2);
+        }
+        if ((k & BW_KEY_A) && ci >= 0 && legal[ci]) {
+            pick = ci;
+        }
+
+        (void)eidos_ui_mouse_pos(&mx, &my);
+        back_st = hit(c, back.x, back.y, back.w, back.h);
+        back_hot = (back_st & EIDOS_UI_HOVER) != 0;
+        if (back_st & EIDOS_UI_CLICK) {
+            tap_request(215, 167, bt_sig(&b, 3), in->frame);
+        }
+        if (mx >= 0 && my >= 0) {
+            if (mx >= back.x && mx < back.x + back.w && my >= back.y && my < back.y + back.h) {
+                ptr_in_ui = 1;
+            }
+            if (rows > 0 && mx >= list_x && mx < list_x + list_w &&
+                my >= list_y && my < list_y + rows * 25) {
+                ptr_in_ui = 1;
+            }
+        }
+        for (i = 0; i < rows; i++) {
+            int ry = list_y + i * 25;
+            row_st[i] = hit(c, list_x, ry, list_w, 22);
+            if (row_st[i] & EIDOS_UI_HOVER) {
+                hovered = i;
+                if (!eidos_ui_keys_lit() && legal[i] && ci != i) {
+                    sel_vp = vp_list[i];
+                    ci = i;
+                }
+            }
+            if ((row_st[i] & EIDOS_UI_CLICK) && legal[i]) {
+                sel_vp = vp_list[i];
+                ci = i;
+                pick = i;
+                list_clicked = 1;
+            }
+        }
+
+        /* Also allow tapping 3D sprites directly when not clicking the name list or BACK */
+        if (!list_clicked && !(back_st & EIDOS_UI_CLICK) && !ptr_in_ui) {
+            int hov = -1, clicked = 0;
+            long best = 0;
+            for (i = 0; i < rows; i++) {
+                int st;
+                long dx, dy;
+
+                if (!legal[i] || !has_mr[i]) {
+                    continue;
+                }
+                st = hit(c, mr[i].x, mr[i].y, mr[i].w, mr[i].h);
+                clicked |= (st & EIDOS_UI_CLICK) != 0;
+                if ((st & EIDOS_UI_HOVER) == 0 && (st & EIDOS_UI_CLICK) == 0) {
+                    continue;
+                }
+                dx = (long)(mr[i].x + mr[i].w / 2 - mx);
+                dy = (long)(mr[i].y + mr[i].h / 2 - my);
+                if (hov < 0 || dx * dx + dy * dy < best) {
+                    hov = i;
+                    best = dx * dx + dy * dy;
+                }
+            }
+            if (hov >= 0 && !eidos_ui_keys_lit() && hov != ci) {
+                sel_vp = vp_list[hov];
+                ci = hov;
+            }
+            if (clicked && hov >= 0) {
+                sel_vp = vp_list[hov];
+                ci = hov;
+                pick = hov;
+            }
+        }
+
+        if (pick >= 0) {
+            int vp = vp_list[pick];
+
+            tap_request(b.rule == 2 ? t_x[vp - 2] : d_x[vp - 2],
+                        b.rule == 2 ? t_y[vp - 2] : d_y[vp - 2], bt_sig(&b, 3), in->frame);
+        }
+    }
+
+    /* Draw 3D corner markers on legal targets whose sprites are projected */
+    if (first >= 0) {
+        if (themed) {
+            for (i = 0; i < rows; i++) {
+                int fx = mr[i].x, fy = mr[i].y, fw = mr[i].w, fh = i == ci ? -mr[i].h : mr[i].h;
+
+                if (legal[i] && has_mr[i] &&
+                    !ui_app_window(c, "target-mark", &fx, &fy, &fw, &fh) && i == ci) {
+                    ui_cursor_corners(c, mr[i].x, mr[i].y, mr[i].w, mr[i].h, UI_CYAN);
+                }
+            }
+        } else if (ci >= 0 && has_mr[ci]) {
+            ui_cursor_corners(c, mr[ci].x, mr[ci].y, mr[ci].w, mr[ci].h, UI_CYAN);
+        }
+    }
+
     tap_service(bt_sig(&b, 3), in->frame);
     if (eidos_ui_right_click()) {
         eidos_ui_press(BW_KEY_B, 2);
@@ -3600,9 +3627,38 @@ static void target_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         snprintf(prompt_buf, sizeof(prompt_buf), ui_trf("Use %s on which?"), mname);
     }
     shell_draw(c, &b, &sh, prompt_buf, 1);
-    if (themed) {
-        ui_cmd_button(c, back.x, back.y, back.w, back.h, "BACK", UI_GREY, back_hot);
+
+    /* Always draw the clickable target name list */
+    for (i = 0; i < rows; i++) {
+        int ry = list_y + i * 25;
+        int vp = vp_list[i];
+        u8 *poke = poke_at_view(&b, vp);
+        MonView mvw;
+        const UiImage *icon;
+        int own = (vp & 1) == 0;
+        int sel;
+
+        mon_view(poke, &mvw);
+        sel = hovered >= 0 ? hovered == i : (ci == i);
+        ui_panel(c, list_x, ry, list_w, 22, UI_CUT_TL | UI_CUT_BR, 5, own ? UI_NAVY : UI_BODY,
+                 sel && legal[i] ? UI_CURSOR : UI_EDGE, 240);
+        icon = ui_mon_icon((u16)mvw.species, (u8)mvw.form, 0);
+        if (icon != NULL) {
+            ui_image(c, list_x + 4, ry + (22 - icon->h) / 2, icon, 1);
+        }
+        {
+            int tx2 = ui_text(c, list_x + 30, ry + 2, mvw.name, legal[i] ? UI_WHITE : UI_EDGE2, UI_EDGE,
+                              UI_FONT_LARGE, 1);
+
+            ui_gender(c, tx2 + 2, ry + 2, mvw.gender, UI_FONT_LARGE);
+        }
+        ui_bar(c, list_x + 30, ry + 17, list_w - 40, 3, mvw.hp, mvw.maxhp);
+        if (!legal[i]) {
+            ui_fill(c, list_x + 3, ry + 3, list_w - 6, 16, UI_INK, 120);
+        }
     }
+    ui_cmd_button(c, back.x, back.y, back.w, back.h, "BACK", UI_GREY, back_hot);
+    (void)y;
     draw_hint_strip(c, 0, c->canvas->w, hints, 2, keys);
 }
 

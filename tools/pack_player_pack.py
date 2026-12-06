@@ -28,10 +28,12 @@ Supported input files in `--input` directory:
     hero_title.png         -> slots 18 (NCGR), 19 (NCLR)
     skateboard_icon.png    -> slots 20 (NCGR), 21 (NCLR)  [24x24 or 32x32]
     hero_xtrans.png        -> slots 22 (LZ10 8bpp NCGR), 23 (256-entry NCLR) [128x192]
+    hero_vs.png            -> slots 24 (LZ10 4bpp NCGR), 25 (256-entry NCLR) [128x128]
 
-  Or pre-encoded raw Nitro files for slots 12..23:
+  Or pre-encoded raw Nitro files for slots 12..25:
     hero_battle_back.ncgr/.ncbr/.nclr, hero_battle_front.ncgr/.ncbr/.nclr,
-    hero_title.ncgr/.nclr, skateboard_icon.ncgr/.nclr, hero_xtrans.ncgr/.nclr
+    hero_title.ncgr/.nclr, skateboard_icon.ncgr/.nclr, hero_xtrans.ncgr/.nclr,
+    hero_vs.ncgr/.nclr
 
 Usage:
   python3 tools/pack_player_pack.py pack --input ./player_pack_src --output pokebw_player_sprites.bwpp
@@ -77,6 +79,8 @@ SLOT_NAMES = {
     21: "skateboard_icon.nclr",
     22: "hero_xtrans.ncgr",
     23: "hero_xtrans.nclr",
+    24: "hero_vs.ncgr",
+    25: "hero_vs.nclr",
 }
 
 OW_STEMS = {
@@ -106,65 +110,10 @@ def rgba_to_bgr555(r: int, g: int, b: int) -> int:
     return ((r >> 3) & 31) | (((g >> 3) & 31) << 5) | (((b >> 3) & 31) << 10)
 
 
-def quantize_palette_16(pixels: List[Tuple[int, int, int, int]]) -> Tuple[List[int], List[int]]:
-    """Quantize RGBA pixels into 16 BGR555 colors (index 0 = transparent) + 4bpp indices."""
-    opaque: Dict[int, int] = {}
-    bgr_pixels: List[int] = []
-    for r, g, b, a in pixels:
-        if a < 128:
-            bgr_pixels.append(-1)
-        else:
-            c = rgba_to_bgr555(r, g, b)
-            bgr_pixels.append(c)
-            opaque[c] = opaque.get(c, 0) + 1
-
-    ranked = sorted(opaque.items(), key=lambda kv: (-kv[1], kv[0]))
-    if len(ranked) <= 15:
-        pal_bgr = [0] + [c for c, _ in ranked]
-    else:
-        pal_bgr = [0]
-        step = max(1, len(ranked) // 15)
-        for i in range(0, len(ranked), step):
-            if len(pal_bgr) >= 16:
-                break
-            pal_bgr.append(ranked[i][0])
-        while len(pal_bgr) < 16 and len(ranked) >= len(pal_bgr):
-            pal_bgr.append(ranked[len(pal_bgr) - 1][0])
-
-    while len(pal_bgr) < 16:
-        pal_bgr.append(0)
-
-    pal_rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in pal_bgr]
-    cache: Dict[int, int] = {}
-    indices: List[int] = []
-    for c in bgr_pixels:
-        if c < 0:
-            indices.append(0)
-            continue
-        idx = cache.get(c)
-        if idx is None:
-            r0, g0, b0 = c & 31, (c >> 5) & 31, (c >> 10) & 31
-            best_i = 1
-            best_d = 1 << 30
-            for pi in range(1, 16):
-                pr, pg, pb = pal_rgb[pi]
-                d = (r0 - pr) * (r0 - pr) + (g0 - pg) * (g0 - pg) + (b0 - pb) * (b0 - pb)
-                if d < best_d:
-                    best_d = d
-                    best_i = pi
-                    if d == 0:
-                        break
-            idx = best_i
-            cache[c] = idx
-        indices.append(idx)
-
-    return pal_bgr, indices
-
-
-def quantize_palette_8bpp(
-    pixels: List[Tuple[int, int, int, int]], max_colors: int = 64
+def _rank_bgr555_palette(
+    pixels: List[Tuple[int, int, int, int]], max_colors: int
 ) -> Tuple[List[int], List[int]]:
-    """Quantize RGBA pixels into up to 256 BGR555 colors (index 0 = transparent) + 8bpp indices."""
+    """Frequency-first minimum-distance BGR555 palette (index 0 = transparent)."""
     opaque: Dict[int, int] = {}
     bgr_pixels: List[int] = []
     for r, g, b, a in pixels:
@@ -175,15 +124,14 @@ def quantize_palette_8bpp(
             bgr_pixels.append(c)
             opaque[c] = opaque.get(c, 0) + 1
 
-    limit = max(2, min(256, max_colors)) - 1
+    limit = max(1, max_colors - 1)
     ranked = sorted(opaque.items(), key=lambda kv: (-kv[1], kv[0]))
     if len(ranked) <= limit:
         pal_bgr = [0] + [c for c, _ in ranked]
     else:
-        # Frequency-first with minimum RGB555 separation so dominant hoodie/skin/hat tones are never skipped.
         chosen: List[int] = []
         chosen_set = set()
-        for min_d2 in (16, 8, 4, 1, 0):
+        for min_d2 in (24, 16, 8, 4, 1, 0):
             for c, _ in ranked:
                 if len(chosen) >= limit:
                     break
@@ -201,10 +149,7 @@ def quantize_palette_8bpp(
         pal_bgr = [0] + chosen[:limit]
 
     n_used = len(pal_bgr)
-    while len(pal_bgr) < 256:
-        pal_bgr.append(0)
-
-    pal_rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in pal_bgr[:n_used]]
+    pal_rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in pal_bgr]
     cache: Dict[int, int] = {}
     indices: List[int] = []
     for c in bgr_pixels:
@@ -228,6 +173,24 @@ def quantize_palette_8bpp(
             cache[c] = idx
         indices.append(idx)
 
+    return pal_bgr, indices
+
+
+def quantize_palette_16(pixels: List[Tuple[int, int, int, int]]) -> Tuple[List[int], List[int]]:
+    """Quantize RGBA pixels into 16 BGR555 colors (index 0 = transparent) + 4bpp indices."""
+    pal_bgr, indices = _rank_bgr555_palette(pixels, 16)
+    while len(pal_bgr) < 16:
+        pal_bgr.append(0)
+    return pal_bgr, indices
+
+
+def quantize_palette_8bpp(
+    pixels: List[Tuple[int, int, int, int]], max_colors: int = 64
+) -> Tuple[List[int], List[int]]:
+    """Quantize RGBA pixels into up to 256 BGR555 colors (index 0 = transparent) + 8bpp indices."""
+    pal_bgr, indices = _rank_bgr555_palette(pixels, max(2, min(256, max_colors)))
+    while len(pal_bgr) < 256:
+        pal_bgr.append(0)
     return pal_bgr, indices
 
 
@@ -557,6 +520,17 @@ def encode_xtrans_png(path: pathlib.Path) -> Tuple[bytes, bytes]:
     return ncgr, nclr
 
 
+def encode_vs_png(path: pathlib.Path) -> Tuple[bytes, bytes]:
+    """Encode 128x128 VS cut-in portrait as 4bpp tiled NCGR + 256-entry NCLR (a/1/8/0)."""
+    w, h, px = load_png_rgba(path)
+    if w != 128 or h != 128:
+        raise ValueError(f"{path}: VS portrait must be 128x128 (got {w}x{h})")
+    pal16, idx = quantize_palette_16(px)
+    ncgr = build_ncgr_4bpp(w, h, idx, linear=False)
+    nclr = build_nclr_256(pal16 + [0] * (256 - len(pal16)))
+    return ncgr, nclr
+
+
 def compress_lz10(data: bytes) -> bytes:
     """Compress raw bytes into Nintendo DS LZ10 (`0x10` header + flag blocks)."""
     n = len(data)
@@ -762,6 +736,19 @@ def cmd_pack(inp_dir: pathlib.Path, out_path: pathlib.Path) -> None:
     if 22 in slots:
         slots[22] = ensure_lz10_ncgr(slots[22])
 
+    # 7. Overworld VS Cut-In Mugshot (24=4bpp LZ10 NCGR, 25=256-entry NCLR)
+    vs_png = inp_dir / "hero_vs.png"
+    if vs_png.is_file():
+        ncgr, nclr = encode_vs_png(vs_png)
+        slots[24] = ensure_lz10_ncgr(ncgr)
+        slots[25] = nclr
+    for sid, fn in ((24, "hero_vs.ncgr"), (25, "hero_vs.nclr")):
+        p = inp_dir / fn
+        if p.is_file():
+            slots[sid] = p.read_bytes()
+    if 24 in slots:
+        slots[24] = ensure_lz10_ncgr(slots[24])
+
     if not slots:
         raise RuntimeError(f"No recognized player pack assets found in {inp_dir}")
 
@@ -810,10 +797,13 @@ def selftest() -> None:
         xt_px = [(40, 120, 80, 255) if (y >= 48) else (0, 0, 0, 0) for y in range(192) for _x in range(128)]
         write_png_rgba(d / "hero_xtrans.png", 128, 192, xt_px)
 
+        vs_px = [(200, 40, 40, 255) if (16 <= y < 112) else (0, 0, 0, 0) for y in range(128) for _x in range(128)]
+        write_png_rgba(d / "hero_vs.png", 128, 128, vs_px)
+
         out = d / "test.bwpp"
         cmd_pack(d, out)
         parsed = cmd_inspect(out)
-        assert sorted(parsed.keys()) == [0, 2, 10, 12, 13, 14, 20, 21, 22, 23]
+        assert sorted(parsed.keys()) == [0, 2, 10, 12, 13, 14, 20, 21, 22, 23, 24, 25]
         assert parsed[0][:4] == b"BTX0" and len(parsed[0]) == 20 + 0x90 + 16384 + 32
         assert parsed[12][0] == 0x10 and parsed[13][0] == 0x10
         dec12 = decompress_lz10(parsed[12])
@@ -829,6 +819,10 @@ def selftest() -> None:
         assert dec22[:4] == b"RGCN" and len(dec22) == 0x30 + 0x6000
         assert struct.unpack_from("<I", dec22, 0x1C)[0] == 4
         assert parsed[23][:4] == b"RLCN" and len(parsed[23]) == 552
+        dec24 = decompress_lz10(parsed[24])
+        assert dec24[:4] == b"RGCN" and len(dec24) == 0x30 + 0x2000
+        assert struct.unpack_from("<I", dec24, 0x1C)[0] == 3
+        assert parsed[25][:4] == b"RLCN" and len(parsed[25]) == 552
     print("pack_player_pack.py: self-test OK")
 
 

@@ -52,6 +52,8 @@
 extern void *bw_dsref__GameSystemGlobal WEAK;
 extern void *ov021_FIELDMAP_GetEffect(void *fieldMap) WEAK;
 extern void *ov021_FIELD_EFFECT_GetResource(void *effectSys, int id) WEAK;
+extern int   pokebw_area_map_job_busy(void) WEAK;
+extern void  pokebw_area_map_job_wait(void) WEAK;
 
 void __real_G3D_SYSTEM_DrawObject(void *obj, void *status);
 
@@ -280,6 +282,11 @@ static int battle_on(void)
 int bw_battle_view_active(void)
 {
     return battle_on() && real_map();
+}
+
+int bw_battle_view_job_busy(void)
+{
+    return (g_job != NULL || g_warm != NULL || battle_on()) ? 1 : 0;
 }
 
 /* For scripted captures (EIDOS_UI_SCRIPT `wait battle_map`): 1 once this battle's map is built, placed and taken over
@@ -1415,7 +1422,8 @@ static void warm_field(uintptr_t gd, unsigned zone)
         warm_wait();
     }
     if (off || zone == g_warm_zone || g_warm != NULL || g_job != NULL || !real_map() || !gptr_ok(gd)
-        || !bw_thread_beside()) {
+        || !bw_thread_beside()
+        || (pokebw_area_map_job_busy != NULL && pokebw_area_map_job_busy())) {
         return;
     }
     g_warm_zone = zone;
@@ -1710,7 +1718,8 @@ static void ahead_field(uintptr_t gs, uintptr_t gd, uintptr_t fm)
         g_enc_setup = setup;
         g_enc_used = 0;
     }
-    if (off || setup == seen || seq >= TASK_CALLS_BATTLE || g_job != NULL || !real_map() || !bw_thread_beside()) {
+    if (off || setup == seen || seq >= TASK_CALLS_BATTLE || g_job != NULL || !real_map() || !bw_thread_beside()
+        || (pokebw_area_map_job_busy != NULL && pokebw_area_map_job_busy())) {
         return;
     }
     if (g_warm != NULL) {
@@ -1806,6 +1815,9 @@ static void battle_begin(uintptr_t eff)
         job_drop();
     }
     warm_wait();                        /* (the area's build ahead, if it still runs: one map at a time) */
+    if (pokebw_area_map_job_wait != NULL) {
+        pokebw_area_map_job_wait();
+    }
     bmap_live_set(ok ? j->zone : 0xFFFFFFFFu, list, n);
     mount_note(list, n);
     /* a scene from an earlier battle must not show under this one's start */

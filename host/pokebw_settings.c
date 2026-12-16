@@ -72,6 +72,10 @@ static char g_dex_status[160] = "";
 static unsigned g_map_req_mode = 0u;
 static unsigned long long g_map_req_ms = 0;
 static PokebwMapSnapshot g_map_snap;
+static pthread_mutex_t g_map_tex_mu = PTHREAD_MUTEX_INITIALIZER;
+static PokebwMapTexMeta g_map_tex_meta;
+static uint8_t *g_map_tex_rgba = NULL;
+static uint32_t g_map_tex_gen = 0u;
 
 static void apply_control_defaults(PokebwSettings *s)
 {
@@ -84,6 +88,7 @@ static void apply_control_defaults(PokebwSettings *s)
     s->pip_screen    = 0;
     s->pip_scale     = 100;
     s->ui_theme      = 0;
+    s->map_visual_style = 0;
 }
 
 static void apply_all_defaults(PokebwSettings *s)
@@ -146,6 +151,7 @@ static void parse_ini_line(const char *section, const char *key, const char *val
         else if (strcmp(key, "pip_screen") == 0) g_settings.pip_screen = clamp_int(atoi(val), 0, 2);
         else if (strcmp(key, "pip_scale") == 0) g_settings.pip_scale = clamp_int(atoi(val), 60, 180);
         else if (strcmp(key, "ui_theme") == 0) g_settings.ui_theme = clamp_int(atoi(val), 0, 1);
+        else if (strcmp(key, "map_visual_style") == 0) g_settings.map_visual_style = clamp_int(atoi(val), 0, 1);
     } else if (strcmp(section, "Gameplay") == 0) {
         if (strcmp(key, "trade_evo_fix") == 0) g_settings.trade_evo_fix = parse_bool(val);
         else if (strcmp(key, "modern_exp_share") == 0) g_settings.modern_exp_share = parse_bool(val);
@@ -344,6 +350,7 @@ int host_settings_get_by_id(int id)
         return 4;
     }
     case POKEBW_SET_OW_SPRITE_PACK_GEN:   return (int)g_ow_pack_gen;
+    case POKEBW_SET_MAP_VISUAL_STYLE:     return clamp_int(s->map_visual_style, 0, 1);
     default:                              return 0;
     }
 }
@@ -389,7 +396,8 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             "pip_collapsed = %d\n"
             "pip_screen = %d\n"
             "pip_scale = %d\n"
-            "ui_theme = %d\n\n"
+            "ui_theme = %d\n"
+            "map_visual_style = %d\n\n"
             "[Gameplay]\n"
             "trade_evo_fix = %d\n"
             "modern_exp_share = %d\n"
@@ -427,6 +435,7 @@ static int write_ini_file(const char *path, const PokebwSettings *s)
             clamp_int(s->pip_screen, 0, 2),
             clamp_int(s->pip_scale, 60, 180),
             clamp_int(s->ui_theme, 0, 1),
+            clamp_int(s->map_visual_style, 0, 1),
             s->trade_evo_fix ? 1 : 0,
             s->modern_exp_share ? 1 : 0,
             s->hm_freedom ? 1 : 0,
@@ -1252,6 +1261,51 @@ void host_map_update(const PokebwMapSnapshot *snap)
 const PokebwMapSnapshot *host_map_get(void)
 {
     return &g_map_snap;
+}
+
+void host_map_tex_update(const PokebwMapTexMeta *meta, const uint8_t *rgba, uint32_t rgba_size)
+{
+    if (meta == NULL || rgba == NULL || rgba_size != POKEBW_MAP_TEX_BYTES) {
+        return;
+    }
+    pthread_mutex_lock(&g_map_tex_mu);
+    if (g_map_tex_rgba == NULL) {
+        g_map_tex_rgba = (uint8_t *)malloc((size_t)POKEBW_MAP_TEX_BYTES);
+    }
+    if (g_map_tex_rgba != NULL) {
+        memcpy(g_map_tex_rgba, rgba, (size_t)POKEBW_MAP_TEX_BYTES);
+        g_map_tex_meta = *meta;
+        g_map_tex_gen++;
+    }
+    pthread_mutex_unlock(&g_map_tex_mu);
+}
+
+uint32_t host_map_tex_gen(void)
+{
+    uint32_t gen;
+    pthread_mutex_lock(&g_map_tex_mu);
+    gen = g_map_tex_gen;
+    pthread_mutex_unlock(&g_map_tex_mu);
+    return gen;
+}
+
+int host_map_tex_copy(PokebwMapTexMeta *out_meta, uint8_t *out_rgba, uint32_t out_cap, uint32_t *out_gen)
+{
+    int ok = 0;
+    if (out_meta == NULL || out_rgba == NULL || out_cap < POKEBW_MAP_TEX_BYTES) {
+        return 0;
+    }
+    pthread_mutex_lock(&g_map_tex_mu);
+    if (g_map_tex_rgba != NULL && g_map_tex_meta.valid != 0u) {
+        *out_meta = g_map_tex_meta;
+        memcpy(out_rgba, g_map_tex_rgba, (size_t)POKEBW_MAP_TEX_BYTES);
+        ok = 1;
+    }
+    if (out_gen != NULL) {
+        *out_gen = g_map_tex_gen;
+    }
+    pthread_mutex_unlock(&g_map_tex_mu);
+    return ok;
 }
 
 static int cmp_pack_name(const void *a, const void *b)

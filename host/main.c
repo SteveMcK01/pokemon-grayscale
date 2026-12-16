@@ -477,6 +477,16 @@ void w2c_eidos_map_push(struct w2c_eidos *e, u32 data, u32 size)
     host_map_update((const PokebwMapSnapshot *)host_ptr(data, size));
 }
 
+void w2c_eidos_map_tex_push(struct w2c_eidos *e, u32 meta, u32 meta_size, u32 rgba, u32 rgba_size)
+{
+    (void)e;
+    if (meta_size != (u32)sizeof(PokebwMapTexMeta) || rgba_size != (u32)POKEBW_MAP_TEX_BYTES) {
+        return;
+    }
+    host_map_tex_update((const PokebwMapTexMeta *)host_ptr(meta, meta_size),
+                        (const uint8_t *)host_ptr(rgba, rgba_size), rgba_size);
+}
+
 /* A trap: the native frames, as the executable's own addresses, for
  * addr2line (the translated functions carry the module's names). */
 void host_trap(wasm_rt_trap_t code)

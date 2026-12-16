@@ -48,6 +48,7 @@ enum {
     POKEBW_SET_SKATEBOARD_MODE    = 56, /* 0=Bicycle, 1=Skateboard */
     POKEBW_SET_OW_SPRITE_PACK     = 57, /* 0=HGSS/DS (Default), 1=Mystery Dungeon (PMD), 2=Gen 8 Box (PokeSprite), 3=Gen 5 ROM Icons, 4+=User .bwsp Pack */
     POKEBW_SET_OW_SPRITE_PACK_GEN = 58, /* Monotonic generation counter bumped on pack change/re-import/rescan */
+    POKEBW_SET_MAP_VISUAL_STYLE   = 59, /* 0=In-Game 3D Map, 1=Classic Tactical */
 };
 
 /* Mirror of engine/platform/settings.h EIDOS_OPT_* IDs exposed to ImGui. */

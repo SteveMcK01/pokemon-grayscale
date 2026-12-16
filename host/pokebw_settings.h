@@ -28,6 +28,7 @@ typedef struct {
     int pip_screen;    /* 0=Route Tracker, 1=Mini-Map, 2=Day Care */
     int pip_scale;     /* 60..180 (%) */
     int ui_theme;      /* 0=Gen 1 Pokedex (default), 1=Classic Slate */
+    int map_visual_style; /* 0=In-Game 3D Map (default), 1=Classic Tactical */
 
     /* Gameplay */
     int trade_evo_fix;
@@ -167,6 +168,9 @@ void host_map_request_submit(int force_full, unsigned long long now_ms);
 unsigned host_map_request_poll(unsigned long long now_ms);
 void host_map_update(const PokebwMapSnapshot *snap);
 const PokebwMapSnapshot *host_map_get(void);
+void     host_map_tex_update(const PokebwMapTexMeta *meta, const uint8_t *rgba, uint32_t rgba_size);
+uint32_t host_map_tex_gen(void);
+int      host_map_tex_copy(PokebwMapTexMeta *out_meta, uint8_t *out_rgba, uint32_t out_cap, uint32_t *out_gen);
 
 #ifdef __cplusplus
 }

@@ -12,15 +12,21 @@
  * Linked into eidos_boot only (CMakeLists.txt).
  */
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "bmap.h"
+#include "dsmem.h"
+#include "plat_thread.h"
 #include "pokebw_area_map.h"
 #include "pokebw_follower.h"
 #include "pokebw_gear.h"
 #include "pokebw_map_state.h"
+#include "pokebw_settings_ids.h"
 #include "pokebw_wild.h"
 
 #if defined(__wasm__)
@@ -35,6 +41,8 @@
 
 typedef char pokebw_map_snap_size_check[
     sizeof(PokebwMapSnapshot) == 9996u ? 1 : -1];
+typedef char pokebw_map_tex_meta_size_check[
+    sizeof(PokebwMapTexMeta) == 20u ? 1 : -1];
 
 #if defined(__wasm__)
 
@@ -162,12 +170,22 @@ typedef char pokebw_map_eds_check[
 extern void    *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_MAP_WEAK;
 extern void    *GAME_DATA_GetEventData(const void *gd) POKEBW_MAP_WEAK;
 extern void    *GAME_DATA_GetEventWork(const void *gd) POKEBW_MAP_WEAK;
+extern void    *GAME_DATA_GetFieldWork(const void *gd) POKEBW_MAP_WEAK;
+extern uint8_t  GAME_DATA_GetSeason(const void *gd) POKEBW_MAP_WEAK;
 extern uint32_t ZONEDATA_CheckEventFlag(void *evWork, int32_t flagId) POKEBW_MAP_WEAK;
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_MAP_WEAK;
 extern uint32_t ZONEDATA_IsRailMap(uint32_t id) POKEBW_MAP_WEAK;
 extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) POKEBW_MAP_WEAK;
 extern void    *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_MAP_WEAK;
 extern void     GFL_HEAP_Free(void *ptr) POKEBW_MAP_WEAK;
+
+struct PokebwMapRtcTime {
+    uint32_t hour;
+    uint32_t minute;
+    uint32_t second;
+};
+extern void     GF_STANDARD_GetCachedTime(struct PokebwMapRtcTime *time) POKEBW_MAP_WEAK;
+extern int      bw_battle_view_job_busy(void) POKEBW_MAP_WEAK;
 
 /* ov010 symbols */
 extern uint16_t ov010_HIDDEN_ITEM_GetFlag(uint16_t scriptId) POKEBW_MAP_WEAK;
@@ -180,6 +198,8 @@ extern int      ov010_SCRIPT_SYS_IsZoneScriptId(uint16_t scriptId) POKEBW_MAP_WE
 extern int      ov010_FLDMMDL_SysSearchUseMmdl(const void *sys, void **out, uint32_t *iter) POKEBW_MAP_WEAK;
 extern void    *ov010_FLDMMDL_SysSearchPlayer(void *sys) POKEBW_MAP_WEAK;
 extern uint16_t ov010_FLDMMDL_GetObjId(void *mmdl) POKEBW_MAP_WEAK;
+extern uint16_t ov010_FLDMMDL_GetObjCode(void *mmdl) POKEBW_MAP_WEAK;
+extern int      ov010_FLDMMDL_IsMovedPosObjCode(uint16_t objCode) POKEBW_MAP_WEAK;
 extern uint32_t ov010_FLDMMDL_GetEventId(void *mmdl) POKEBW_MAP_WEAK;
 extern uint16_t ov010_FLDMMDL_GetDirDisp(void *mmdl) POKEBW_MAP_WEAK;
 extern int      ov010_FLDMMDL_GetParam(void *mmdl, int no) POKEBW_MAP_WEAK;
@@ -256,6 +276,397 @@ static uint32_t rd32_le(const uint8_t *p)
     uint32_t v;
     memcpy(&v, p, sizeof(v));
     return v;
+}
+
+static int map_gptr_ok(uintptr_t a)
+{
+    return a != 0u && bw_ds_game_ptr((const void *)a) && (a & 3u) == 0u;
+}
+
+static uint16_t ptr_rd16(uintptr_t base, uint32_t off)
+{
+    return rd16_le((const uint8_t *)(base + off));
+}
+
+static uint32_t ptr_rd32(uintptr_t base, uint32_t off)
+{
+    return rd32_le((const uint8_t *)(base + off));
+}
+
+typedef struct {
+    uint16_t zone_id;
+    int16_t  origin_x;
+    int16_t  origin_z;
+    int16_t  center_gx;
+    int16_t  center_gz;
+    int      season;
+    int      hour;
+    int      minute;
+    float    px;
+    float    py;
+    float    pz;
+    int      has_fmat;
+    BmapFieldMatrix fmat;
+    BwThread *thread;
+    volatile int done;
+    int      ok;
+    int      is_outdoor;
+    PokebwMapTexMeta meta;
+    uint8_t *rgba;
+} MapTexJob;
+
+static MapTexJob *g_tex_job = NULL;
+static int        g_baked_valid = 0;
+static uint16_t   g_baked_zone = 0xFFFFu;
+static int        g_baked_season = -1;
+static int16_t    g_baked_cx = 0;
+static int16_t    g_baked_cz = 0;
+static float      g_baked_py = 0.0f;
+static int        g_baked_is_outdoor = 1;
+
+static int wrap_tex_coord(float u, int dim, unsigned char rep, unsigned char flip)
+{
+    int iu;
+    if (dim <= 1) {
+        return 0;
+    }
+    if (!rep) {
+        if (u < 0.0f) u = 0.0f;
+        if (u >= 1.0f) u = 0.999999f;
+        iu = (int)(u * (float)dim);
+    } else if (flip) {
+        int ip = (int)floorf(u);
+        float frac = u - (float)ip;
+        if (ip & 1) {
+            frac = 1.0f - frac;
+        }
+        iu = (int)(frac * (float)dim);
+    } else {
+        float frac = u - floorf(u);
+        iu = (int)(frac * (float)dim);
+    }
+    if (iu < 0) iu = 0;
+    if (iu >= dim) iu = dim - 1;
+    return iu;
+}
+
+static void map_tex_worker(void *arg)
+{
+    MapTexJob *job = (MapTexJob *)arg;
+    BmapScene sc;
+    int is_outdoor = 1;
+    float *zbuf = NULL;
+    uint8_t *rgba = NULL;
+    const int dim = (int)POKEBW_MAP_TEX_DIM;
+    const float x0 = (float)job->origin_x * 16.0f;
+    const float z0 = (float)job->origin_z * 16.0f;
+    const float scale = 0.5f; /* 512 px / (64 tiles * 16 map units) */
+    size_t npx = (size_t)dim * (size_t)dim;
+
+    memset(&sc, 0, sizeof(sc));
+    if (bmap_build_minimap(&sc, (unsigned)job->zone_id, job->px, job->pz,
+                           job->season, job->hour, job->minute, 576.0f,
+                           job->has_fmat ? &job->fmat : NULL, &is_outdoor) != 0) {
+        bmap_free(&sc);
+        job->ok = 0;
+        job->done = 1;
+        return;
+    }
+
+    rgba = (uint8_t *)calloc(npx, 4u);
+    zbuf = (float *)malloc(npx * sizeof(float));
+    if (rgba == NULL || zbuf == NULL) {
+        free(rgba);
+        free(zbuf);
+        bmap_free(&sc);
+        job->ok = 0;
+        job->done = 1;
+        return;
+    }
+    for (size_t pi = 0u; pi < npx; pi++) {
+        zbuf[pi] = -1.0e30f;
+        /* Dark backdrop base so void edges blend cleanly with HUD frame */
+        rgba[pi * 4u + 0u] = 14u;
+        rgba[pi * 4u + 1u] = 20u;
+        rgba[pi * 4u + 2u] = 18u;
+        rgba[pi * 4u + 3u] = 255u;
+    }
+
+    float y_ceil = is_outdoor ? (job->py + 384.0f) : (job->py + 76.0f);
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (unsigned di = 0u; di < sc.nd; di++) {
+            const BmapDraw *dr = &sc.d[di];
+            if ((dr->translucent != 0u) != (pass == 1)) {
+                continue;
+            }
+            if (dr->count < 3u || dr->first + dr->count > sc.nv) {
+                continue;
+            }
+            const BmapTexture *tex = (dr->tex >= 0 && (unsigned)dr->tex < sc.nt)
+                                         ? &sc.t[dr->tex]
+                                         : NULL;
+            if (tex != NULL && (tex->rgba == NULL || tex->w <= 0 || tex->h <= 0)) {
+                tex = NULL;
+            }
+            unsigned mat_alpha = dr->alpha;
+            if (mat_alpha > 31u) mat_alpha = 31u;
+            if (mat_alpha == 0u) {
+                continue;
+            }
+
+            for (unsigned vi = 0u; vi + 2u < dr->count; vi += 3u) {
+                const BmapVertex *bv[3] = {
+                    &sc.v[dr->first + vi + 0u],
+                    &sc.v[dr->first + vi + 1u],
+                    &sc.v[dr->first + vi + 2u]
+                };
+                float sx[3], sy[3], wy[3], u[3], v[3];
+                float rcol[3], gcol[3], bcol[3];
+                float min_wy = 1.0e30f;
+
+                for (int k = 0; k < 3; k++) {
+                    float wx = bv[k]->x;
+                    float yv = bv[k]->y;
+                    float wz = bv[k]->z;
+                    if (dr->billboard != 0u) {
+                        /* Tilt vertical tree/grass billboards slightly northward so canopies are visible */
+                        float dx = wx - dr->pivot[0];
+                        float dy = yv - dr->pivot[1];
+                        float dz = wz - dr->pivot[2];
+                        wx = dr->pivot[0] + dx;
+                        wz = dr->pivot[2] - dy * 0.65f + dz;
+                        yv = dr->pivot[1] + dy * 0.85f;
+                    }
+                    if (yv < min_wy) {
+                        min_wy = yv;
+                    }
+                    sx[k] = (wx - x0) * scale;
+                    sy[k] = (wz - z0) * scale;
+                    wy[k] = yv;
+                    u[k] = bv[k]->u;
+                    v[k] = bv[k]->v;
+                    rcol[k] = (float)(92u + ((unsigned)bv[k]->r * 163u) / 255u) / 255.0f;
+                    gcol[k] = (float)(92u + ((unsigned)bv[k]->g * 163u) / 255u) / 255.0f;
+                    bcol[k] = (float)(92u + ((unsigned)bv[k]->b * 163u) / 255u) / 255.0f;
+                }
+                if (min_wy > y_ceil) {
+                    continue;
+                }
+
+                float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+                if (fabsf(area) < 1.0e-4f) {
+                    continue;
+                }
+                if (area < 0.0f) {
+                    float tf;
+                    tf = sx[1]; sx[1] = sx[2]; sx[2] = tf;
+                    tf = sy[1]; sy[1] = sy[2]; sy[2] = tf;
+                    tf = wy[1]; wy[1] = wy[2]; wy[2] = tf;
+                    tf = u[1];  u[1]  = u[2];  u[2]  = tf;
+                    tf = v[1];  v[1]  = v[2];  v[2]  = tf;
+                    tf = rcol[1]; rcol[1] = rcol[2]; rcol[2] = tf;
+                    tf = gcol[1]; gcol[1] = gcol[2]; gcol[2] = tf;
+                    tf = bcol[1]; bcol[1] = bcol[2]; bcol[2] = tf;
+                    area = -area;
+                }
+
+                float fmin_x = fminf(sx[0], fminf(sx[1], sx[2]));
+                float fmax_x = fmaxf(sx[0], fmaxf(sx[1], sx[2]));
+                float fmin_y = fminf(sy[0], fminf(sy[1], sy[2]));
+                float fmax_y = fmaxf(sy[0], fmaxf(sy[1], sy[2]));
+                if (fmax_x < 0.0f || fmin_x >= (float)dim || fmax_y < 0.0f || fmin_y >= (float)dim) {
+                    continue;
+                }
+
+                int min_px = (int)floorf(fmin_x);
+                int max_px = (int)floorf(fmax_x);
+                int min_py = (int)floorf(fmin_y);
+                int max_py = (int)floorf(fmax_y);
+                if (min_px < 0) min_px = 0;
+                if (max_px >= dim) max_px = dim - 1;
+                if (min_py < 0) min_py = 0;
+                if (max_py >= dim) max_py = dim - 1;
+
+                float inv_area = 1.0f / area;
+
+                for (int py = min_py; py <= max_py; py++) {
+                    float pyf = (float)py + 0.5f;
+                    for (int px = min_px; px <= max_px; px++) {
+                        float pxf = (float)px + 0.5f;
+                        float w0 = ((sx[1] - pxf) * (sy[2] - pyf) - (sx[2] - pxf) * (sy[1] - pyf)) * inv_area;
+                        if (w0 < -1.0e-4f) continue;
+                        float w1 = ((sx[2] - pxf) * (sy[0] - pyf) - (sx[0] - pxf) * (sy[2] - pyf)) * inv_area;
+                        if (w1 < -1.0e-4f) continue;
+                        float w2 = ((sx[0] - pxf) * (sy[1] - pyf) - (sx[1] - pxf) * (sy[0] - pyf)) * inv_area;
+                        if (w2 < -1.0e-4f) continue;
+
+                        float ydepth = w0 * wy[0] + w1 * wy[1] + w2 * wy[2];
+                        size_t idx = (size_t)py * (size_t)dim + (size_t)px;
+                        if (pass == 0) {
+                            if (ydepth <= zbuf[idx]) {
+                                continue;
+                            }
+                        } else {
+                            if (ydepth < zbuf[idx] - 0.5f) {
+                                continue;
+                            }
+                        }
+
+                        unsigned tr = 255u, tg = 255u, tb = 255u, ta = 255u;
+                        if (tex != NULL) {
+                            float tu = w0 * u[0] + w1 * u[1] + w2 * u[2];
+                            float tv = w0 * v[0] + w1 * v[1] + w2 * v[2];
+                            int tx = wrap_tex_coord(tu, tex->w, tex->repeat_s, tex->flip_s);
+                            int ty = wrap_tex_coord(tv, tex->h, tex->repeat_t, tex->flip_t);
+                            const uint8_t *sp = &tex->rgba[((size_t)ty * (size_t)tex->w + (size_t)tx) * 4u];
+                            tr = sp[0];
+                            tg = sp[1];
+                            tb = sp[2];
+                            ta = sp[3];
+                        }
+
+                        if (pass == 0 && ta < 128u) {
+                            continue;
+                        }
+
+                        float fr = w0 * rcol[0] + w1 * rcol[1] + w2 * rcol[2];
+                        float fg = w0 * gcol[0] + w1 * gcol[1] + w2 * gcol[2];
+                        float fb = w0 * bcol[0] + w1 * bcol[1] + w2 * bcol[2];
+                        unsigned sr = (unsigned)((float)tr * fr);
+                        unsigned sg = (unsigned)((float)tg * fg);
+                        unsigned sb = (unsigned)((float)tb * fb);
+                        if (sr > 255u) sr = 255u;
+                        if (sg > 255u) sg = 255u;
+                        if (sb > 255u) sb = 255u;
+
+                        if (pass == 0) {
+                            rgba[idx * 4u + 0u] = (uint8_t)sr;
+                            rgba[idx * 4u + 1u] = (uint8_t)sg;
+                            rgba[idx * 4u + 2u] = (uint8_t)sb;
+                            rgba[idx * 4u + 3u] = 255u;
+                            zbuf[idx] = ydepth;
+                        } else {
+                            unsigned ea = (ta * mat_alpha) / 31u;
+                            if (ea <= 4u) {
+                                continue;
+                            }
+                            if (ea >= 251u) {
+                                rgba[idx * 4u + 0u] = (uint8_t)sr;
+                                rgba[idx * 4u + 1u] = (uint8_t)sg;
+                                rgba[idx * 4u + 2u] = (uint8_t)sb;
+                                rgba[idx * 4u + 3u] = 255u;
+                            } else {
+                                unsigned inv = 255u - ea;
+                                rgba[idx * 4u + 0u] = (uint8_t)((rgba[idx * 4u + 0u] * inv + sr * ea) / 255u);
+                                rgba[idx * 4u + 1u] = (uint8_t)((rgba[idx * 4u + 1u] * inv + sg * ea) / 255u);
+                                rgba[idx * 4u + 2u] = (uint8_t)((rgba[idx * 4u + 2u] * inv + sb * ea) / 255u);
+                                rgba[idx * 4u + 3u] = 255u;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    free(zbuf);
+    bmap_free(&sc);
+
+    memset(&job->meta, 0, sizeof(job->meta));
+    job->meta.valid = 1u;
+    job->meta.zone_id = job->zone_id;
+    job->meta.width = (uint16_t)dim;
+    job->meta.height = (uint16_t)dim;
+    job->meta.grid_w = POKEBW_MAP_MAX_W;
+    job->meta.grid_h = POKEBW_MAP_MAX_H;
+    job->meta.origin_x = job->origin_x;
+    job->meta.origin_z = job->origin_z;
+    job->meta.is_outdoor = (uint8_t)(is_outdoor ? 1 : 0);
+    job->meta.season = (uint8_t)(job->season & 3);
+    job->is_outdoor = is_outdoor;
+    job->rgba = rgba;
+    job->ok = 1;
+    job->done = 1;
+}
+
+static void harvest_tex_job(void)
+{
+    MapTexJob *job = g_tex_job;
+    if (job == NULL) {
+        return;
+    }
+    bw_thread_join(job->thread);
+    g_tex_job = NULL;
+    g_baked_valid = 1;
+    g_baked_zone = job->zone_id;
+    g_baked_season = job->season;
+    g_baked_cx = job->center_gx;
+    g_baked_cz = job->center_gz;
+    g_baked_py = job->py;
+    if (job->ok && job->rgba != NULL) {
+        g_baked_is_outdoor = job->is_outdoor;
+        bw_host_map_tex_push(&job->meta, (unsigned)sizeof(job->meta),
+                             job->rgba, (unsigned)POKEBW_MAP_TEX_BYTES);
+    }
+    free(job->rgba);
+    free(job);
+}
+
+int pokebw_area_map_job_busy(void)
+{
+    return (g_tex_job != NULL) ? 1 : 0;
+}
+
+void pokebw_area_map_job_wait(void)
+{
+    if (g_tex_job != NULL) {
+        harvest_tex_job();
+    }
+}
+
+static void snapshot_field_matrix(void *gd, void *mapper, uint16_t zone_id,
+                                  int *out_has, BmapFieldMatrix *out_fmat)
+{
+    uintptr_t mp = (uintptr_t)mapper;
+    uintptr_t mx, grid, slots;
+    unsigned w, h, n, i, k, ns;
+
+    *out_has = 0;
+    if (!map_gptr_ok(mp) || GAME_DATA_GetFieldWork == NULL || !map_gptr_ok((uintptr_t)gd)) {
+        return;
+    }
+    w = ptr_rd16(mp, 0x14u);
+    h = ptr_rd16(mp, 0x16u);
+    n = ptr_rd32(mp, 0x18u);
+    grid = (uintptr_t)ptr_rd32(mp, 0x1Cu);
+    if (w == 0u || h == 0u || n != w * h || n > 900u || !map_gptr_ok(grid)) {
+        return;
+    }
+    mx = (uintptr_t)GAME_DATA_GetFieldWork((const void *)gd);
+    memset(out_fmat, 0, sizeof(*out_fmat));
+    out_fmat->zone = (unsigned)zone_id;
+    out_fmat->matrix = 0xFFFFFFFFu;
+    if (map_gptr_ok(mx) && ptr_rd16(mx, 0x08u) == w &&
+        ptr_rd16(mx, 0x0Au) == h && ptr_rd32(mx, 0x04u) <= 0xFFFFu) {
+        out_fmat->matrix = ptr_rd32(mx, 0x04u);
+    }
+    out_fmat->w = w;
+    out_fmat->h = h;
+    for (i = 0u; i < n; i++) {
+        out_fmat->grid[i] = ptr_rd32(grid, 4u * i);
+    }
+    slots = (uintptr_t)ptr_rd32(mp, 0x24u);
+    ns = ptr_rd16(mp, 0x2Eu);
+    for (k = 0u; map_gptr_ok(slots) && k < ns && k < 64u; k++) {
+        uintptr_t sl = slots + 0x28u * k;
+        uintptr_t map = (uintptr_t)ptr_rd32(sl, 0x00u);
+        unsigned cell = ptr_rd32(sl, 0x18u);
+        if (cell < n && map_gptr_ok(map) && ptr_rd32(map, 0xD0u) != 0u) {
+            out_fmat->grid[cell] = ptr_rd32(map, 0x14u);
+        }
+    }
+    *out_has = 1;
 }
 
 static int fx_to_grid(int32_t v)
@@ -730,10 +1141,11 @@ static void collect_live_entities(void *fieldMap, void *evWork, int16_t p_gx, in
             while (ov010_FLDMMDL_SysSearchUseMmdl(sys, &mmdl, &iter) == 1 &&
                    g_map_snap.entity_count < POKEBW_MAP_MAX_ENTITIES) {
                 struct PokebwMapVecFx32 mpos;
-                uint16_t obj_id, dir;
+                uint16_t obj_id, obj_code, dir;
                 uint32_t ev_id;
                 int16_t gx, gz;
                 int dx, dz, is_trainer = 0, defeated = 0;
+                int is_cut_tree = 0, is_boulder = 0, high_pri = 0;
                 uint8_t sight = 0u;
 
                 if (mmdl == NULL || mmdl == player_mmdl) {
@@ -762,28 +1174,38 @@ static void collect_live_entities(void *fieldMap, void *evWork, int16_t p_gx, in
                     continue;
                 }
 
-                if (ov021_EVENT_TRAINER_EYE_GetSightType != NULL) {
-                    int st = ov021_EVENT_TRAINER_EYE_GetSightType(mmdl);
-                    if ((uint16_t)(st + 0xFFFF) <= 1) {
+                obj_code = (ov010_FLDMMDL_GetObjCode != NULL) ? ov010_FLDMMDL_GetObjCode(mmdl) : 0u;
+                is_cut_tree = (obj_code == 0x006Cu);
+                is_boulder = (ov010_FLDMMDL_IsMovedPosObjCode != NULL &&
+                              ov010_FLDMMDL_IsMovedPosObjCode(obj_code) != 0) ||
+                             (obj_code == 0x006Du) ||
+                             (obj_code >= 0x2003u && obj_code <= 0x2005u);
+
+                if (!is_cut_tree && !is_boulder) {
+                    if (ov021_EVENT_TRAINER_EYE_GetSightType != NULL) {
+                        int st = ov021_EVENT_TRAINER_EYE_GetSightType(mmdl);
+                        if ((uint16_t)(st + 0xFFFF) <= 1) {
+                            is_trainer = 1;
+                        }
+                    } else if (ev_id >= 3000u && ev_id <= 5999u) {
                         is_trainer = 1;
                     }
-                } else if (ev_id >= 3000u && ev_id <= 5999u) {
-                    is_trainer = 1;
-                }
 
-                if (is_trainer) {
-                    if (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated != NULL) {
-                        defeated = (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated(fieldMap, mmdl) != 0);
-                    } else if (evWork != NULL && ZONEDATA_CheckEventFlag != NULL && ev_id >= 3000u) {
-                        uint32_t tr_id = (ev_id < 5000u) ? (ev_id - 3000u) : (ev_id - 5000u);
-                        defeated = (ZONEDATA_CheckEventFlag(evWork, (int32_t)(tr_id + TRAINER_FLAG_BASE)) != 0u);
+                    if (is_trainer) {
+                        if (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated != NULL) {
+                            defeated = (ov021_EVENT_TRAINER_EYE_IsTrainerDefeated(fieldMap, mmdl) != 0);
+                        } else if (evWork != NULL && ZONEDATA_CheckEventFlag != NULL && ev_id >= 3000u) {
+                            uint32_t tr_id = (ev_id < 5000u) ? (ev_id - 3000u) : (ev_id - 5000u);
+                            defeated = (ZONEDATA_CheckEventFlag(evWork, (int32_t)(tr_id + TRAINER_FLAG_BASE)) != 0u);
+                        }
                     }
                 }
 
-                if (pass == 0 && !(is_trainer && !defeated)) {
+                high_pri = is_cut_tree || is_boulder || (is_trainer && !defeated);
+                if (pass == 0 && !high_pri) {
                     continue;
                 }
-                if (pass == 1 && (is_trainer && !defeated)) {
+                if (pass == 1 && high_pri) {
                     continue;
                 }
 
@@ -797,10 +1219,15 @@ static void collect_live_entities(void *fieldMap, void *evWork, int16_t p_gx, in
 
                 add_entity_entry(
                     gx, gz, fx_sub_tile(mpos.x, (int32_t)gx), fx_sub_tile(mpos.z, (int32_t)gz),
-                    is_trainer ? (defeated ? POKEBW_ENT_TRAINER_DEFEATED : POKEBW_ENT_TRAINER_ACTIVE)
-                               : POKEBW_ENT_NPC,
+                    is_cut_tree ? POKEBW_ENT_CUT_TREE
+                                : (is_boulder ? POKEBW_ENT_BOULDER
+                                              : (is_trainer ? (defeated ? POKEBW_ENT_TRAINER_DEFEATED
+                                                                        : POKEBW_ENT_TRAINER_ACTIVE)
+                                                            : POKEBW_ENT_NPC)),
                     (uint8_t)dir, sight, 0u, 0u,
-                    is_trainer ? (defeated ? "Trainer (Beaten)" : "Trainer") : "NPC");
+                    is_cut_tree ? "Cut Tree (HM01)"
+                                : (is_boulder ? "Strength Boulder"
+                                              : (is_trainer ? (defeated ? "Trainer (Beaten)" : "Trainer") : "NPC")));
             }
         }
     }
@@ -818,6 +1245,10 @@ void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
     const struct PokebwMapHiddenEntry *tbl;
     struct ScriptCache sc;
     uint16_t i;
+
+    if (g_tex_job != NULL && g_tex_job->done) {
+        harvest_tex_job();
+    }
 
     if (gameSystem == NULL || fieldMap == NULL) {
         return;
@@ -1028,13 +1459,72 @@ void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
         }
     }
 
-    /* 5. Live Trainers, NPCs, Overworld Wilds, and Following Pokémon */
+    /* 5. Live Trainers, NPCs, Overworld Wilds, Following Pokémon & Obstacles */
     collect_live_entities(fieldMap, evWork, p_gx, p_gz);
 
     bw_host_map_push(&g_map_snap, (unsigned)sizeof(g_map_snap));
+
+    /* 6. Background Top-Down 3D Map Texture Bake (Option 2) */
+    if (bw_host_setting_get(POKEBW_SET_MAP_VISUAL_STYLE) == 0 &&
+        g_tex_job == NULL &&
+        bw_thread_beside() &&
+        (bw_battle_view_job_busy == NULL || !bw_battle_view_job_busy())) {
+        int cur_season = (GAME_DATA_GetSeason != NULL)
+                             ? (int)(GAME_DATA_GetSeason((const void *)gd) & 3u)
+                             : 0;
+        float py_map = (float)ppos.y / 4096.0f;
+        int dx_b = (int)p_gx - (int)g_baked_cx;
+        int dz_b = (int)p_gz - (int)g_baked_cz;
+        int need_bake = 0;
+
+        if (!g_baked_valid || force_full || zone_id != g_baked_zone || cur_season != g_baked_season) {
+            need_bake = 1;
+        } else if (dx_b <= -12 || dx_b >= 12 || dz_b <= -12 || dz_b >= 12) {
+            need_bake = 1;
+        } else if (!g_baked_is_outdoor && fabsf(py_map - g_baked_py) >= 24.0f) {
+            need_bake = 1;
+        }
+
+        if (need_bake) {
+            MapTexJob *job = (MapTexJob *)calloc(1, sizeof(*job));
+            if (job != NULL) {
+                struct PokebwMapRtcTime tm = { 12u, 0u, 0u };
+                if (GF_STANDARD_GetCachedTime != NULL) {
+                    GF_STANDARD_GetCachedTime(&tm);
+                }
+                job->zone_id = zone_id;
+                job->origin_x = (int16_t)(p_gx - (POKEBW_MAP_MAX_W / 2));
+                job->origin_z = (int16_t)(p_gz - (POKEBW_MAP_MAX_H / 2));
+                job->center_gx = p_gx;
+                job->center_gz = p_gz;
+                job->season = cur_season;
+                job->hour = (int)tm.hour;
+                job->minute = (int)tm.minute;
+                job->px = (float)ppos.x / 4096.0f;
+                job->py = py_map;
+                job->pz = (float)ppos.z / 4096.0f;
+                snapshot_field_matrix(gd, mapper, zone_id, &job->has_fmat, &job->fmat);
+                job->thread = bw_thread_start_beside(map_tex_worker, job);
+                if (job->thread != NULL) {
+                    g_tex_job = job;
+                } else {
+                    free(job);
+                }
+            }
+        }
+    }
 }
 
 #else
+
+int pokebw_area_map_job_busy(void)
+{
+    return 0;
+}
+
+void pokebw_area_map_job_wait(void)
+{
+}
 
 void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap)
 {

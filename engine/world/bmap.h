@@ -440,6 +440,12 @@ typedef struct BmapFieldMatrix {
 /* The next bmap_build takes its maps from this when it is the build zone's matrix (the same zone, or the zone's own
  * matrix id); NULL or none set: the zone's matrix from the files.  Taken by that build. */
 void bmap_set_field_matrix(const BmapFieldMatrix *m);
+/* Fast top-down minimap scene builder: skips procedural HD battle-backdrop
+ * remakes, sea extension, clouds, and ground index while retaining ground
+ * chunks, buildings, trees, WFBC blocks, and gym gimmicks. */
+int  bmap_build_minimap(BmapScene *s, unsigned zone, float px, float pz,
+                        int season, int hour, int minute, float reach,
+                        const BmapFieldMatrix *fmat, int *out_is_outdoor);
 /* Where the player stands (map units), when it is known: a lift of the zone's gimmick whose area holds (x, z) is
  * stood at the height y by the next bmap_build when y is one of the lift's own two heights (bmap_gimmick_floors:
  * the player rides it; the gimmick's models stand at their first state otherwise).  has 0: not known.  Taken by

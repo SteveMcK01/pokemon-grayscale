@@ -1150,6 +1150,7 @@ typedef struct {
     GTri *gt;
     size_t ngt, gcap;
     u8 cur_far;                 /* the chunk being added lies beyond NEAR_REACH */
+    u8 minimap_mode;            /* 1: skip slow remade HD models & walk grid  */
     WalkChunk *walk;            /* the near chunks' walk grids               */
     size_t nwalk, walk_cap;
     unsigned obj;           /* the object add_model is adding (0: ground)  */
@@ -2377,6 +2378,9 @@ static const Done *done_get_posed(const void *owner, const char *key, u32 pose, 
     unsigned i;
     Done *d = NULL;
 
+    if (owner != NULL && ((const Ctx *)owner)->minimap_mode != 0u) {
+        return NULL;
+    }
     if (getenv("EIDOS_NO_REMADE") != NULL) {
         return NULL;
     }
@@ -3301,7 +3305,7 @@ static int add_chunk(Ctx *c, Area *ar, unsigned chunk, int cx, int cz)
     } else {
         from = 12; to = 16;
     }
-    if (!c->cur_far && from > 8u) {
+    if (!c->minimap_mode && !c->cur_far && from > 8u) {
         if (c->join_cur < 0) {      /* (research: a joined zone is scenery, not ground to walk on) */
             add_walk(c, bb, from == 16u ? 2u : 1u, cx, cz);
         }
@@ -6436,6 +6440,167 @@ int bmap_build(BmapScene *s, unsigned zone, float px, float pz, int season, int 
         }
     }
     build_ground(c, s, px, pz);
+    rc = 0;
+out:
+    free(keepc);
+    for (i = 0; i < c->nareas; i++) {
+        area_free(&c->areas[i]);
+    }
+    for (i = 0; i < c->ntsets; i++) {
+        blob_free(&c->tsets[i]);
+    }
+    for (i = 0; i < c->nents; i++) {
+        free(c->ents[i].rgba);
+    }
+    if (c->tex != NULL) {
+        for (i = 0; i < c->ntex; i++) {
+            free(c->tex[i].rgba);
+        }
+    }
+    for (i = 0; i < c->narcs; i++) {
+        bw_arc_close(&c->arcs[i].f);
+    }
+    free(c->ents);
+    free(c->tex);
+    free(c->texrefs);
+    free(c->v);
+    free(c->tag);
+    free(c->gt);
+    free(c->walk);
+    for (i = 0; i < c->nuva; i++) {
+        free(c->uva[i].m);
+    }
+    free(c->uva);
+    free((void *)c->uva_key);
+    blob_free(&c->area_file);
+    blob_free(&headers);
+    blob_free(&matrix);
+    free(c);
+    if (rc != 0) {
+        bmap_free(s);
+    }
+    return rc;
+}
+
+int bmap_build_minimap(BmapScene *s, unsigned zone, float px, float pz,
+                       int season, int hour, int minute, float reach,
+                       const BmapFieldMatrix *fmat, int *out_is_outdoor)
+{
+    Ctx *c;
+    Blob headers, matrix;
+    Buf hb, mb;
+    unsigned area, matrix_id, mode, w, h, cell, i;
+    unsigned char *keepc = NULL;
+    int rc = -1, wfbc_on = 0, fmat_on = 0;
+    float max_reach = (reach > 0.0f) ? reach : 576.0f;
+    Area *player_area;
+    BmapWfbc wfbc;
+
+    if (s == NULL) {
+        return -1;
+    }
+    memset(s, 0, sizeof *s);
+    if (out_is_outdoor != NULL) {
+        *out_is_outdoor = 1;
+    }
+    c = (Ctx *)calloc(1, sizeof *c);
+    if (c == NULL) {
+        return -1;
+    }
+    c->minimap_mode = 1u;
+    c->season = season & 3;
+    c->join_cur = -2;
+    memset(&headers, 0, sizeof headers);
+    memset(&matrix, 0, sizeof matrix);
+
+    if (zone == 0u || zone == 424u) {
+        wfbc_on = (bmap_wfbc_full(zone, &wfbc) == 0);
+    }
+    if (read_flat("a/0/1/3", &c->area_file) != 0 || arc_load(c, "a/0/1/2", 0, &headers) != 0) {
+        goto out;
+    }
+    hb = bb_of(&headers);
+    if ((size_t)(zone + 1u) * 48u > hb.n) {
+        goto out;
+    }
+    area = rd16(hb, zone * 48u + 2u);
+    matrix_id = rd16(hb, zone * 48u + 4u);
+    fmat_on = (fmat != NULL) && (fmat->zone == zone || fmat->matrix == matrix_id) && fmat->w * fmat->h <= 900u;
+    if (fmat_on && fmat->matrix <= 0xFFFFu) {
+        matrix_id = fmat->matrix;
+    }
+    if (arc_load(c, "a/0/0/9", matrix_id, &matrix) != 0) {
+        goto out;
+    }
+    mb = bb_of(&matrix);
+    mode = rd16(mb, 0);
+    w = rd16(mb, 4);
+    h = rd16(mb, 6);
+    if (w == 0u || h == 0u || 8u + (size_t)w * h * 4u > mb.n) {
+        goto out;
+    }
+    fmat_on = fmat_on && w == fmat->w && h == fmat->h;
+    player_area = area_get(c, area);
+    if (player_area == NULL) {
+        goto out;
+    }
+    if (out_is_outdoor != NULL) {
+        /* player_area->indoor holds areaData.innerOuter (1 = outdoor, 0 = indoor/cave) */
+        *out_is_outdoor = (player_area->indoor != 0) ? 1 : 0;
+    }
+    load_lights(c, player_area->light_type, hour, minute);
+
+    keepc = (mode == 1u && !fmat_on) ? grid_cells_joined(mb, w, h, zone) : NULL;
+    for (cell = 0; cell < w * h; cell++) {
+        unsigned chunk = fmat_on ? fmat->grid[cell] : rd32(mb, 8u + cell * 4u);
+        int cx = (int)(cell % w), cz = (int)(cell / w);
+        float dx, dz, x0 = (float)cx * CELL_UNITS, z0 = (float)cz * CELL_UNITS;
+        unsigned cz_zone = zone, carea = area;
+        Area *ar;
+
+        if (chunk == NO_CHUNK || (keepc != NULL && !keepc[cell])) {
+            continue;
+        }
+        dx = x0 - px > px - (x0 + CELL_UNITS) ? x0 - px : px - (x0 + CELL_UNITS);
+        dz = z0 - pz > pz - (z0 + CELL_UNITS) ? z0 - pz : pz - (z0 + CELL_UNITS);
+        if (dx > max_reach || dz > max_reach) {
+            continue;
+        }
+        if (mode == 1u) {
+            cz_zone = rd32(mb, 8u + w * h * 4u + cell * 4u);
+            if (cz_zone != 0xFFFFFFFFu && (size_t)cz_zone * 48u + 48u <= hb.n) {
+                carea = rd16(hb, cz_zone * 48u + 2u);
+            }
+        }
+        ar = area_get(c, carea);
+        if (ar == NULL) {
+            continue;
+        }
+        c->cur_far = 0u;
+        if (add_chunk(c, ar, chunk, cx, cz) != 0) {
+            goto out;
+        }
+        if (wfbc_on && cx < 2 && cz < 2 && add_wfbc(c, ar, &wfbc, cx, cz) != 0) {
+            goto out;
+        }
+    }
+    if (add_gimmicks(c, zone, px, pz) != 0) {
+        goto out;
+    }
+    s->clear[0] = c->lights.clear[0];
+    s->clear[1] = c->lights.clear[1];
+    s->clear[2] = c->lights.clear[2];
+    if (finish(c, s) != 0) {
+        goto out;
+    }
+    s->t = c->tex;
+    s->nt = (unsigned)c->ntex;
+    s->tex_gen = bmap_tex_gen();
+    c->tex = NULL;
+    s->uva = c->uva;
+    s->nuva = (unsigned)c->nuva;
+    c->uva = NULL;
+    c->nuva = 0;
     rc = 0;
 out:
     free(keepc);

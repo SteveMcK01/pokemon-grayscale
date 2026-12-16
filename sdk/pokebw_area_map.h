@@ -11,6 +11,8 @@ extern "C" {
 #endif
 
 void pokebw_area_map_on_field_tick(void *gameSystem, void *fieldMap);
+int  pokebw_area_map_job_busy(void);
+void pokebw_area_map_job_wait(void);
 
 #ifdef __cplusplus
 }

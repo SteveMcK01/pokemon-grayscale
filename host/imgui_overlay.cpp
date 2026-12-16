@@ -56,6 +56,11 @@ int g_dex_sprite_w = 0;
 int g_dex_sprite_h = 0;
 PokebwDexDetail g_cached_dex_detail = {};
 
+GLuint g_map_bg_tex = 0u;
+uint32_t g_map_bg_tex_gen = 0u;
+PokebwMapTexMeta g_map_bg_meta = {};
+static_assert(sizeof(PokebwMapTexMeta) == 20u, "PokebwMapTexMeta ABI size mismatch");
+
 int active_eidos_style(void)
 {
     int t = host_eidos_opt_get(POKEBW_EIDOS_OPT_UI_THEME);
@@ -1211,6 +1216,47 @@ static void sync_dex_textures(PokebwDexDetail *out_det, bool *out_have_det)
     }
 }
 
+void ensure_map_bg_tex(void)
+{
+    uint32_t mg = host_map_tex_gen();
+    if (mg == 0u || mg == g_map_bg_tex_gen) {
+        return;
+    }
+    static std::vector<uint8_t> rgba;
+    rgba.resize(POKEBW_MAP_TEX_BYTES);
+    PokebwMapTexMeta meta = {};
+    uint32_t got_gen = 0u;
+    if (!host_map_tex_copy(&meta, rgba.data(), static_cast<uint32_t>(rgba.size()), &got_gen)) {
+        return;
+    }
+    if (meta.width != POKEBW_MAP_TEX_DIM || meta.height != POKEBW_MAP_TEX_DIM) {
+        g_map_bg_tex_gen = got_gen;
+        return;
+    }
+    if (g_map_bg_tex == 0u) {
+        glGenTextures(1, &g_map_bg_tex);
+    }
+    if (g_map_bg_tex != 0u) {
+        GLint prev_tex = 0, prev_align = 4;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
+        glBindTexture(GL_TEXTURE_2D, g_map_bg_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                     static_cast<GLsizei>(meta.width), static_cast<GLsizei>(meta.height),
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex));
+    }
+    g_map_bg_meta = meta;
+    g_map_bg_tex_gen = got_gen;
+}
+
 static float dex_unit_from_w(float inner_w, bool wide)
 {
     float ref = wide ? inner_w : (inner_w * 1.45f);
@@ -2039,201 +2085,254 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
 
     dl->PushClipRect(p0, p1, true);
 
-    /* Subtle dark canopy dots in exterior space */
-    {
-        float dot_step = std::max(10.0f, tile_px * 1.35f);
-        float dot_r = std::max(1.2f, tile_px * 0.16f);
-        for (float wy = std::floor(cam_gz - (p1.y - p0.y) / (2.0f * tile_px)) - 1.0f;
-             wy <= cam_gz + (p1.y - p0.y) / (2.0f * tile_px) + 1.0f; wy += 2.0f) {
-            for (float wx = std::floor(cam_gx - (p1.x - p0.x) / (2.0f * tile_px)) - 1.0f;
-                 wx <= cam_gx + (p1.x - p0.x) / (2.0f * tile_px) + 1.0f; wx += 2.0f) {
-                int iwx = static_cast<int>(wx);
-                int iwz = static_cast<int>(wy);
-                if (((iwx * 7 + iwz * 13) & 3) == 0 &&
-                    map_tile_type_at(amap, iwx, iwz) == POKEBW_TILE_VOID) {
-                    ImVec2 dc = g2s(wx + 0.5f, wy + 0.5f);
-                    if (dot_step >= 10.0f) {
-                        dl->AddCircleFilled(dc, dot_r, IM_COL32(24, 38, 32, 175), 6);
+    bool use_real_map = (host_settings_get() == nullptr || host_settings_get()->map_visual_style == 0);
+    if (use_real_map) {
+        ensure_map_bg_tex();
+    }
+    bool have_real_tex = use_real_map &&
+                         g_map_bg_tex != 0u &&
+                         g_map_bg_meta.valid != 0u &&
+                         g_map_bg_meta.zone_id == amap->zone_id &&
+                         g_map_bg_meta.grid_w > 0u &&
+                         g_map_bg_meta.grid_h > 0u;
+
+    if (have_real_tex) {
+        /* 1A. Real In-Game Top-Down 3D Render (Ground, Buildings & Trees) */
+        ImVec2 tp0 = g2s(static_cast<float>(g_map_bg_meta.origin_x),
+                         static_cast<float>(g_map_bg_meta.origin_z));
+        ImVec2 tp1 = g2s(static_cast<float>(g_map_bg_meta.origin_x + static_cast<int>(g_map_bg_meta.grid_w)),
+                         static_cast<float>(g_map_bg_meta.origin_z + static_cast<int>(g_map_bg_meta.grid_h)));
+        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_map_bg_tex)), tp0, tp1);
+
+        /* Keep one-way jump ledge chevrons clear over 3D terrain */
+        if (tile_px >= 7.0f) {
+            for (int tz = 0; tz < static_cast<int>(amap->grid_h); tz++) {
+                int world_z = static_cast<int>(amap->origin_z) + tz;
+                float y0 = center.y + (static_cast<float>(world_z) - cam_gz) * tile_px;
+                float y1 = y0 + tile_px;
+                if (y1 < p0.y || y0 > p1.y) continue;
+                for (int tx = 0; tx < static_cast<int>(amap->grid_w); tx++) {
+                    uint8_t t = POKEBW_TILE_TYPE(amap->tiles[tz * POKEBW_MAP_MAX_W + tx]);
+                    if (t < POKEBW_TILE_LEDGE_N || t > POKEBW_TILE_LEDGE_E) continue;
+                    int world_x = static_cast<int>(amap->origin_x) + tx;
+                    float x0 = center.x + (static_cast<float>(world_x) - cam_gx) * tile_px;
+                    float x1 = x0 + tile_px;
+                    if (x1 < p0.x || x0 > p1.x) continue;
+                    ImVec2 mc((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+                    float ar = std::max(2.2f, tile_px * 0.26f);
+                    if (t == POKEBW_TILE_LEDGE_S) {
+                        dl->AddTriangleFilled(ImVec2(mc.x, mc.y + ar * 0.7f), ImVec2(mc.x - ar, mc.y - ar * 0.4f),
+                                              ImVec2(mc.x + ar, mc.y - ar * 0.4f), IM_COL32(255, 232, 168, 220));
+                    } else if (t == POKEBW_TILE_LEDGE_N) {
+                        dl->AddTriangleFilled(ImVec2(mc.x, mc.y - ar * 0.7f), ImVec2(mc.x - ar, mc.y + ar * 0.4f),
+                                              ImVec2(mc.x + ar, mc.y + ar * 0.4f), IM_COL32(255, 232, 168, 220));
+                    } else if (t == POKEBW_TILE_LEDGE_W) {
+                        dl->AddTriangleFilled(ImVec2(mc.x - ar * 0.7f, mc.y), ImVec2(mc.x + ar * 0.4f, mc.y - ar),
+                                              ImVec2(mc.x + ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 220));
+                    } else {
+                        dl->AddTriangleFilled(ImVec2(mc.x + ar * 0.7f, mc.y), ImVec2(mc.x - ar * 0.4f, mc.y - ar),
+                                              ImVec2(mc.x - ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 220));
                     }
                 }
             }
         }
-    }
-
-    /* 1. Auto-Tiled Cartographic Terrain & Quantized Elevation */
-    for (int tz = 0; tz < static_cast<int>(amap->grid_h); tz++) {
-        int world_z = static_cast<int>(amap->origin_z) + tz;
-        float y0 = center.y + (static_cast<float>(world_z) - cam_gz) * tile_px;
-        float y1 = y0 + tile_px;
-        if (y1 < p0.y || y0 > p1.y) {
-            continue;
-        }
-        for (int tx = 0; tx < static_cast<int>(amap->grid_w); tx++) {
-            uint8_t raw = amap->tiles[tz * POKEBW_MAP_MAX_W + tx];
-            uint8_t t = POKEBW_TILE_TYPE(raw);
-            uint8_t elev = POKEBW_TILE_ELEV(raw);
-            if (t == POKEBW_TILE_VOID) {
-                continue;
-            }
-            int world_x = static_cast<int>(amap->origin_x) + tx;
-            float x0 = center.x + (static_cast<float>(world_x) - cam_gx) * tile_px;
-            float x1 = x0 + tile_px;
-            if (x1 < p0.x || x0 > p1.x) {
-                continue;
-            }
-            ImVec2 q0(x0, y0), q1(x1 + 0.6f, y1 + 0.6f);
-
-            uint8_t tn = map_tile_type_at(amap, world_x, world_z - 1);
-            uint8_t ts = map_tile_type_at(amap, world_x, world_z + 1);
-            uint8_t tw = map_tile_type_at(amap, world_x - 1, world_z);
-            uint8_t te = map_tile_type_at(amap, world_x + 1, world_z);
-
-            if (t == POKEBW_TILE_BLOCKED) {
-                bool near_open = map_tile_is_open(tn) || map_tile_is_open(ts) ||
-                                 map_tile_is_open(tw) || map_tile_is_open(te);
-                if (!near_open) {
-                    if (((world_x * 5 + world_z * 11) & 3) == 0 && tile_px >= 6.0f) {
-                        dl->AddCircleFilled(ImVec2((x0 + x1) * 0.5f, (y0 + y1) * 0.5f),
-                                            tile_px * 0.34f, IM_COL32(24, 40, 31, 210), 8);
+    } else {
+        /* Subtle dark canopy dots in exterior space */
+        {
+            float dot_step = std::max(10.0f, tile_px * 1.35f);
+            float dot_r = std::max(1.2f, tile_px * 0.16f);
+            for (float wy = std::floor(cam_gz - (p1.y - p0.y) / (2.0f * tile_px)) - 1.0f;
+                 wy <= cam_gz + (p1.y - p0.y) / (2.0f * tile_px) + 1.0f; wy += 2.0f) {
+                for (float wx = std::floor(cam_gx - (p1.x - p0.x) / (2.0f * tile_px)) - 1.0f;
+                     wx <= cam_gx + (p1.x - p0.x) / (2.0f * tile_px) + 1.0f; wx += 2.0f) {
+                    int iwx = static_cast<int>(wx);
+                    int iwz = static_cast<int>(wy);
+                    if (((iwx * 7 + iwz * 13) & 3) == 0 &&
+                        map_tile_type_at(amap, iwx, iwz) == POKEBW_TILE_VOID) {
+                        ImVec2 dc = g2s(wx + 0.5f, wy + 0.5f);
+                        if (dot_step >= 10.0f) {
+                            dl->AddCircleFilled(dc, dot_r, IM_COL32(24, 38, 32, 175), 6);
+                        }
                     }
+                }
+            }
+        }
+
+        /* 1. Auto-Tiled Cartographic Terrain & Quantized Elevation */
+        for (int tz = 0; tz < static_cast<int>(amap->grid_h); tz++) {
+            int world_z = static_cast<int>(amap->origin_z) + tz;
+            float y0 = center.y + (static_cast<float>(world_z) - cam_gz) * tile_px;
+            float y1 = y0 + tile_px;
+            if (y1 < p0.y || y0 > p1.y) {
+                continue;
+            }
+            for (int tx = 0; tx < static_cast<int>(amap->grid_w); tx++) {
+                uint8_t raw = amap->tiles[tz * POKEBW_MAP_MAX_W + tx];
+                uint8_t t = POKEBW_TILE_TYPE(raw);
+                uint8_t elev = POKEBW_TILE_ELEV(raw);
+                if (t == POKEBW_TILE_VOID) {
                     continue;
                 }
-                dl->AddRectFilled(q0, q1, IM_COL32(38, 44, 54, 255));
-                float cap_h = std::max(1.5f, tile_px * 0.22f);
-                if (map_tile_is_open(tn)) {
-                    dl->AddRectFilled(q0, ImVec2(q1.x, y0 + cap_h), IM_COL32(74, 84, 100, 255));
+                int world_x = static_cast<int>(amap->origin_x) + tx;
+                float x0 = center.x + (static_cast<float>(world_x) - cam_gx) * tile_px;
+                float x1 = x0 + tile_px;
+                if (x1 < p0.x || x0 > p1.x) {
+                    continue;
                 }
-                if (map_tile_is_open(ts)) {
-                    dl->AddRectFilled(ImVec2(q0.x, y1 - cap_h), q1, IM_COL32(20, 24, 30, 255));
-                }
-                continue;
-            } else if (t == POKEBW_TILE_WALKABLE) {
-                ImU32 rcol = (elev > 8u)
-                                 ? IM_COL32(96, 92, 82, 255)
-                                 : ((elev < 8u) ? IM_COL32(66, 74, 86, 255) : IM_COL32(76, 84, 96, 255));
-                dl->AddRectFilled(q0, q1, rcol);
-                if (((world_x * 11 + world_z * 5) % 7) == 0 && tile_px >= 6.0f) {
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.3f, y0 + tile_px * 0.3f),
-                                      ImVec2(x0 + tile_px * 0.5f, y0 + tile_px * 0.5f),
-                                      IM_COL32(255, 255, 255, 18));
-                }
-            } else if (t == POKEBW_TILE_COUNTER) {
-                dl->AddRectFilled(q0, q1, IM_COL32(120, 60, 70, 255));
-                dl->AddRectFilled(q0, ImVec2(q1.x, y0 + std::max(1.5f, tile_px * 0.25f)),
-                                  IM_COL32(186, 106, 118, 255));
-            } else if (t == POKEBW_TILE_GRASS || t == POKEBW_TILE_DARK_GRASS) {
-                bool dark = (t == POKEBW_TILE_DARK_GRASS);
-                ImU32 gbase = dark ? IM_COL32(25, 77, 41, 255) : IM_COL32(41, 116, 62, 255);
-                ImU32 gblade = dark ? IM_COL32(53, 140, 76, 235) : IM_COL32(80, 200, 102, 235);
-                ImU32 grim = dark ? IM_COL32(14, 43, 23, 255) : IM_COL32(23, 66, 34, 255);
-                dl->AddRectFilled(q0, q1, gbase);
-                float rim = std::max(1.0f, tile_px * 0.12f);
-                if (tn != t) dl->AddRectFilled(q0, ImVec2(q1.x, y0 + rim), grim);
-                if (ts != t) dl->AddRectFilled(ImVec2(q0.x, y1 - rim), q1, grim);
-                if (tw != t) dl->AddRectFilled(q0, ImVec2(x0 + rim, q1.y), grim);
-                if (te != t) dl->AddRectFilled(ImVec2(x1 - rim, q0.y), q1, grim);
-                if (tile_px >= 6.0f) {
-                    float bw = std::max(1.0f, tile_px * 0.12f);
-                    float bh = std::max(2.0f, tile_px * 0.34f);
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.24f, y0 + tile_px * 0.30f),
-                                      ImVec2(x0 + tile_px * 0.24f + bw, y0 + tile_px * 0.30f + bh), gblade);
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.62f, y0 + tile_px * 0.44f),
-                                      ImVec2(x0 + tile_px * 0.62f + bw, y0 + tile_px * 0.44f + bh), gblade);
-                    if (dark && tile_px >= 8.0f) {
-                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.44f, y0 + tile_px * 0.18f),
-                                          ImVec2(x0 + tile_px * 0.44f + bw, y0 + tile_px * 0.18f + bh), gblade);
-                    }
-                }
-            } else if (t == POKEBW_TILE_WATER || t == POKEBW_TILE_WATERFALL) {
-                bool is_wf = (t == POKEBW_TILE_WATERFALL);
-                auto is_w = [](uint8_t nb) {
-                    return nb == POKEBW_TILE_WATER || nb == POKEBW_TILE_WATERFALL;
-                };
-                bool shore = !is_w(tn) || !is_w(ts) || !is_w(tw) || !is_w(te);
-                ImU32 wcol = is_wf ? IM_COL32(52, 146, 232, 255)
-                                   : (shore ? IM_COL32(42, 118, 200, 255) : IM_COL32(26, 82, 148, 255));
-                dl->AddRectFilled(q0, q1, wcol);
-                float foam = std::max(1.2f, tile_px * 0.18f);
-                if (!is_w(tn)) dl->AddRectFilled(q0, ImVec2(q1.x, y0 + foam), IM_COL32(158, 234, 255, 225));
-                if (!is_w(ts)) dl->AddRectFilled(ImVec2(q0.x, y1 - foam * 0.8f), q1, IM_COL32(158, 234, 255, 185));
-                if (!is_w(tw)) dl->AddRectFilled(q0, ImVec2(x0 + foam, q1.y), IM_COL32(158, 234, 255, 210));
-                if (!is_w(te)) dl->AddRectFilled(ImVec2(x1 - foam * 0.8f, q0.y), q1, IM_COL32(158, 234, 255, 185));
-                if (is_wf) {
-                    float st = std::max(1.2f, tile_px * 0.15f);
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.25f, y0 + tile_px * 0.15f),
-                                      ImVec2(x0 + tile_px * 0.25f + st, y1 - tile_px * 0.15f),
-                                      IM_COL32(224, 248, 255, 220));
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.65f, y0 + tile_px * 0.20f),
-                                      ImVec2(x0 + tile_px * 0.65f + st, y1 - tile_px * 0.10f),
-                                      IM_COL32(224, 248, 255, 200));
-                } else if (!shore && ((world_x + world_z) % 3) == 0 && tile_px >= 6.5f) {
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.22f, y0 + tile_px * 0.48f),
-                                      ImVec2(x0 + tile_px * 0.72f, y0 + tile_px * 0.58f),
-                                      IM_COL32(94, 168, 240, 190));
-                }
-            } else if (t == POKEBW_TILE_PUDDLE) {
-                dl->AddRectFilled(q0, q1, IM_COL32(76, 84, 96, 255));
-                dl->AddRectFilled(ImVec2(x0 + tile_px * 0.15f, y0 + tile_px * 0.15f),
-                                  ImVec2(x1 - tile_px * 0.15f, y1 - tile_px * 0.15f),
-                                  IM_COL32(58, 114, 174, 225), 2.0f);
-            } else if (t == POKEBW_TILE_SAND) {
-                dl->AddRectFilled(q0, q1, IM_COL32(200, 182, 130, 255));
-                if (((world_x + world_z * 3) % 3) == 0 && tile_px >= 6.0f) {
-                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.30f, y0 + tile_px * 0.45f),
-                                      ImVec2(x0 + tile_px * 0.44f, y0 + tile_px * 0.59f),
-                                      IM_COL32(158, 138, 92, 210));
-                }
-            } else if (t == POKEBW_TILE_SNOW_ICE) {
-                dl->AddRectFilled(q0, q1, IM_COL32(178, 212, 232, 255));
-                if (((world_x + world_z) & 1) == 0 && tile_px >= 7.0f) {
-                    dl->AddLine(ImVec2(x0 + tile_px * 0.25f, y0 + tile_px * 0.70f),
-                                ImVec2(x0 + tile_px * 0.70f, y0 + tile_px * 0.25f),
-                                IM_COL32(230, 246, 255, 190), 1.2f);
-                }
-            } else if (t >= POKEBW_TILE_LEDGE_N && t <= POKEBW_TILE_LEDGE_E) {
-                dl->AddRectFilled(q0, q1, IM_COL32(76, 84, 96, 255));
-                float lip = std::max(2.0f, tile_px * 0.28f);
-                ImVec2 mc((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
-                float ar = std::max(2.2f, tile_px * 0.26f);
-                if (t == POKEBW_TILE_LEDGE_S) {
-                    dl->AddRectFilled(ImVec2(x0, mc.y - lip * 0.4f), ImVec2(q1.x, mc.y + lip * 0.6f), IM_COL32(143, 114, 70, 255));
-                    dl->AddRectFilled(ImVec2(x0, mc.y + lip * 0.6f), ImVec2(q1.x, mc.y + lip * 1.3f), IM_COL32(24, 18, 12, 225));
-                    if (tile_px >= 7.0f) {
-                        dl->AddTriangleFilled(ImVec2(mc.x, mc.y + ar * 0.7f), ImVec2(mc.x - ar, mc.y - ar * 0.4f),
-                                              ImVec2(mc.x + ar, mc.y - ar * 0.4f), IM_COL32(255, 232, 168, 240));
-                    }
-                } else if (t == POKEBW_TILE_LEDGE_N) {
-                    dl->AddRectFilled(ImVec2(x0, mc.y - lip * 0.6f), ImVec2(q1.x, mc.y + lip * 0.4f), IM_COL32(143, 114, 70, 255));
-                    if (tile_px >= 7.0f) {
-                        dl->AddTriangleFilled(ImVec2(mc.x, mc.y - ar * 0.7f), ImVec2(mc.x - ar, mc.y + ar * 0.4f),
-                                              ImVec2(mc.x + ar, mc.y + ar * 0.4f), IM_COL32(255, 232, 168, 240));
-                    }
-                } else if (t == POKEBW_TILE_LEDGE_W) {
-                    dl->AddRectFilled(ImVec2(mc.x - lip * 0.5f, y0), ImVec2(mc.x + lip * 0.5f, q1.y), IM_COL32(143, 114, 70, 255));
-                    if (tile_px >= 7.0f) {
-                        dl->AddTriangleFilled(ImVec2(mc.x - ar * 0.7f, mc.y), ImVec2(mc.x + ar * 0.4f, mc.y - ar),
-                                              ImVec2(mc.x + ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 240));
-                    }
-                } else {
-                    dl->AddRectFilled(ImVec2(mc.x - lip * 0.5f, y0), ImVec2(mc.x + lip * 0.5f, q1.y), IM_COL32(143, 114, 70, 255));
-                    if (tile_px >= 7.0f) {
-                        dl->AddTriangleFilled(ImVec2(mc.x + ar * 0.7f, mc.y), ImVec2(mc.x - ar * 0.4f, mc.y - ar),
-                                              ImVec2(mc.x - ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 240));
-                    }
-                }
-            }
+                ImVec2 q0(x0, y0), q1(x1 + 0.6f, y1 + 0.6f);
 
-            /* Elevation contour drop-shadow cast from north higher tile */
-            if (tn != POKEBW_TILE_VOID && map_tile_elev_at(amap, world_x, world_z - 1) > elev) {
-                dl->AddRectFilled(q0, ImVec2(q1.x, y0 + std::max(2.0f, tile_px * 0.26f)),
-                                  IM_COL32(8, 10, 14, 135));
+                uint8_t tn = map_tile_type_at(amap, world_x, world_z - 1);
+                uint8_t ts = map_tile_type_at(amap, world_x, world_z + 1);
+                uint8_t tw = map_tile_type_at(amap, world_x - 1, world_z);
+                uint8_t te = map_tile_type_at(amap, world_x + 1, world_z);
+
+                if (t == POKEBW_TILE_BLOCKED) {
+                    bool near_open = map_tile_is_open(tn) || map_tile_is_open(ts) ||
+                                     map_tile_is_open(tw) || map_tile_is_open(te);
+                    if (!near_open) {
+                        if (((world_x * 5 + world_z * 11) & 3) == 0 && tile_px >= 6.0f) {
+                            dl->AddCircleFilled(ImVec2((x0 + x1) * 0.5f, (y0 + y1) * 0.5f),
+                                                tile_px * 0.34f, IM_COL32(24, 40, 31, 210), 8);
+                        }
+                        continue;
+                    }
+                    dl->AddRectFilled(q0, q1, IM_COL32(38, 44, 54, 255));
+                    float cap_h = std::max(1.5f, tile_px * 0.22f);
+                    if (map_tile_is_open(tn)) {
+                        dl->AddRectFilled(q0, ImVec2(q1.x, y0 + cap_h), IM_COL32(74, 84, 100, 255));
+                    }
+                    if (map_tile_is_open(ts)) {
+                        dl->AddRectFilled(ImVec2(q0.x, y1 - cap_h), q1, IM_COL32(20, 24, 30, 255));
+                    }
+                    continue;
+                } else if (t == POKEBW_TILE_WALKABLE) {
+                    ImU32 rcol = (elev > 8u)
+                                     ? IM_COL32(96, 92, 82, 255)
+                                     : ((elev < 8u) ? IM_COL32(66, 74, 86, 255) : IM_COL32(76, 84, 96, 255));
+                    dl->AddRectFilled(q0, q1, rcol);
+                    if (((world_x * 11 + world_z * 5) % 7) == 0 && tile_px >= 6.0f) {
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.3f, y0 + tile_px * 0.3f),
+                                          ImVec2(x0 + tile_px * 0.5f, y0 + tile_px * 0.5f),
+                                          IM_COL32(255, 255, 255, 18));
+                    }
+                } else if (t == POKEBW_TILE_COUNTER) {
+                    dl->AddRectFilled(q0, q1, IM_COL32(120, 60, 70, 255));
+                    dl->AddRectFilled(q0, ImVec2(q1.x, y0 + std::max(1.5f, tile_px * 0.25f)),
+                                      IM_COL32(186, 106, 118, 255));
+                } else if (t == POKEBW_TILE_GRASS || t == POKEBW_TILE_DARK_GRASS) {
+                    bool dark = (t == POKEBW_TILE_DARK_GRASS);
+                    ImU32 gbase = dark ? IM_COL32(25, 77, 41, 255) : IM_COL32(41, 116, 62, 255);
+                    ImU32 gblade = dark ? IM_COL32(53, 140, 76, 235) : IM_COL32(80, 200, 102, 235);
+                    ImU32 grim = dark ? IM_COL32(14, 43, 23, 255) : IM_COL32(23, 66, 34, 255);
+                    dl->AddRectFilled(q0, q1, gbase);
+                    float rim = std::max(1.0f, tile_px * 0.12f);
+                    if (tn != t) dl->AddRectFilled(q0, ImVec2(q1.x, y0 + rim), grim);
+                    if (ts != t) dl->AddRectFilled(ImVec2(q0.x, y1 - rim), q1, grim);
+                    if (tw != t) dl->AddRectFilled(q0, ImVec2(x0 + rim, q1.y), grim);
+                    if (te != t) dl->AddRectFilled(ImVec2(x1 - rim, q0.y), q1, grim);
+                    if (tile_px >= 6.0f) {
+                        float bw = std::max(1.0f, tile_px * 0.12f);
+                        float bh = std::max(2.0f, tile_px * 0.34f);
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.24f, y0 + tile_px * 0.30f),
+                                          ImVec2(x0 + tile_px * 0.24f + bw, y0 + tile_px * 0.30f + bh), gblade);
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.62f, y0 + tile_px * 0.44f),
+                                          ImVec2(x0 + tile_px * 0.62f + bw, y0 + tile_px * 0.44f + bh), gblade);
+                        if (dark && tile_px >= 8.0f) {
+                            dl->AddRectFilled(ImVec2(x0 + tile_px * 0.44f, y0 + tile_px * 0.18f),
+                                              ImVec2(x0 + tile_px * 0.44f + bw, y0 + tile_px * 0.18f + bh), gblade);
+                        }
+                    }
+                } else if (t == POKEBW_TILE_WATER || t == POKEBW_TILE_WATERFALL) {
+                    bool is_wf = (t == POKEBW_TILE_WATERFALL);
+                    auto is_w = [](uint8_t nb) {
+                        return nb == POKEBW_TILE_WATER || nb == POKEBW_TILE_WATERFALL;
+                    };
+                    bool shore = !is_w(tn) || !is_w(ts) || !is_w(tw) || !is_w(te);
+                    ImU32 wcol = is_wf ? IM_COL32(52, 146, 232, 255)
+                                       : (shore ? IM_COL32(42, 118, 200, 255) : IM_COL32(26, 82, 148, 255));
+                    dl->AddRectFilled(q0, q1, wcol);
+                    float foam = std::max(1.2f, tile_px * 0.18f);
+                    if (!is_w(tn)) dl->AddRectFilled(q0, ImVec2(q1.x, y0 + foam), IM_COL32(158, 234, 255, 225));
+                    if (!is_w(ts)) dl->AddRectFilled(ImVec2(q0.x, y1 - foam * 0.8f), q1, IM_COL32(158, 234, 255, 185));
+                    if (!is_w(tw)) dl->AddRectFilled(q0, ImVec2(x0 + foam, q1.y), IM_COL32(158, 234, 255, 210));
+                    if (!is_w(te)) dl->AddRectFilled(ImVec2(x1 - foam * 0.8f, q0.y), q1, IM_COL32(158, 234, 255, 185));
+                    if (is_wf) {
+                        float st = std::max(1.2f, tile_px * 0.15f);
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.25f, y0 + tile_px * 0.15f),
+                                          ImVec2(x0 + tile_px * 0.25f + st, y1 - tile_px * 0.15f),
+                                          IM_COL32(224, 248, 255, 220));
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.65f, y0 + tile_px * 0.20f),
+                                          ImVec2(x0 + tile_px * 0.65f + st, y1 - tile_px * 0.10f),
+                                          IM_COL32(224, 248, 255, 200));
+                    } else if (!shore && ((world_x + world_z) % 3) == 0 && tile_px >= 6.5f) {
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.22f, y0 + tile_px * 0.48f),
+                                          ImVec2(x0 + tile_px * 0.72f, y0 + tile_px * 0.58f),
+                                          IM_COL32(94, 168, 240, 190));
+                    }
+                } else if (t == POKEBW_TILE_PUDDLE) {
+                    dl->AddRectFilled(q0, q1, IM_COL32(76, 84, 96, 255));
+                    dl->AddRectFilled(ImVec2(x0 + tile_px * 0.15f, y0 + tile_px * 0.15f),
+                                      ImVec2(x1 - tile_px * 0.15f, y1 - tile_px * 0.15f),
+                                      IM_COL32(58, 114, 174, 225), 2.0f);
+                } else if (t == POKEBW_TILE_SAND) {
+                    dl->AddRectFilled(q0, q1, IM_COL32(200, 182, 130, 255));
+                    if (((world_x + world_z * 3) % 3) == 0 && tile_px >= 6.0f) {
+                        dl->AddRectFilled(ImVec2(x0 + tile_px * 0.30f, y0 + tile_px * 0.45f),
+                                          ImVec2(x0 + tile_px * 0.44f, y0 + tile_px * 0.59f),
+                                          IM_COL32(158, 138, 92, 210));
+                    }
+                } else if (t == POKEBW_TILE_SNOW_ICE) {
+                    dl->AddRectFilled(q0, q1, IM_COL32(178, 212, 232, 255));
+                    if (((world_x + world_z) & 1) == 0 && tile_px >= 7.0f) {
+                        dl->AddLine(ImVec2(x0 + tile_px * 0.25f, y0 + tile_px * 0.70f),
+                                    ImVec2(x0 + tile_px * 0.70f, y0 + tile_px * 0.25f),
+                                    IM_COL32(230, 246, 255, 190), 1.2f);
+                    }
+                } else if (t >= POKEBW_TILE_LEDGE_N && t <= POKEBW_TILE_LEDGE_E) {
+                    dl->AddRectFilled(q0, q1, IM_COL32(76, 84, 96, 255));
+                    float lip = std::max(2.0f, tile_px * 0.28f);
+                    ImVec2 mc((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+                    float ar = std::max(2.2f, tile_px * 0.26f);
+                    if (t == POKEBW_TILE_LEDGE_S) {
+                        dl->AddRectFilled(ImVec2(x0, mc.y - lip * 0.4f), ImVec2(q1.x, mc.y + lip * 0.6f), IM_COL32(143, 114, 70, 255));
+                        dl->AddRectFilled(ImVec2(x0, mc.y + lip * 0.6f), ImVec2(q1.x, mc.y + lip * 1.3f), IM_COL32(24, 18, 12, 225));
+                        if (tile_px >= 7.0f) {
+                            dl->AddTriangleFilled(ImVec2(mc.x, mc.y + ar * 0.7f), ImVec2(mc.x - ar, mc.y - ar * 0.4f),
+                                                  ImVec2(mc.x + ar, mc.y - ar * 0.4f), IM_COL32(255, 232, 168, 240));
+                        }
+                    } else if (t == POKEBW_TILE_LEDGE_N) {
+                        dl->AddRectFilled(ImVec2(x0, mc.y - lip * 0.6f), ImVec2(q1.x, mc.y + lip * 0.4f), IM_COL32(143, 114, 70, 255));
+                        if (tile_px >= 7.0f) {
+                            dl->AddTriangleFilled(ImVec2(mc.x, mc.y - ar * 0.7f), ImVec2(mc.x - ar, mc.y + ar * 0.4f),
+                                                  ImVec2(mc.x + ar, mc.y + ar * 0.4f), IM_COL32(255, 232, 168, 240));
+                        }
+                    } else if (t == POKEBW_TILE_LEDGE_W) {
+                        dl->AddRectFilled(ImVec2(mc.x - lip * 0.5f, y0), ImVec2(mc.x + lip * 0.5f, q1.y), IM_COL32(143, 114, 70, 255));
+                        if (tile_px >= 7.0f) {
+                            dl->AddTriangleFilled(ImVec2(mc.x - ar * 0.7f, mc.y), ImVec2(mc.x + ar * 0.4f, mc.y - ar),
+                                                  ImVec2(mc.x + ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 240));
+                        }
+                    } else {
+                        dl->AddRectFilled(ImVec2(mc.x - lip * 0.5f, y0), ImVec2(mc.x + lip * 0.5f, q1.y), IM_COL32(143, 114, 70, 255));
+                        if (tile_px >= 7.0f) {
+                            dl->AddTriangleFilled(ImVec2(mc.x + ar * 0.7f, mc.y), ImVec2(mc.x - ar * 0.4f, mc.y - ar),
+                                                  ImVec2(mc.x - ar * 0.4f, mc.y + ar), IM_COL32(255, 232, 168, 240));
+                        }
+                    }
+                }
+
+                /* Elevation contour drop-shadow cast from north higher tile */
+                if (tn != POKEBW_TILE_VOID && map_tile_elev_at(amap, world_x, world_z - 1) > elev) {
+                    dl->AddRectFilled(q0, ImVec2(q1.x, y0 + std::max(2.0f, tile_px * 0.26f)),
+                                      IM_COL32(8, 10, 14, 135));
+                }
             }
         }
     }
 
     /* 2. World-aligned tactical grid */
-    if (tile_px * 4.0f >= 14.0f) {
-        ImU32 grid_col = IM_COL32(28, 72, 74, 52);
+    if ((!have_real_tex || !opts.pip_mode) && tile_px * 4.0f >= 14.0f) {
+        ImU32 grid_col = have_real_tex ? IM_COL32(255, 255, 255, 24) : IM_COL32(28, 72, 74, 52);
         int x_start = (static_cast<int>(std::floor(cam_gx - (p1.x - p0.x) / (2.0f * tile_px))) / 4) * 4;
         int x_end = static_cast<int>(std::ceil(cam_gx + (p1.x - p0.x) / (2.0f * tile_px))) + 4;
         for (int wx = x_start; wx <= x_end; wx += 4) {
@@ -2371,6 +2470,21 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
             float rad = std::clamp(tile_px * 0.33f, 2.8f, 7.0f);
             dl->AddCircleFilled(ep, rad + 1.2f, IM_COL32(0, 0, 0, 235), 10);
             dl->AddCircleFilled(ep, rad, IM_COL32(57, 255, 189, 255), 10);
+        } else if (ent.kind == POKEBW_ENT_CUT_TREE) {
+            float rad = std::clamp(tile_px * 0.40f, 3.6f, 8.8f);
+            dl->AddCircleFilled(ImVec2(ep.x + 1.0f, ep.y + 1.2f), rad, IM_COL32(0, 0, 0, 165), 10);
+            dl->AddCircleFilled(ep, rad + 1.1f, IM_COL32(16, 46, 18, 255), 10);
+            dl->AddCircleFilled(ep, rad, IM_COL32(72, 212, 74, 255), 10);
+            dl->AddLine(ImVec2(ep.x - rad * 0.55f, ep.y + rad * 0.55f),
+                        ImVec2(ep.x + rad * 0.55f, ep.y - rad * 0.55f),
+                        IM_COL32(255, 255, 255, 245), std::max(1.4f, rad * 0.30f));
+        } else if (ent.kind == POKEBW_ENT_BOULDER) {
+            float rad = std::clamp(tile_px * 0.40f, 3.6f, 8.8f);
+            dl->AddCircleFilled(ImVec2(ep.x + 1.0f, ep.y + 1.2f), rad, IM_COL32(0, 0, 0, 165), 8);
+            dl->AddCircleFilled(ep, rad + 1.1f, IM_COL32(26, 20, 14, 255), 8);
+            dl->AddCircleFilled(ep, rad, IM_COL32(182, 144, 102, 255), 8);
+            dl->AddCircleFilled(ImVec2(ep.x - rad * 0.26f, ep.y - rad * 0.26f),
+                                std::max(1.2f, rad * 0.34f), IM_COL32(236, 212, 180, 225), 6);
         }
     }
 
@@ -2634,7 +2748,7 @@ static void draw_map_canvas(const char *id, const PokebwMapSnapshot *amap,
                 for (int e = 0; e < static_cast<int>(amap->entity_count); e++) {
                     const PokebwMapEntity &ent = amap->entities[e];
                     bool is_tr = (ent.kind <= POKEBW_ENT_TRAINER_DEFEATED);
-                    bool is_wl = (ent.kind >= POKEBW_ENT_WILD);
+                    bool is_wl = (ent.kind >= POKEBW_ENT_WILD && ent.kind <= POKEBW_ENT_FOLLOWER);
                     if ((is_tr && !opts.show_trainers) || (is_wl && !opts.show_wilds)) continue;
                     ImVec2 ep = g2s(static_cast<float>(ent.gx) + static_cast<float>(ent.sub_x) / 256.0f,
                                     static_cast<float>(ent.gz) + static_cast<float>(ent.sub_z) / 256.0f);
@@ -4002,13 +4116,20 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                               : (ent.kind == POKEBW_ENT_WILD_SHINY ? 0xFFD938u
                               : (ent.kind == POKEBW_ENT_WILD ? 0x5EEB82u
                               : (ent.kind == POKEBW_ENT_FOLLOWER ? 0x39FFBDu
-                              : (ent.kind == POKEBW_ENT_NPC ? 0x00D5C5u : 0x8C929Eu))));
+                              : (ent.kind == POKEBW_ENT_CUT_TREE ? 0x64E85Au
+                              : (ent.kind == POKEBW_ENT_BOULDER ? 0xD8A868u
+                              : (ent.kind == POKEBW_ENT_NPC ? 0x00D5C5u : 0x8C929Eu))))));
                 draw_dex_panel_frame(dl, rp0, rp1, 3.5f * k,
                                      sel ? 0x3C0812u : 0x181818u,
                                      sel ? ecol : 0x393939u, k * 0.9f, true);
                 ImVec2 ic(rp0.x + 11.0f * k, (rp0.y + rp1.y) * 0.5f);
                 if (ent.kind == POKEBW_ENT_WILD_SHINY) {
                     draw_map_star4(dl, ic, 4.8f * k, IM_COL32(255, 218, 56, 255), IM_COL32(255, 165, 24, 90));
+                } else if (ent.kind == POKEBW_ENT_CUT_TREE) {
+                    dl->AddCircleFilled(ic, 4.4f * k, IM_COL32(72, 212, 74, 255), 10);
+                    dl->AddLine(ImVec2(ic.x - 2.6f * k, ic.y + 2.6f * k),
+                                ImVec2(ic.x + 2.6f * k, ic.y - 2.6f * k),
+                                IM_COL32(255, 255, 255, 245), std::max(1.2f, 1.3f * k));
                 } else {
                     dl->AddCircleFilled(ic, 4.0f * k, eidos_u32(ecol, 255), 12);
                 }
@@ -4021,7 +4142,9 @@ static void draw_map_waypoint_panel(const PokebwMapSnapshot *amap, bool show_col
                                   : (ent.kind == POKEBW_ENT_TRAINER_DEFEATED ? "Defeated Trainer"
                                   : (ent.kind == POKEBW_ENT_WILD_SHINY ? "SHINY Wild Pokemon"
                                   : (ent.kind == POKEBW_ENT_WILD ? "Overworld Wild"
-                                  : (ent.kind == POKEBW_ENT_FOLLOWER ? "Following Partner" : "Overworld NPC"))));
+                                  : (ent.kind == POKEBW_ENT_FOLLOWER ? "Following Partner"
+                                  : (ent.kind == POKEBW_ENT_CUT_TREE ? "HM01 Cut Tree"
+                                  : (ent.kind == POKEBW_ENT_BOULDER ? "HM04 Strength Boulder" : "Overworld NPC"))))));
                 dl->PushClipRect(ImVec2(rp0.x + 20.0f * k, rp0.y),
                                  ImVec2(rp1.x - ow - 12.0f * k, rp1.y), true);
                 dex_draw_text_sz(dl, ImVec2(rp0.x + 21.0f * k, rp0.y + 3.5f * k),
@@ -4203,6 +4326,17 @@ void draw_companion_map_tab(const PokebwGearSnapshot *gear)
             ImGui::SameLine(0.0f, 3.5f * k);
             if (draw_map_chip_toggle("##mc_got", "GOT", 0x9C9C9Cu, s_show_collected, k, chip_h)) {
                 s_show_collected = !s_show_collected;
+            }
+            if (PokebwSettings *mcfg = host_settings_get()) {
+                ImGui::SameLine(0.0f, 3.5f * k);
+                bool real_3d = (mcfg->map_visual_style == 0);
+                if (draw_map_chip_toggle("##mc_3dmap", "3D MAP", 0x39FFBDu, real_3d, k, chip_h)) {
+                    mcfg->map_visual_style = real_3d ? 1 : 0;
+                    host_settings_save();
+                    if (mcfg->map_visual_style == 0) {
+                        host_map_request_submit(1, now_ms);
+                    }
+                }
             }
 
             if (wide) {
@@ -5920,6 +6054,7 @@ void draw_settings_controls_tab(PokebwSettings *cfg)
 void draw_settings_display_tab(PokebwSettings *cfg)
 {
     static const char *const k_ui_themes[] = { "Gen 1 Pokedex", "Classic Slate" };
+    static const char *const k_map_styles[] = { "In-Game 3D Map", "Classic Tactical" };
     static const char *const k_layouts[] = { "Stacked", "Side-by-Side", "One Screen" };
     static const char *const k_themes[] = { "Kosmos", "Plasma", "Harmonia" };
     static const char *const k_resolutions[] = { "Auto", "1x", "2x", "3x", "4x", "5x", "6x" };
@@ -5936,6 +6071,13 @@ void draw_settings_display_tab(PokebwSettings *cfg)
         host_settings_save();
     }
     help_marker("Switch between the Gen 1 Kanto Pokedex theme (red chassis, Eidos LCD UI, symbol controls) and Classic Slate.");
+    if (ImGui::Combo("Mini-Map Style", &cfg->map_visual_style, k_map_styles, 2)) {
+        host_settings_save();
+        if (cfg->map_visual_style == 0) {
+            host_map_request_submit(1, SDL_GetTicks());
+        }
+    }
+    help_marker("In-Game 3D Map renders actual overhead ground, roads, buildings, and trees from your loaded ROM. Classic Tactical uses simplified vector tiles.");
     eidos_combo("Screen Layout",
                 "One Screen uses eidos widescreen 3D + redesigned UI; Stacked/Side-by-Side show both DS screens.",
                 POKEBW_EIDOS_OPT_LAYOUT, k_layouts, 3);
@@ -7489,6 +7631,12 @@ void host_imgui_shutdown(void)
     g_dex_sprite_gen = 0u;
     g_dex_sprite_w = 0;
     g_dex_sprite_h = 0;
+    if (g_map_bg_tex != 0u) {
+        glDeleteTextures(1, &g_map_bg_tex);
+        g_map_bg_tex = 0u;
+    }
+    g_map_bg_tex_gen = 0u;
+    g_map_bg_meta = {};
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

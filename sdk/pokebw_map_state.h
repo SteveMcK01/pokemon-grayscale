@@ -65,7 +65,9 @@ enum {
     POKEBW_ENT_TRAINER_DEFEATED = 2,
     POKEBW_ENT_WILD             = 3,
     POKEBW_ENT_WILD_SHINY       = 4,
-    POKEBW_ENT_FOLLOWER         = 5
+    POKEBW_ENT_FOLLOWER         = 5,
+    POKEBW_ENT_CUT_TREE         = 6,
+    POKEBW_ENT_BOULDER          = 7
 };
 
 typedef struct {
@@ -133,6 +135,23 @@ typedef struct {
     PokebwMapWarp   warps[POKEBW_MAP_MAX_WARPS];
     PokebwMapEntity entities[POKEBW_MAP_MAX_ENTITIES];
 } PokebwMapSnapshot;
+
+#define POKEBW_MAP_TEX_DIM   512u
+#define POKEBW_MAP_TEX_BYTES (POKEBW_MAP_TEX_DIM * POKEBW_MAP_TEX_DIM * 4u)
+
+typedef struct {
+    uint32_t valid;
+    uint16_t zone_id;
+    uint16_t width;
+    uint16_t height;
+    uint8_t  grid_w;
+    uint8_t  grid_h;
+    int16_t  origin_x;
+    int16_t  origin_z;
+    uint8_t  is_outdoor;
+    uint8_t  season;
+    uint16_t pad;
+} PokebwMapTexMeta;
 
 #ifdef __cplusplus
 }

@@ -284,11 +284,6 @@ int bw_battle_view_active(void)
     return battle_on() && real_map();
 }
 
-int bw_battle_view_job_busy(void)
-{
-    return (g_job != NULL || g_warm != NULL || battle_on()) ? 1 : 0;
-}
-
 /* For scripted captures (EIDOS_UI_SCRIPT `wait battle_map`): 1 once this battle's map is built, placed and taken over
  * (the worker done, its scene current), so a picture never shows the battle before its map. */
 int bw_battle_view_ready(void)
@@ -1408,6 +1403,11 @@ static void warm_wait(void)
         free(g_warm);
         g_warm = NULL;
     }
+}
+
+int bw_battle_view_job_busy(void)
+{
+    return (g_job != NULL || g_warm != NULL || battle_on()) ? 1 : 0;
 }
 
 /* Each field frame: a finished build ahead is put away; a new zone starts one. */

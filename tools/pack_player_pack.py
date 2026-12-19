@@ -29,6 +29,7 @@ Supported input files in `--input` directory:
     skateboard_icon.png    -> slots 20 (NCGR), 21 (NCLR)  [24x24 or 32x32]
     hero_xtrans.png        -> slots 22 (LZ10 8bpp NCGR), 23 (256-entry NCLR) [128x192]
     hero_vs.png            -> slots 24 (LZ10 4bpp NCGR), 25 (256-entry NCLR) [128x128]
+    hero_fly.png / .btx0   -> slot  26 (4bpp BTX0) [32x128, 4 frames]
 
   Or pre-encoded raw Nitro files for slots 12..25:
     hero_battle_back.ncgr/.ncbr/.nclr, hero_battle_front.ncgr/.ncbr/.nclr,
@@ -81,6 +82,7 @@ SLOT_NAMES = {
     23: "hero_xtrans.nclr",
     24: "hero_vs.ncgr",
     25: "hero_vs.nclr",
+    26: "hero_fly.btx0",
 }
 
 OW_STEMS = {
@@ -749,6 +751,17 @@ def cmd_pack(inp_dir: pathlib.Path, out_path: pathlib.Path) -> None:
     if 24 in slots:
         slots[24] = ensure_lz10_ncgr(slots[24])
 
+    # 8. Fly Animation Overworld BTX0 sheet (26=hero_fly.btx0, 32x128 4-frame strip)
+    fly_btx = inp_dir / "hero_fly.btx0"
+    fly_nsb = inp_dir / "hero_fly.nsbtx"
+    fly_png = inp_dir / "hero_fly.png"
+    if fly_btx.is_file():
+        slots[26] = fly_btx.read_bytes()
+    elif fly_nsb.is_file():
+        slots[26] = fly_nsb.read_bytes()
+    elif fly_png.is_file():
+        slots[26] = encode_ow_png(fly_png)
+
     if not slots:
         raise RuntimeError(f"No recognized player pack assets found in {inp_dir}")
 
@@ -800,10 +813,14 @@ def selftest() -> None:
         vs_px = [(200, 40, 40, 255) if (16 <= y < 112) else (0, 0, 0, 0) for y in range(128) for _x in range(128)]
         write_png_rgba(d / "hero_vs.png", 128, 128, vs_px)
 
+        fly_px = [(40, 140, 60, 255) if (i % 3 == 0) else (25, 25, 30, 255) for i in range(32 * 128)]
+        write_png_rgba(d / "hero_fly.png", 32, 128, fly_px)
+
         out = d / "test.bwpp"
         cmd_pack(d, out)
         parsed = cmd_inspect(out)
-        assert sorted(parsed.keys()) == [0, 2, 10, 12, 13, 14, 20, 21, 22, 23, 24, 25]
+        assert sorted(parsed.keys()) == [0, 2, 10, 12, 13, 14, 20, 21, 22, 23, 24, 25, 26]
+        assert parsed[26][:4] == b"BTX0" and len(parsed[26]) == 20 + 0x90 + 2048 + 32
         assert parsed[0][:4] == b"BTX0" and len(parsed[0]) == 20 + 0x90 + 16384 + 32
         assert parsed[12][0] == 0x10 and parsed[13][0] == 0x10
         dec12 = decompress_lz10(parsed[12])

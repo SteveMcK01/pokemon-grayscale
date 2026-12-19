@@ -26,12 +26,12 @@ enum {
     POKEBW_PP_SLOT_HERO_BIKE              = 1,  /* objCode 2 (when Bicycle mode) */
     POKEBW_PP_SLOT_HERO_SKATEBOARD        = 2,  /* objCode 2 (when Skateboard mode) */
     POKEBW_PP_SLOT_HERO_SURF              = 3,  /* objCode 3 (Surf / Dive) */
-    POKEBW_PP_SLOT_HERO_ACTION4           = 4,  /* objCode 0x88 (Save / item-get pose) */
-    POKEBW_PP_SLOT_HERO_ACTION5           = 5,  /* objCode 0x8A (Fishing pose) */
-    POKEBW_PP_SLOT_HERO_ACTION6           = 6,  /* objCode 0x8C */
-    POKEBW_PP_SLOT_HERO_ACTION7           = 7,  /* objCode 0x9E */
-    POKEBW_PP_SLOT_HERO_ACTION8           = 8,  /* objCode 0xA0 */
-    POKEBW_PP_SLOT_HERO_ACTION9           = 9,  /* objCode 0x9C */
+    POKEBW_PP_SLOT_HERO_ACTION4           = 4,  /* objCode 0x88/0x89 (Item-get pose, 32x32) */
+    POKEBW_PP_SLOT_HERO_ACTION5           = 5,  /* objCode 0x8A/0x8B (Save / Report pose, 32x32) */
+    POKEBW_PP_SLOT_HERO_ACTION6           = 6,  /* objCode 0x8C/0x8D */
+    POKEBW_PP_SLOT_HERO_ACTION7           = 7,  /* objCode 0x9E/0x9F */
+    POKEBW_PP_SLOT_HERO_ACTION8           = 8,  /* objCode 0xA0/0xA1 (Fishing pose, 64x64) */
+    POKEBW_PP_SLOT_HERO_ACTION9           = 9,  /* objCode 0x9C/0x9D (Sweet Scent / HM command, 32x32) */
     POKEBW_PP_SLOT_VANILLA_HERO_SKATE     = 10, /* objCode 2 (Vanilla boy + Skateboard) */
     POKEBW_PP_SLOT_VANILLA_HEROINE_SKATE  = 11, /* objCode 5 (Vanilla girl + Skateboard) */
     POKEBW_PP_OW_SLOTS                    = 12,
@@ -62,7 +62,10 @@ enum {
     POKEBW_PP_SLOT_HERO_VS_NCGR           = 24,
     POKEBW_PP_SLOT_HERO_VS_NCLR           = 25,
 
-    POKEBW_PP_SLOT_COUNT                  = 26,
+    /* HM Fly cut-in 3D animation sprites (ov021 FLD_WIPE_3DOBJ a/1/1/7 -> a/1/1/5: 32x128 4-frame BTX0) */
+    POKEBW_PP_SLOT_HERO_FLY               = 26,
+
+    POKEBW_PP_SLOT_COUNT                  = 27,
 };
 
 int  pokebw_player_pack_register(void);

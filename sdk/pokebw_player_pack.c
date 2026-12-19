@@ -155,6 +155,7 @@ static const char *const k_slot_filenames[POKEBW_PP_SLOT_COUNT] = {
     "hero_xtrans.nclr",
     "hero_vs.ncgr",
     "hero_vs.nclr",
+    "hero_fly.btx0",
 };
 
 static struct PokebwPackSet g_bundled;
@@ -171,14 +172,35 @@ static uint16_t g_bike_icon_ncgr = 0u;
 static uint16_t g_bike_icon_nclr = 0u;
 static int      g_bike_icon_known = 0;
 
+#define FLY_MEMBER_MAX 8
+
+struct PokebwFlyMember {
+    uint16_t member;
+    uint8_t  is_landing;
+    uint8_t  valid;
+    struct PokebwVfsBackup backup;
+};
+
 static struct PokebwVfsBackup g_orig_table;
 static struct PokebwVfsBackup g_orig_back[3];   /* a/0/7/3 block 0: 0, 1, 7 */
 static struct PokebwVfsBackup g_orig_back_f[3]; /* a/0/7/3 block 1: 8, 9, 15 */
 static struct PokebwVfsBackup g_orig_front[3];  /* a/0/7/2 block 0: 0, 1, 7 */
 static struct PokebwVfsBackup g_orig_front_f[3];/* a/0/7/2 block 1: 8, 9, 15 */
 static struct PokebwVfsBackup g_orig_title[2];  /* a/0/3/1: 5, 4 */
+static struct PokebwVfsBackup g_orig_menu_f[2]; /* a/0/3/1: 7, 6 (female start menu / GTS pal) */
+static struct PokebwVfsBackup g_orig_gts[2];    /* a/0/3/1: 0x0E (male), 0x11 (female) */
+static struct PokebwVfsBackup g_orig_menu_meta[8]; /* a/0/3/1: NCER/NANR 0,1, 2,3, 0xC,0xD, 0xF,0x10 */
+static struct PokebwVfsBackup g_orig_intro[4];  /* a/1/7/0: 6, 7 (male), 10, 11 (female) */
+static struct PokebwVfsBackup g_orig_intro_meta[2]; /* a/1/7/0: NCER 5 (male), 9 (female) */
+static struct PokebwVfsBackup g_orig_ow_walk[2];/* a/0/4/9: 6 (male), 9 (female) for ov194 Name Entry */
 static struct PokebwVfsBackup g_orig_icon[2];   /* a/0/2/5: lo, hi */
 static struct PokebwVfsBackup g_orig_vs[4];     /* a/1/8/0: 0, 1 (NCGR) + 22, 23 (NCLR) */
+
+static uint16_t g_vanilla_ow_pal[2][16];
+static int      g_vanilla_ow_pal_valid[2] = { 0, 0 };
+static struct PokebwFlyMember g_fly_members[FLY_MEMBER_MAX];
+static int      g_fly_member_count = 0;
+static int      g_fly_logged = 0;
 
 static int      g_applied_pack_mode = -1;
 static int      g_applied_skate_mode = -1;
@@ -190,6 +212,7 @@ static uint32_t g_pack_version = 1u;
 static int  g_in_alloc_string = 0;
 
 /* Weak engine/game references */
+extern int         avatar_init(void) POKEBW_PP_WEAK;
 extern void       *bw_ds_ptr(uint32_t addr) POKEBW_PP_WEAK;
 extern const void *bw_arm9_rodata(uint32_t addr, uint32_t size) POKEBW_PP_WEAK;
 extern void        ui_assets_reset(void) POKEBW_PP_WEAK;
@@ -590,6 +613,14 @@ static const struct PokebwPackSlot *pick_slot(int pack_mode, uint32_t slot)
     return NULL;
 }
 
+static int slot_is_64x64(const struct PokebwPackSlot *s)
+{
+    if (s == NULL || !s->ow_has_tex) {
+        return 0;
+    }
+    return ((s->ow_tex_size >> 3) & 7u) >= 3u && (s->ow_tex_size & 7u) >= 3u;
+}
+
 static const struct PokebwPackSlot *pick_ow_slot_for_objcode(
     uint32_t objCode, int pack_mode, int skate_mode)
 {
@@ -641,24 +672,51 @@ static const struct PokebwPackSlot *pick_ow_slot_for_objcode(
         }
         break;
     case 3u:    /* Male Surf / Dive */
+    case 6u:    /* Female Surf / Dive */
         if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_SURF);
         break;
-    case 0x88u: /* Hero action 4 */
+    case 0x88u: /* Hero Item-get / action 4 */
+    case 0x89u: /* Heroine Item-get / action 4 */
         if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION4);
         break;
-    case 0x8Au: /* Hero fishing (action 5) */
-        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION5);
+    case 0x8Au: /* Hero Save / Report (32x32, form slot 5) */
+    case 0x8Bu: /* Heroine Save / Report (32x32, form slot 5) */
+        if (pack_mode > 0) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION5);
+            if (slot_is_64x64(s)) {
+                /* Legacy user pack safety: never bind 64x64 fishing sheet to 32x32 Save slot */
+                const struct PokebwPackSlot *s8 = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION8);
+                if (s8 != NULL && !slot_is_64x64(s8)) {
+                    s = s8;
+                } else {
+                    s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION4);
+                }
+            }
+        }
         break;
     case 0x8Cu:
+    case 0x8Du:
         if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION6);
         break;
     case 0x9Eu:
+    case 0x9Fu:
         if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION7);
         break;
-    case 0xA0u:
-        if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION8);
+    case 0xA0u: /* Hero Fishing (64x64, form slot 8) */
+    case 0xA1u: /* Heroine Fishing (64x64, form slot 8) */
+        if (pack_mode > 0) {
+            s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION8);
+            if (!slot_is_64x64(s)) {
+                /* Legacy user pack safety: fall back to ACTION5 if it holds the 64x64 fishing sheet */
+                const struct PokebwPackSlot *s5 = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION5);
+                if (slot_is_64x64(s5)) {
+                    s = s5;
+                }
+            }
+        }
         break;
-    case 0x9Cu:
+    case 0x9Cu: /* Hero Sweet Scent / HM (32x32, form slot 9) */
+    case 0x9Du: /* Heroine Sweet Scent / HM (32x32, form slot 9) */
         if (pack_mode > 0) s = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_ACTION9);
         break;
     default:
@@ -721,10 +779,46 @@ static void apply_vfs_member_lz10(
     }
 }
 
+/* Forward declarations for runtime asset patchers defined below */
+static uint8_t *decompress_lz10_buf(const uint8_t *src, uint32_t src_len, uint32_t *out_len);
+static const uint8_t *find_nitro_section(const uint8_t *buf, uint32_t size, const char *magic, uint32_t *out_sec_size);
+static void apply_fly_name_menu_intro_patches(int pack_mode);
+
+static uint8_t *wrap_lz10_literal(const uint8_t *src, uint32_t sz, uint32_t *out_sz)
+{
+    uint32_t blocks, total, s = 0u, d = 4u;
+    uint8_t *lz;
+    if (src == NULL || sz == 0u || sz >= (1u << 24)) {
+        return NULL;
+    }
+    blocks = (sz + 7u) / 8u;
+    total = 4u + sz + blocks;
+    lz = (uint8_t *)malloc(total);
+    if (lz == NULL) {
+        return NULL;
+    }
+    lz[0] = 0x10u;
+    lz[1] = (uint8_t)(sz & 0xFFu);
+    lz[2] = (uint8_t)((sz >> 8) & 0xFFu);
+    lz[3] = (uint8_t)((sz >> 16) & 0xFFu);
+    while (s < sz) {
+        uint32_t chunk = sz - s;
+        if (chunk > 8u) chunk = 8u;
+        lz[d++] = 0x00u;
+        memcpy(lz + d, src + s, chunk);
+        s += chunk;
+        d += chunk;
+    }
+    *out_sz = d;
+    return lz;
+}
+
 static void apply_non_ow_vfs(int pack_mode, int skate_mode)
 {
-    static const uint16_t k_player_codes[11] = {
-        1u, 2u, 3u, 4u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Eu, 0xA0u, 0x9Cu
+    static const uint16_t k_player_codes[18] = {
+        1u, 2u, 3u, 4u, 5u, 6u,
+        0x88u, 0x89u, 0x8Au, 0x8Bu, 0x8Cu, 0x8Du,
+        0x9Cu, 0x9Du, 0x9Eu, 0x9Fu, 0xA0u, 0xA1u
     };
     const struct PokebwPackSlot *icon_ncgr = NULL;
     const struct PokebwPackSlot *icon_nclr = NULL;
@@ -749,10 +843,15 @@ static void apply_non_ow_vfs(int pack_mode, int skate_mode)
 
     g_pack_version++;
 
-    /* Title / X-Menu small sprite (a/0/3/1: members 5 NCGR, 4 NCLR) */
-    apply_vfs_member("a/0/3/1", 5u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCGR), &g_orig_title[0]);
-    apply_vfs_member("a/0/3/1", 4u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCLR), &g_orig_title[1]);
-    bw_vfs_flush_path("a/0/3/1");
+    /* Fly (a/1/1/5), Name Entry (a/0/4/9 6/9), Start Menu/GTS (a/0/3/1), New Game Intro (a/1/7/0) */
+    apply_fly_name_menu_intro_patches(pack_mode);
+
+    /* Explicit user-pack override for DS-mode Start Menu male sprite (a/0/3/1: 5 NCGR, 4 NCLR) */
+    if (pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCGR) != NULL) {
+        apply_vfs_member("a/0/3/1", 5u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCGR), &g_orig_title[0]);
+        apply_vfs_member("a/0/3/1", 4u, pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_TITLE_NCLR), &g_orig_title[1]);
+        bw_vfs_flush_path("a/0/3/1");
+    }
 
     /* VS Cut-In mugshot (ov021 FLD3D_CI a/1/8/0: 0,1 LZ10 NCGR + 22,23 NCLR) */
     apply_vfs_member_lz10("a/1/8/0", 0u,  pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_VS_NCGR), &g_orig_vs[0]);
@@ -829,8 +928,15 @@ int pokebw_player_pack_register(void)
     g_bundled_v2_ow_base = g_bundled_ow_base + POKEBW_PP_OW_SLOTS;
     g_user_ow_base = g_bundled_v2_ow_base + POKEBW_PP_OW_SLOTS;
 
+    /* Ensure engine/avatar caches vanilla Hilbert/Hilda palettes before any VFS override */
+    if (avatar_init != NULL) {
+        (void)avatar_init();
+    }
+
     /* Back up vanilla assets so toggling back to Vanilla/Bicycle is lossless */
     backup_arc_member("a/0/4/8", 0u, &g_orig_table);
+    backup_arc_member("a/0/4/9", 6u, &g_orig_ow_walk[0]);
+    backup_arc_member("a/0/4/9", 9u, &g_orig_ow_walk[1]);
     backup_arc_member("a/0/7/3", 0u,  &g_orig_back[0]);
     backup_arc_member("a/0/7/3", 1u,  &g_orig_back[1]);
     backup_arc_member("a/0/7/3", 7u,  &g_orig_back[2]);
@@ -845,10 +951,105 @@ int pokebw_player_pack_register(void)
     backup_arc_member("a/0/7/2", 15u, &g_orig_front_f[2]);
     backup_arc_member("a/0/3/1", 5u, &g_orig_title[0]);
     backup_arc_member("a/0/3/1", 4u, &g_orig_title[1]);
+    backup_arc_member("a/0/3/1", 7u, &g_orig_menu_f[0]);
+    backup_arc_member("a/0/3/1", 6u, &g_orig_menu_f[1]);
+    backup_arc_member("a/0/3/1", 0x0Eu, &g_orig_gts[0]);
+    backup_arc_member("a/0/3/1", 0x11u, &g_orig_gts[1]);
+    backup_arc_member("a/0/3/1", 0u,    &g_orig_menu_meta[0]);
+    backup_arc_member("a/0/3/1", 1u,    &g_orig_menu_meta[1]);
+    backup_arc_member("a/0/3/1", 2u,    &g_orig_menu_meta[2]);
+    backup_arc_member("a/0/3/1", 3u,    &g_orig_menu_meta[3]);
+    backup_arc_member("a/0/3/1", 0x0Cu, &g_orig_menu_meta[4]);
+    backup_arc_member("a/0/3/1", 0x0Du, &g_orig_menu_meta[5]);
+    backup_arc_member("a/0/3/1", 0x0Fu, &g_orig_menu_meta[6]);
+    backup_arc_member("a/0/3/1", 0x10u, &g_orig_menu_meta[7]);
+    backup_arc_member("a/1/7/0", 6u,  &g_orig_intro[0]);
+    backup_arc_member("a/1/7/0", 7u,  &g_orig_intro[1]);
+    backup_arc_member("a/1/7/0", 10u, &g_orig_intro[2]);
+    backup_arc_member("a/1/7/0", 11u, &g_orig_intro[3]);
+    backup_arc_member("a/1/7/0", 5u,  &g_orig_intro_meta[0]);
+    backup_arc_member("a/1/7/0", 9u,  &g_orig_intro_meta[1]);
     backup_arc_member("a/1/8/0", 0u,  &g_orig_vs[0]);
     backup_arc_member("a/1/8/0", 1u,  &g_orig_vs[1]);
     backup_arc_member("a/1/8/0", 22u, &g_orig_vs[2]);
     backup_arc_member("a/1/8/0", 23u, &g_orig_vs[3]);
+
+    /* Extract vanilla Hilbert/Hilda overworld 16-color BGR555 palettes for Fly texture matching */
+    {
+        int vi;
+        for (vi = 0; vi < 2; vi++) {
+            const uint8_t *btx = g_orig_ow_walk[vi].data;
+            uint32_t sz = g_orig_ow_walk[vi].size;
+            uint32_t tex_off = 0u;
+            if (!g_orig_ow_walk[vi].valid || btx == NULL || sz < 0x54u) {
+                continue;
+            }
+            if (memcmp(btx, "TEX0", 4) == 0) {
+                tex_off = 0u;
+            } else if (memcmp(btx, "BTX0", 4) == 0) {
+                uint32_t sec = rd32_le(btx + 0x10u);
+                if (sec >= 0x10u && sec + 0x3Cu <= sz && memcmp(btx + sec, "TEX0", 4) == 0) {
+                    tex_off = sec;
+                }
+            }
+            if (tex_off + 0x3Cu <= sz) {
+                uint32_t pal_ofs = tex_off + rd32_le(btx + tex_off + 0x38u);
+                if (pal_ofs + 32u <= sz) {
+                    int c;
+                    for (c = 0; c < 16; c++) {
+                        g_vanilla_ow_pal[vi][c] = rd16_le(btx + pal_ofs + (uint32_t)c * 2u);
+                    }
+                    g_vanilla_ow_pal_valid[vi] = 1;
+                }
+            }
+        }
+    }
+
+    /* Discover HM Fly cut-in BMD0/TEX0 members from a/1/1/7 (sequences 11, 12, 18, 19) */
+    {
+        static const struct { uint32_t seq_id; uint8_t is_landing; } k_fly_seqs[4] = {
+            { 11u, 0u }, /* male takeoff */
+            { 12u, 1u }, /* male landing */
+            { 18u, 0u }, /* female takeoff */
+            { 19u, 1u }, /* female landing */
+        };
+        BwArcFile arc_seq;
+        g_fly_member_count = 0;
+        memset(g_fly_members, 0, sizeof(g_fly_members));
+        if (bw_arc_open(&arc_seq, "a/1/1/7") == 0) {
+            size_t si;
+            for (si = 0u; si < 4u; si++) {
+                uint32_t seq_id = k_fly_seqs[si].seq_id;
+                uint8_t rec[36];
+                int ti;
+                if (seq_id >= arc_seq.count) continue;
+                if (bw_arc_read_member(&arc_seq, seq_id, rec, sizeof(rec)) < 12) continue;
+                for (ti = 0; ti < 2; ti++) {
+                    uint16_t mid = rd16_le(rec + 8u + (uint32_t)ti * 2u);
+                    int exists = 0, ei;
+                    if (mid == 0xFFFFu) continue;
+                    for (ei = 0; ei < g_fly_member_count; ei++) {
+                        if (g_fly_members[ei].member == mid) {
+                            exists = 1;
+                            break;
+                        }
+                    }
+                    if (!exists && g_fly_member_count < FLY_MEMBER_MAX) {
+                        struct PokebwFlyMember *fm = &g_fly_members[g_fly_member_count++];
+                        fm->member = mid;
+                        fm->is_landing = k_fly_seqs[si].is_landing;
+                        backup_arc_member("a/1/1/5", mid, &fm->backup);
+                        fm->valid = (uint8_t)fm->backup.valid;
+                        fprintf(stderr, "eidos: player_pack: fly seq %u trackA[%d] -> a/1/1/5[%u] (%s, %u bytes)\n",
+                                (unsigned)seq_id, ti, (unsigned)mid,
+                                fm->is_landing ? "land" : "takeoff",
+                                (unsigned)fm->backup.size);
+                    }
+                }
+            }
+            bw_arc_close(&arc_seq);
+        }
+    }
 
     if (bw_arm9_rodata != NULL) {
         const uint8_t *tab = (const uint8_t *)bw_arm9_rodata(
@@ -896,12 +1097,19 @@ static int is_player_objcode(uint32_t objCode)
     case 3u:
     case 4u:
     case 5u:
+    case 6u:
     case 0x88u:
+    case 0x89u:
     case 0x8Au:
+    case 0x8Bu:
     case 0x8Cu:
+    case 0x8Du:
     case 0x9Cu:
+    case 0x9Du:
     case 0x9Eu:
+    case 0x9Fu:
     case 0xA0u:
+    case 0xA1u:
         return 1;
     default:
         return 0;
@@ -1020,8 +1228,10 @@ void pokebw_player_pack_on_field_tick(void *gameSystem, void *fieldMap)
                 if (cont != NULL &&
                     ov021_FLDMMDL_BLACT_FindRes != NULL &&
                     ov021_FLDMMDL_BLACT_DeleteRes != NULL) {
-                    const uint16_t k_evict_codes[12] = {
-                        cur, 1u, 2u, 3u, 4u, 5u, 0x88u, 0x8Au, 0x8Cu, 0x9Cu, 0x9Eu, 0xA0u
+                    const uint16_t k_evict_codes[19] = {
+                        cur, 1u, 2u, 3u, 4u, 5u, 6u,
+                        0x88u, 0x89u, 0x8Au, 0x8Bu, 0x8Cu, 0x8Du,
+                        0x9Cu, 0x9Du, 0x9Eu, 0x9Fu, 0xA0u, 0xA1u
                     };
                     size_t ei;
                     for (ei = 0u; ei < sizeof(k_evict_codes) / sizeof(k_evict_codes[0]); ei++) {
@@ -1660,6 +1870,1242 @@ void __wrap_ov174_LOCAL_TVT_CHARA_Update(uint8_t *p, uint8_t *q)
                     0x3000u);
             }
         }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Runtime patchers: Fly (a/1/1/5), Name Entry (a/0/4/9 6/9),          */
+/* Start Menu & GTS (a/0/3/1), and New Game Intro (a/1/7/0)            */
+/* ------------------------------------------------------------------ */
+
+struct Btx0IndexedView {
+    const uint8_t *texels;
+    uint32_t       n_frames;
+    uint16_t       pal[16];
+};
+
+static int decode_btx0_indexed(const struct PokebwPackSlot *slot, struct Btx0IndexedView *out)
+{
+    const uint8_t *btx;
+    uint32_t n, tex_off = 0u, ofs_tex, ofs_pal, texel_bytes, i;
+
+    if (slot == NULL || slot->data == NULL || slot->size < 0x54u || out == NULL) {
+        return 0;
+    }
+    btx = slot->data;
+    n = slot->size;
+    if (memcmp(btx, "TEX0", 4) == 0) {
+        tex_off = 0u;
+    } else if (memcmp(btx, "BTX0", 4) == 0) {
+        uint32_t sec_off = rd32_le(btx + 0x10u);
+        if (sec_off >= 0x10u && sec_off + 0x3Cu <= n &&
+            memcmp(btx + sec_off, "TEX0", 4) == 0) {
+            tex_off = sec_off;
+        } else {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    ofs_tex = tex_off + rd32_le(btx + tex_off + 0x14u);
+    ofs_pal = tex_off + rd32_le(btx + tex_off + 0x38u);
+    if (ofs_tex >= n || ofs_pal <= ofs_tex || ofs_pal + 32u > n) {
+        return 0;
+    }
+    texel_bytes = ofs_pal - ofs_tex;
+    if (texel_bytes < 512u) {
+        return 0;
+    }
+    out->texels = btx + ofs_tex;
+    out->n_frames = texel_bytes / 512u;
+    for (i = 0u; i < 16u; i++) {
+        out->pal[i] = rd16_le(btx + ofs_pal + i * 2u);
+    }
+    return 1;
+}
+
+/* Minimal Nitro G3D dictionary parser (TEX0 tex_dict / pal_dict) */
+struct NitroDictView {
+    uint32_t       count;
+    uint32_t       entry_size;
+    const uint8_t *records;
+    const uint8_t *names;
+};
+
+static int parse_nitro_dict(const uint8_t *base, uint32_t size, uint32_t off, struct NitroDictView *out)
+{
+    uint32_t count, sub, names_off;
+    if (base == NULL || off + 16u > size) {
+        return 0;
+    }
+    count = base[off + 1u];
+    sub = off + 8u + (count + 1u) * 4u;
+    if (sub + 4u > size) {
+        return 0;
+    }
+    out->count = count;
+    out->entry_size = rd16_le(base + sub);
+    names_off = off + rd16_le(base + sub + 2u);
+    if (out->entry_size == 0u || sub + 4u + count * out->entry_size > names_off ||
+        names_off + count * 16u > size) {
+        return 0;
+    }
+    out->records = base + sub + 4u;
+    out->names = base + names_off;
+    return 1;
+}
+
+static void nitro_dict_name(const struct NitroDictView *d, uint32_t idx, char out[17])
+{
+    uint32_t j;
+    out[0] = '\0';
+    if (d == NULL || idx >= d->count) {
+        return;
+    }
+    for (j = 0u; j < 16u; j++) {
+        char c = (char)d->names[idx * 16u + j];
+        out[j] = c;
+        if (c == '\0') {
+            return;
+        }
+    }
+    out[16] = '\0';
+}
+
+static int ascii_strcasestr(const char *hay, const char *needle)
+{
+    size_t nl;
+    if (hay == NULL || needle == NULL) {
+        return 0;
+    }
+    nl = strlen(needle);
+    if (nl == 0u) {
+        return 1;
+    }
+    for (; *hay != '\0'; hay++) {
+        size_t i;
+        for (i = 0u; i < nl && hay[i] != '\0'; i++) {
+            unsigned char a = (unsigned char)hay[i];
+            unsigned char b = (unsigned char)needle[i];
+            if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + 32u);
+            if (b >= 'A' && b <= 'Z') b = (unsigned char)(b + 32u);
+            if (a != b) break;
+        }
+        if (i == nl) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1. Name Entry direct a/0/4/9 members 6 & 9 in-place TEX0 patcher */
+static void patch_btx0_walk_inplace(
+    const char *arc, uint32_t member,
+    const struct PokebwVfsBackup *backup,
+    const struct Btx0IndexedView *walk)
+{
+    uint8_t *buf;
+    uint32_t sz, tex_off = 0u, tex_sz, tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
+    struct NitroDictView td, pd;
+
+    if (backup == NULL || !backup->valid || backup->data == NULL || backup->size < 0x54u || walk == NULL) {
+        return;
+    }
+    sz = backup->size;
+    buf = (uint8_t *)malloc(sz);
+    if (buf == NULL) {
+        return;
+    }
+    memcpy(buf, backup->data, sz);
+
+    if (memcmp(buf, "TEX0", 4) == 0) {
+        tex_off = 0u;
+    } else if (memcmp(buf, "BTX0", 4) == 0) {
+        uint32_t sec = rd32_le(buf + 0x10u);
+        if (sec >= 0x10u && sec + 0x3Cu <= sz && memcmp(buf + sec, "TEX0", 4) == 0) {
+            tex_off = sec;
+        } else {
+            free(buf);
+            return;
+        }
+    } else {
+        free(buf);
+        return;
+    }
+    tex_sz = sz - tex_off;
+    if (tex_sz < 0x3Cu) {
+        free(buf);
+        return;
+    }
+    tex_data_ofs = rd32_le(buf + tex_off + 0x14u);
+    pal_data_ofs = rd32_le(buf + tex_off + 0x38u);
+    if (!parse_nitro_dict(buf + tex_off, tex_sz, 0x3Cu, &td) || td.entry_size != 8u) {
+        free(buf);
+        return;
+    }
+    for (ti = 0u; ti < td.count; ti++) {
+        const uint8_t *rec = td.records + ti * 8u;
+        uint32_t e_off = tex_data_ofs + (uint32_t)rd16_le(rec) * 8u;
+        uint16_t params = rd16_le(rec + 2u);
+        uint32_t w = 8u << ((params >> 4) & 7u);
+        uint32_t h = 8u << ((params >> 7) & 7u);
+        uint32_t fmt = (params >> 10) & 7u;
+        if (fmt != 3u) {
+            continue;
+        }
+        if (td.count >= 4u && w == 32u && h == 32u && e_off + 512u <= tex_sz) {
+            uint32_t fi = ti % walk->n_frames;
+            memcpy(buf + tex_off + e_off, walk->texels + fi * 512u, 512u);
+        } else if (td.count == 1u && w == 32u && h >= 32u) {
+            uint32_t frames = h / 32u;
+            if (frames > walk->n_frames) frames = walk->n_frames;
+            if (e_off + frames * 512u <= tex_sz) {
+                memcpy(buf + tex_off + e_off, walk->texels, frames * 512u);
+            }
+        }
+    }
+    if (pal_data_ofs + 32u <= tex_sz) {
+        uint32_t c;
+        for (c = 0u; c < 16u; c++) {
+            wr16_le(buf + tex_off + pal_data_ofs + c * 2u, walk->pal[c]);
+        }
+    }
+    pal_dict_ofs = 0x3Cu + rd16_le(buf + tex_off + 0x3Eu);
+    if (parse_nitro_dict(buf + tex_off, tex_sz, pal_dict_ofs, &pd) && pd.entry_size == 4u) {
+        for (pi = 0u; pi < pd.count; pi++) {
+            uint32_t po = pal_data_ofs + (uint32_t)rd16_le(pd.records + pi * 4u) * 8u;
+            if (po + 32u <= tex_sz) {
+                uint32_t c;
+                for (c = 0u; c < 16u; c++) {
+                    wr16_le(buf + tex_off + po + c * 2u, walk->pal[c]);
+                }
+            }
+        }
+    }
+
+    (void)bw_vfs_mem_set("", arc, member, buf, sz);
+    free(buf);
+}
+
+/* 2. HM Fly cut-in a/1/1/5 BMD0/BTX0 in-place TEX0 patcher */
+static int bgr555_dist(uint16_t a, uint16_t b)
+{
+    int dr = (int)(a & 31u) - (int)(b & 31u);
+    int dg = (int)((a >> 5) & 31u) - (int)((b >> 5) & 31u);
+    int db = (int)((a >> 10) & 31u) - (int)((b >> 10) & 31u);
+    if (dr < 0) dr = -dr;
+    if (dg < 0) dg = -dg;
+    if (db < 0) db = -db;
+    return dr + dg + db;
+}
+
+static int is_fly_hero_texture(
+    const char *tex_name, const char *pal_name,
+    uint32_t w, uint32_t h, uint32_t fmt,
+    const uint16_t *orig_pal, uint32_t n_pal_cols)
+{
+    static const char *const k_reject[] = {
+        "kage", "shadow", "bird", "tori", "hane", "feather",
+        "kaze", "wind", "smoke", "kemuri", "cloud", "kumo",
+        "ef_", "eff_", "aura", "ring", "star", "line",
+        "hikari", "light", "mask", "bg"
+    };
+    static const char *const k_accept[] = {
+        "hero", "boy", "girl", "player", "pl_",
+        "h01", "h02", "f01", "m01", "w01",
+        "shujin", "chara", "tr_", "pc_"
+    };
+    size_t i;
+
+    for (i = 0u; i < sizeof(k_reject) / sizeof(k_reject[0]); i++) {
+        if (ascii_strcasestr(tex_name, k_reject[i]) || ascii_strcasestr(pal_name, k_reject[i])) {
+            return 0;
+        }
+    }
+    for (i = 0u; i < sizeof(k_accept) / sizeof(k_accept[0]); i++) {
+        if (ascii_strcasestr(tex_name, k_accept[i]) || ascii_strcasestr(pal_name, k_accept[i])) {
+            return 1;
+        }
+    }
+    if (w < 16u || h < 16u || fmt == 7u || orig_pal == NULL || n_pal_cols < 4u) {
+        return 0;
+    }
+    {
+        int vi;
+        for (vi = 0; vi < 2; vi++) {
+            uint32_t matched = 0u, ci, vc;
+            int has_skin = 0;
+            if (!g_vanilla_ow_pal_valid[vi]) continue;
+            for (ci = 1u; ci < n_pal_cols && ci < 16u; ci++) {
+                uint16_t c = orig_pal[ci];
+                int r = (int)(c & 31u);
+                int g = (int)((c >> 5) & 31u);
+                int b = (int)((c >> 10) & 31u);
+                if ((r <= 2 && g <= 2 && b <= 2) || (r >= 29 && g >= 29 && b >= 29)) {
+                    continue;
+                }
+                if (r >= 18 && g >= 12 && b >= 8 && r > b) {
+                    has_skin = 1;
+                }
+                for (vc = 1u; vc < 16u; vc++) {
+                    uint16_t v = g_vanilla_ow_pal[vi][vc];
+                    int vr = (int)(v & 31u);
+                    int vg = (int)((v >> 5) & 31u);
+                    int vb = (int)((v >> 10) & 31u);
+                    if ((vr <= 2 && vg <= 2 && vb <= 2) || (vr >= 29 && vg >= 29 && vb >= 29)) {
+                        continue;
+                    }
+                    if (bgr555_dist(c, v) <= 4) {
+                        matched++;
+                        break;
+                    }
+                }
+            }
+            if (matched >= 4u && has_skin) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static uint32_t nitro_tex_bytes(uint32_t fmt, uint32_t w, uint32_t h)
+{
+    uint32_t n = w * h;
+    switch (fmt) {
+    case 2u: return n / 4u;
+    case 3u: return n / 2u;
+    case 1u: case 4u: case 6u: return n;
+    case 7u: return n * 2u;
+    default: return 0u;
+    }
+}
+
+static uint32_t read_tex_pixel_idx(const uint8_t *tx, uint32_t fmt, uint32_t w, uint32_t x, uint32_t y)
+{
+    uint32_t px = y * w + x;
+    switch (fmt) {
+    case 3u: {
+        uint8_t b = tx[px >> 1];
+        return (px & 1u) ? (uint32_t)(b >> 4) : (uint32_t)(b & 0x0Fu);
+    }
+    case 4u: return (uint32_t)tx[px];
+    case 1u: return (uint32_t)(tx[px] & 0x1Fu);
+    case 6u: return (uint32_t)(tx[px] & 7u);
+    case 7u: return (uint32_t)(rd16_le(tx + px * 2u) & 0x8000u) ? 1u : 0u;
+    default: return 0u;
+    }
+}
+
+static void write_tex_pixel(uint8_t *tx, uint32_t fmt, uint32_t w, uint32_t x, uint32_t y, uint32_t pi, uint16_t bgr)
+{
+    uint32_t px = y * w + x;
+    switch (fmt) {
+    case 3u: {
+        uint8_t *bp = &tx[px >> 1];
+        if ((px & 1u) != 0u) {
+            *bp = (uint8_t)((*bp & 0x0Fu) | ((pi & 0x0Fu) << 4));
+        } else {
+            *bp = (uint8_t)((*bp & 0xF0u) | (pi & 0x0Fu));
+        }
+        break;
+    }
+    case 4u:
+        tx[px] = (uint8_t)(pi & 0xFFu);
+        break;
+    case 1u:
+        tx[px] = (pi == 0u) ? 0u : (uint8_t)((7u << 5) | (pi & 0x1Fu));
+        break;
+    case 6u:
+        tx[px] = (pi == 0u) ? 0u : (uint8_t)((31u << 3) | (pi & 0x07u));
+        break;
+    case 7u:
+        wr16_le(tx + px * 2u, (pi == 0u) ? 0u : (uint16_t)(0x8000u | (bgr & 0x7FFFu)));
+        break;
+    default:
+        break;
+    }
+}
+
+static void blit_fly_pose_to_tex(
+    uint8_t *tx, uint32_t fmt, uint32_t tw, uint32_t th,
+    uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh,
+    const struct Btx0IndexedView *fly, uint32_t pose_idx)
+{
+    uint32_t fidx = (fly->n_frames > 0u) ? (pose_idx % fly->n_frames) : 0u;
+    const uint8_t *src = fly->texels + fidx * 512u;
+    uint32_t x, y;
+    for (y = 0u; y < dh && dy + y < th; y++) {
+        uint32_t sy = (dh == 32u) ? y : ((y * 32u) / dh);
+        for (x = 0u; x < dw && dx + x < tw; x++) {
+            uint32_t sx = (dw == 32u) ? x : ((x * 32u) / dw);
+            uint32_t spi = sy * 32u + sx;
+            uint8_t sb = src[spi >> 1];
+            uint32_t pi = (spi & 1u) ? (uint32_t)(sb >> 4) : (uint32_t)(sb & 0x0Fu);
+            if (fmt == 6u && pi > 7u) {
+                pi = 1u + (pi % 7u);
+            }
+            write_tex_pixel(tx, fmt, tw, dx + x, dy + y, pi, fly->pal[pi & 15u]);
+        }
+    }
+}
+
+static int patch_fly_tex0_block(
+    uint8_t *tex0, uint32_t tex_sz,
+    const struct Btx0IndexedView *fly,
+    uint32_t member, int is_landing, int *io_match_counter)
+{
+    static const uint8_t k_takeoff_seq[4] = { 0u, 1u, 2u, 2u };
+    static const uint8_t k_landing_seq[4] = { 2u, 3u, 3u, 0u };
+    struct NitroDictView td, pd;
+    uint32_t tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
+    int patched_any = 0;
+
+    if (tex0 == NULL || tex_sz < 0x3Cu || memcmp(tex0, "TEX0", 4) != 0) {
+        return 0;
+    }
+    tex_data_ofs = rd32_le(tex0 + 0x14u);
+    pal_data_ofs = rd32_le(tex0 + 0x38u);
+    if (tex_data_ofs >= tex_sz || pal_data_ofs > tex_sz || pal_data_ofs < tex_data_ofs) {
+        return 0;
+    }
+    if (!parse_nitro_dict(tex0, tex_sz, 0x3Cu, &td) || td.entry_size != 8u) {
+        return 0;
+    }
+    pal_dict_ofs = 0x3Cu + rd16_le(tex0 + 0x3Eu);
+    if (!parse_nitro_dict(tex0, tex_sz, pal_dict_ofs, &pd) || pd.entry_size != 4u) {
+        memset(&pd, 0, sizeof(pd));
+    }
+
+    for (ti = 0u; ti < td.count; ti++) {
+        const uint8_t *rec = td.records + ti * 8u;
+        char tname[17], pname[17], want[24];
+        uint32_t off = tex_data_ofs + (uint32_t)rd16_le(rec) * 8u;
+        uint16_t params = rd16_le(rec + 2u);
+        uint32_t w = 8u << ((params >> 4) & 7u);
+        uint32_t h = 8u << ((params >> 7) & 7u);
+        uint32_t fmt = (params >> 10) & 7u;
+        uint32_t tbytes = nitro_tex_bytes(fmt, w, h);
+        uint32_t chosen_pi = 0xFFFFFFFFu;
+        uint32_t pal_ofs = 0u, n_pal_cols = 0u, ci;
+        uint16_t orig_pal[16];
+        int match;
+
+        nitro_dict_name(&td, ti, tname);
+        pname[0] = '\0';
+        memset(orig_pal, 0, sizeof(orig_pal));
+        if (tbytes == 0u || off + tbytes > tex_sz) {
+            continue;
+        }
+        if (fmt != 7u && pd.count > 0u) {
+            snprintf(want, sizeof(want), "%s_pl", tname);
+            for (pi = 0u; pi < pd.count; pi++) {
+                char cand[17];
+                nitro_dict_name(&pd, pi, cand);
+                if (strcmp(cand, want) == 0) {
+                    chosen_pi = pi;
+                    break;
+                }
+            }
+            if (chosen_pi == 0xFFFFFFFFu) {
+                for (pi = 0u; pi < pd.count; pi++) {
+                    char cand[17];
+                    nitro_dict_name(&pd, pi, cand);
+                    if (strcmp(cand, tname) == 0) {
+                        chosen_pi = pi;
+                        break;
+                    }
+                }
+            }
+            if (chosen_pi == 0xFFFFFFFFu) {
+                chosen_pi = (ti < pd.count) ? ti : 0u;
+            }
+            nitro_dict_name(&pd, chosen_pi, pname);
+            pal_ofs = pal_data_ofs + (uint32_t)rd16_le(pd.records + chosen_pi * 4u) * 8u;
+            if (pal_ofs < tex_sz) {
+                n_pal_cols = (tex_sz - pal_ofs) / 2u;
+                if (n_pal_cols > 16u) n_pal_cols = 16u;
+                for (ci = 0u; ci < n_pal_cols; ci++) {
+                    orig_pal[ci] = rd16_le(tex0 + pal_ofs + ci * 2u);
+                }
+            }
+        }
+
+        match = is_fly_hero_texture(tname, pname, w, h, fmt, orig_pal, n_pal_cols);
+        if (!g_fly_logged) {
+            fprintf(stderr, "eidos: player_pack: fly a/1/1/5[%u] tex[%u] '%s' %ux%u fmt=%u pal='%s' -> %s\n",
+                    (unsigned)member, (unsigned)ti, tname,
+                    (unsigned)w, (unsigned)h, (unsigned)fmt, pname,
+                    match ? "PATCH" : "skip");
+        }
+        if (!match) {
+            continue;
+        }
+        if (fmt != 3u && fmt != 4u && fmt != 1u && fmt != 6u && fmt != 7u) {
+            continue;
+        }
+
+        {
+            uint8_t *tx = tex0 + off;
+            const uint8_t *seq = is_landing ? k_landing_seq : k_takeoff_seq;
+            uint32_t base_pose = seq[(*io_match_counter) & 3];
+            (*io_match_counter)++;
+
+            if (w == 32u && h == 32u) {
+                memset(tx, 0, tbytes);
+                blit_fly_pose_to_tex(tx, fmt, w, h, 0u, 0u, 32u, 32u, fly, base_pose);
+            } else if (w == 32u && h >= 64u) {
+                uint32_t rows = h / 32u, ri;
+                memset(tx, 0, tbytes);
+                for (ri = 0u; ri < rows; ri++) {
+                    blit_fly_pose_to_tex(tx, fmt, w, h, 0u, ri * 32u, 32u, 32u, fly, seq[ri & 3u]);
+                }
+            } else {
+                /* Multi-cell sheet vs single large sprite */
+                uint32_t gx = w / 32u, gy = h / 32u, cy, cx;
+                uint32_t occ_count = 0u;
+                uint32_t bmin_x = w, bmin_y = h, bmax_x = 0u, bmax_y = 0u;
+                int any_px = 0;
+
+                for (cy = 0u; cy < gy; cy++) {
+                    for (cx = 0u; cx < gx; cx++) {
+                        int cell_occ = 0;
+                        uint32_t ly, lx;
+                        for (ly = 0u; ly < 32u && !cell_occ; ly++) {
+                            for (lx = 0u; lx < 32u; lx++) {
+                                if (read_tex_pixel_idx(tx, fmt, w, cx * 32u + lx, cy * 32u + ly) != 0u) {
+                                    cell_occ = 1;
+                                    break;
+                                }
+                            }
+                        }
+                        if (cell_occ) occ_count++;
+                    }
+                }
+                if (occ_count >= 2u) {
+                    uint32_t ci_idx = 0u;
+                    for (cy = 0u; cy < gy; cy++) {
+                        for (cx = 0u; cx < gx; cx++) {
+                            int cell_occ = 0;
+                            uint32_t ly, lx;
+                            for (ly = 0u; ly < 32u && !cell_occ; ly++) {
+                                for (lx = 0u; lx < 32u; lx++) {
+                                    if (read_tex_pixel_idx(tx, fmt, w, cx * 32u + lx, cy * 32u + ly) != 0u) {
+                                        cell_occ = 1;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (cell_occ) {
+                                for (ly = 0u; ly < 32u; ly++) {
+                                    for (lx = 0u; lx < 32u; lx++) {
+                                        write_tex_pixel(tx, fmt, w, cx * 32u + lx, cy * 32u + ly, 0u, 0u);
+                                    }
+                                }
+                                blit_fly_pose_to_tex(tx, fmt, w, h, cx * 32u, cy * 32u, 32u, 32u, fly, seq[ci_idx & 3u]);
+                                ci_idx++;
+                            }
+                        }
+                    }
+                } else {
+                    uint32_t y, x;
+                    for (y = 0u; y < h; y++) {
+                        for (x = 0u; x < w; x++) {
+                            if (read_tex_pixel_idx(tx, fmt, w, x, y) != 0u) {
+                                if (x < bmin_x) bmin_x = x;
+                                if (x > bmax_x) bmax_x = x;
+                                if (y < bmin_y) bmin_y = y;
+                                if (y > bmax_y) bmax_y = y;
+                                any_px = 1;
+                            }
+                        }
+                    }
+                    memset(tx, 0, tbytes);
+                    if (any_px && bmax_x >= bmin_x && bmax_y >= bmin_y) {
+                        uint32_t bw = bmax_x - bmin_x + 1u;
+                        uint32_t bh = bmax_y - bmin_y + 1u;
+                        uint32_t sz_sq = (bw < bh) ? bw : bh;
+                        uint32_t dx = bmin_x + (bw - sz_sq) / 2u;
+                        uint32_t dy = bmax_y + 1u - sz_sq;
+                        if (sz_sq < 8u) { dx = 0u; dy = 0u; sz_sq = (w < h) ? w : h; }
+                        blit_fly_pose_to_tex(tx, fmt, w, h, dx, dy, sz_sq, sz_sq, fly, base_pose);
+                    } else {
+                        uint32_t sz_sq = (w < h) ? w : h;
+                        blit_fly_pose_to_tex(tx, fmt, w, h, (w - sz_sq) / 2u, (h - sz_sq) / 2u, sz_sq, sz_sq, fly, base_pose);
+                    }
+                }
+            }
+        }
+
+        if (fmt != 7u && pal_ofs != 0u && n_pal_cols >= 2u) {
+            uint32_t write_cols = (fmt == 6u) ? 8u : 16u;
+            if (write_cols > n_pal_cols) write_cols = n_pal_cols;
+            for (ci = 1u; ci < write_cols; ci++) {
+                wr16_le(tex0 + pal_ofs + ci * 2u, fly->pal[ci]);
+            }
+        }
+        patched_any = 1;
+    }
+
+    return patched_any;
+}
+
+static void patch_fly_bmd0_inplace(
+    const struct PokebwFlyMember *fm,
+    const struct Btx0IndexedView *fly)
+{
+    uint8_t *work = NULL;
+    uint32_t work_sz = 0u;
+    int was_lz10 = 0;
+    uint32_t at = 0u;
+    int patched = 0, match_counter = 0;
+
+    if (fm == NULL || !fm->valid || fm->backup.data == NULL || fm->backup.size < 16u || fly == NULL) {
+        return;
+    }
+    if (fm->backup.data[0] == 0x10u && memcmp(fm->backup.data, "BMD0", 4) != 0 &&
+        memcmp(fm->backup.data, "BTX0", 4) != 0) {
+        work = decompress_lz10_buf(fm->backup.data, fm->backup.size, &work_sz);
+        was_lz10 = 1;
+    } else {
+        work_sz = fm->backup.size;
+        work = (uint8_t *)malloc(work_sz);
+        if (work != NULL) {
+            memcpy(work, fm->backup.data, work_sz);
+        }
+    }
+    if (work == NULL || work_sz < 16u) {
+        free(work);
+        return;
+    }
+
+    while (at + 16u <= work_sz) {
+        if ((memcmp(work + at, "BMD0", 4) == 0 || memcmp(work + at, "BTX0", 4) == 0) &&
+            rd16_le(work + at + 4u) == 0xFEFFu) {
+            uint32_t fsz = rd32_le(work + at + 8u);
+            uint16_t hsz = rd16_le(work + at + 12u);
+            uint16_t nblk = rd16_le(work + at + 14u);
+            if (fsz == 0u || at + fsz > work_sz) fsz = work_sz - at;
+            if (hsz >= 16u && nblk > 0u && nblk <= 8u && hsz + (uint32_t)nblk * 4u <= fsz) {
+                uint32_t bi;
+                for (bi = 0u; bi < nblk; bi++) {
+                    uint32_t boff = rd32_le(work + at + hsz + bi * 4u);
+                    if (boff + 0x3Cu <= fsz && memcmp(work + at + boff, "TEX0", 4) == 0) {
+                        uint32_t bsz = rd32_le(work + at + boff + 4u);
+                        if (bsz == 0u || boff + bsz > fsz) bsz = fsz - boff;
+                        if (patch_fly_tex0_block(work + at + boff, bsz, fly,
+                                                 fm->member, fm->is_landing, &match_counter)) {
+                            patched = 1;
+                        }
+                    }
+                }
+                at += fsz;
+                continue;
+            }
+        }
+        at += 4u;
+    }
+
+    if (patched) {
+        if (was_lz10) {
+            uint32_t lz_sz = 0u;
+            uint8_t *lz = wrap_lz10_literal(work, work_sz, &lz_sz);
+            if (lz != NULL) {
+                (void)bw_vfs_mem_set("", "a/1/1/5", fm->member, lz, lz_sz);
+                free(lz);
+            }
+        } else {
+            (void)bw_vfs_mem_set("", "a/1/1/5", fm->member, work, work_sz);
+        }
+    }
+    free(work);
+}
+
+/* 3. NCER / NANR-aware NCGR+NCLR patcher for a/0/3/1 (Start Menu/GTS) & a/1/7/0 (New Game Intro) */
+static void ds_oam_size(int shape, int size, int *out_w, int *out_h)
+{
+    static const uint8_t k_w[3][4] = {
+        { 8, 16, 32, 64 },
+        { 16, 32, 32, 64 },
+        { 8, 8, 16, 32 },
+    };
+    static const uint8_t k_h[3][4] = {
+        { 8, 16, 32, 64 },
+        { 8, 8, 16, 32 },
+        { 16, 32, 32, 64 },
+    };
+    if (shape < 0 || shape > 2 || size < 0 || size > 3) {
+        *out_w = 0; *out_h = 0;
+        return;
+    }
+    *out_w = k_w[shape][size];
+    *out_h = k_h[shape][size];
+}
+
+static int parse_cell_dir_frame_from_nanr(
+    const uint8_t *nanr, uint32_t nanr_sz,
+    uint32_t ncells, uint8_t *out_dir, int8_t *out_frm)
+{
+    uint32_t knba_sz = 0u, lbal_sz = 0u;
+    const uint8_t *knba = find_nitro_section(nanr, nanr_sz, "KNBA", &knba_sz);
+    const uint8_t *lbal = find_nitro_section(nanr, nanr_sz, "LBAL", &lbal_sz);
+    uint32_t nseq, nelem, seq_off, elem_off, frm_off, s;
+
+    if (knba == NULL || knba_sz < 0x1Cu || lbal == NULL || lbal_sz < 12u) {
+        return 0;
+    }
+    nseq = rd16_le(knba + 8u);
+    nelem = rd16_le(knba + 10u);
+    seq_off = 8u + rd32_le(knba + 12u);
+    elem_off = 8u + rd32_le(knba + 16u);
+    frm_off = 8u + rd32_le(knba + 20u);
+    if (seq_off + nseq * 16u > knba_sz || elem_off + nelem * 8u > knba_sz || frm_off > knba_sz) {
+        return 0;
+    }
+
+    for (s = 0u; s < nseq; s++) {
+        uint32_t nm_off, first, last, e, step = 0u;
+        const char *name;
+        int dir = -1, is_loop = 0;
+
+        if (8u + (s + 1u) * 4u > lbal_sz) break;
+        nm_off = 8u + rd32_le(lbal + 8u + s * 4u);
+        if (nm_off >= lbal_sz) continue;
+        name = (const char *)(lbal + nm_off);
+
+        if (ascii_strcasestr(name, "bottom") || ascii_strcasestr(name, "down")) dir = 0;
+        else if (ascii_strcasestr(name, "top") || ascii_strcasestr(name, "up")) dir = 1;
+        else if (ascii_strcasestr(name, "left")) dir = 2;
+        else if (ascii_strcasestr(name, "right")) dir = 3;
+        if (dir < 0) continue;
+        if (ascii_strcasestr(name, "loop") || ascii_strcasestr(name, "dash") || ascii_strcasestr(name, "run")) {
+            is_loop = 1;
+        }
+
+        first = rd32_le(knba + seq_off + s * 16u + 12u) / 8u;
+        last = (s + 1u < nseq) ? (rd32_le(knba + seq_off + (s + 1u) * 16u + 12u) / 8u) : nelem;
+        if (last > nelem) last = nelem;
+        for (e = first; e < last && step < 8u; e++, step++) {
+            uint32_t fdata = rd32_le(knba + elem_off + e * 8u);
+            if (frm_off + fdata + 2u <= knba_sz) {
+                uint16_t cell_id = rd16_le(knba + frm_off + fdata);
+                if (cell_id < ncells) {
+                    out_dir[cell_id] = (uint8_t)dir;
+                    out_frm[cell_id] = is_loop ? (int8_t)(step & 3u) : (int8_t)-1;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static void write_ncgr_4bpp_oam_from_canvas(
+    uint8_t *px_dst, uint32_t px_avail, int tx_cnt, int linear, uint32_t mapping,
+    const uint8_t *canvas, int cw, int ch, int min_x, int min_y,
+    int ox, int oy, int ow, int oh, int hflip, int vflip, int tile)
+{
+    int y, x;
+    int block_byte = (tile << mapping) * 32;
+    int row_tiles = (tx_cnt == 0xFFFF || tx_cnt == 0) ? (ow / 8) : tx_cnt;
+
+    for (y = 0; y < oh; y++) {
+        int sy_c = vflip ? (oh - 1 - y) : y;
+        int cy = oy + sy_c - min_y;
+        for (x = 0; x < ow; x++) {
+            int sx_c = hflip ? (ow - 1 - x) : x;
+            int cx = ox + sx_c - min_x;
+            uint32_t pi = 0u;
+            uint32_t byte_idx, nibble;
+
+            if (cx >= 0 && cx < cw && cy >= 0 && cy < ch) {
+                pi = canvas[cy * cw + cx] & 0x0Fu;
+            }
+            if (linear) {
+                uint32_t start_x = (uint32_t)((tile << mapping) % (uint32_t)(row_tiles > 0 ? row_tiles : 1)) * 8u;
+                uint32_t start_y = (uint32_t)((tile << mapping) / (uint32_t)(row_tiles > 0 ? row_tiles : 1)) * 8u;
+                uint32_t pid = (start_y + (uint32_t)y) * (uint32_t)(row_tiles * 8) + (start_x + (uint32_t)x);
+                byte_idx = pid >> 1;
+                nibble = pid & 1u;
+            } else {
+                uint32_t tile_x = (uint32_t)(x >> 3);
+                uint32_t tile_y = (uint32_t)(y >> 3);
+                uint32_t t_off = (uint32_t)block_byte + (tile_y * (uint32_t)row_tiles + tile_x) * 32u;
+                uint32_t pid = (uint32_t)(y & 7) * 8u + (uint32_t)(x & 7);
+                byte_idx = t_off + (pid >> 1);
+                nibble = pid & 1u;
+            }
+            if (byte_idx < px_avail) {
+                if (nibble != 0u) {
+                    px_dst[byte_idx] = (uint8_t)((px_dst[byte_idx] & 0x0Fu) | (pi << 4));
+                } else {
+                    px_dst[byte_idx] = (uint8_t)((px_dst[byte_idx] & 0xF0u) | pi);
+                }
+            }
+        }
+    }
+}
+
+static void patch_nclr_row0(const char *arc, uint32_t member, const struct PokebwVfsBackup *bak, const uint16_t pal16[16])
+{
+    uint8_t *buf;
+    uint32_t ttlp_sz = 0u, cofs, i;
+    const uint8_t *ttlp;
+    if (bak == NULL || !bak->valid || bak->data == NULL || bak->size < 0x28u) {
+        return;
+    }
+    buf = (uint8_t *)malloc(bak->size);
+    if (buf == NULL) return;
+    memcpy(buf, bak->data, bak->size);
+    ttlp = find_nitro_section(buf, bak->size, "TTLP", &ttlp_sz);
+    if (ttlp != NULL && ttlp_sz >= 0x18u) {
+        uint32_t ttlp_off = (uint32_t)(ttlp - buf);
+        cofs = 8u + rd32_le(ttlp + 0x14u);
+        if (cofs + 32u <= ttlp_sz) {
+            for (i = 0u; i < 16u; i++) {
+                wr16_le(buf + ttlp_off + cofs + i * 2u, pal16[i]);
+            }
+        }
+    }
+    (void)bw_vfs_mem_set("", arc, member, buf, bak->size);
+    free(buf);
+}
+
+static void patch_sprite_bundle_from_walk(
+    const char *arc, uint32_t ncgr_member,
+    const struct PokebwVfsBackup *ncer_bak,
+    const struct PokebwVfsBackup *nanr_bak,
+    const struct PokebwVfsBackup *ncgr_bak,
+    const struct Btx0IndexedView *walk)
+{
+    static const uint8_t k_dir_map[4] = { 1u, 0u, 2u, 3u }; /* 0=down->walk3, 1=up->walk0, 2=left->walk6, 3=right->walk9 */
+    static const uint8_t k_walk_seq[4][4] = {
+        { 4u, 3u, 5u, 3u },   /* Down */
+        { 1u, 0u, 2u, 0u },   /* Up */
+        { 7u, 6u, 8u, 6u },   /* Left */
+        { 10u, 9u, 11u, 9u }, /* Right */
+    };
+    uint32_t kbec_sz = 0u, rahc_sz = 0u, work_sz = 0u;
+    const uint8_t *kbec, *rahc;
+    uint8_t *work = NULL;
+    int was_lz10 = 0;
+    uint32_t ncells, ctype, rec_off, mapping, cell_sz, oam_base, ci;
+    uint32_t tx_cnt, linear, data_off, px_avail;
+    uint8_t *px_dst;
+    uint8_t cell_dir[64];
+    int8_t  cell_frm[64];
+
+    if (ncer_bak == NULL || !ncer_bak->valid || ncgr_bak == NULL || !ncgr_bak->valid || walk == NULL) {
+        return;
+    }
+    kbec = find_nitro_section(ncer_bak->data, ncer_bak->size, "KBEC", &kbec_sz);
+    if (kbec == NULL || kbec_sz < 24u) {
+        return;
+    }
+    ncells = rd16_le(kbec + 8u);
+    ctype = rd16_le(kbec + 10u);
+    rec_off = 8u + rd32_le(kbec + 12u);
+    mapping = rd32_le(kbec + 16u);
+    cell_sz = (ctype == 1u) ? 16u : 8u;
+    oam_base = rec_off + ncells * cell_sz;
+    if (ncells == 0u || ncells > 64u || oam_base > kbec_sz) {
+        return;
+    }
+
+    if (ncgr_bak->data[0] == 0x10u && memcmp(ncgr_bak->data, "RGCN", 4) != 0) {
+        work = decompress_lz10_buf(ncgr_bak->data, ncgr_bak->size, &work_sz);
+        was_lz10 = 1;
+    } else {
+        work_sz = ncgr_bak->size;
+        work = (uint8_t *)malloc(work_sz);
+        if (work != NULL) memcpy(work, ncgr_bak->data, work_sz);
+    }
+    if (work == NULL) return;
+    rahc = find_nitro_section(work, work_sz, "RAHC", &rahc_sz);
+    if (rahc == NULL || rahc_sz < 0x20u || rd32_le(rahc + 0x0Cu) != 3u) {
+        free(work);
+        return;
+    }
+    tx_cnt = rd16_le(rahc + 0x0Au);
+    linear = rd32_le(rahc + 0x14u);
+    data_off = 8u + rd32_le(rahc + 0x1Cu);
+    if (data_off >= rahc_sz) {
+        free(work);
+        return;
+    }
+    px_dst = work + (uint32_t)(rahc - work) + data_off;
+    px_avail = rahc_sz - data_off;
+
+    memset(cell_dir, 0, sizeof(cell_dir));
+    memset(cell_frm, -1, sizeof(cell_frm));
+    if (nanr_bak != NULL && nanr_bak->valid) {
+        (void)parse_cell_dir_frame_from_nanr(nanr_bak->data, nanr_bak->size, ncells, cell_dir, cell_frm);
+    }
+
+    for (ci = 0u; ci < ncells; ci++) {
+        const uint8_t *cell = kbec + rec_off + ci * cell_sz;
+        uint32_t noam = rd16_le(cell);
+        uint32_t oam_off = oam_base + rd32_le(cell + 4u);
+        int min_x = 1000, min_y = 1000, max_x = -1000, max_y = -1000;
+        uint32_t oi, fidx;
+        uint8_t canvas[32 * 32];
+        int cw, ch, dx, dy;
+
+        if (noam == 0u || oam_off + noam * 6u > kbec_sz) continue;
+        for (oi = 0u; oi < noam; oi++) {
+            const uint8_t *o = kbec + oam_off + oi * 6u;
+            uint16_t a0 = rd16_le(o), a1 = rd16_le(o + 2u);
+            int y = (int)(int8_t)(a0 & 0xFFu);
+            int x = (int)(a1 & 0x1FFu);
+            int ow = 0, oh = 0;
+            if (x >= 256) x -= 512;
+            ds_oam_size((int)((a0 >> 14) & 3u), (int)((a1 >> 14) & 3u), &ow, &oh);
+            if (ow <= 0 || oh <= 0) continue;
+            if (x < min_x) min_x = x;
+            if (y < min_y) min_y = y;
+            if (x + ow > max_x) max_x = x + ow;
+            if (y + oh > max_y) max_y = y + oh;
+        }
+        if (max_x <= min_x || max_y <= min_y) continue;
+        cw = max_x - min_x;
+        ch = max_y - min_y;
+        if (cw > 64 || ch > 64) continue;
+
+        {
+            uint32_t dir = cell_dir[ci] & 3u;
+            int8_t frm = cell_frm[ci];
+            if (frm < 0) {
+                fidx = (uint32_t)(k_dir_map[dir] * 3u);
+            } else {
+                fidx = (uint32_t)k_walk_seq[dir][frm & 3];
+            }
+            if (fidx >= walk->n_frames) fidx = 3u % walk->n_frames;
+        }
+        memset(canvas, 0, sizeof(canvas));
+        /* Center 32x32 sprite horizontally and align bottom to cell bottom */
+        dx = (32 - cw) / 2;
+        dy = (32 - ch);
+        if (dy < 0) dy = 0;
+        if (dx < 0) dx = 0;
+        {
+            const uint8_t *src = walk->texels + fidx * 512u;
+            int y, x;
+            for (y = 0; y < 32 && y < ch; y++) {
+                int sy = (ch >= 32) ? y : (y + dy);
+                if (sy >= 32) continue;
+                for (x = 0; x < 32 && x < cw; x++) {
+                    int sx = (cw >= 32) ? x : (x + dx);
+                    if (sx >= 32) continue;
+                    {
+                        uint32_t spi = (uint32_t)(sy * 32 + sx);
+                        uint8_t sb = src[spi >> 1];
+                        canvas[y * 32 + x] = (spi & 1u) ? (uint8_t)(sb >> 4) : (uint8_t)(sb & 0x0Fu);
+                    }
+                }
+            }
+        }
+
+        for (oi = 0u; oi < noam; oi++) {
+            const uint8_t *o = kbec + oam_off + oi * 6u;
+            uint16_t a0 = rd16_le(o), a1 = rd16_le(o + 2u), a2 = rd16_le(o + 4u);
+            int y = (int)(int8_t)(a0 & 0xFFu);
+            int affine = (int)((a0 >> 8) & 1u);
+            int x = (int)(a1 & 0x1FFu);
+            int hflip = affine ? 0 : (int)((a1 >> 12) & 1u);
+            int vflip = affine ? 0 : (int)((a1 >> 13) & 1u);
+            int ow = 0, oh = 0;
+            int tile = (int)(a2 & 0x3FFu);
+            if (x >= 256) x -= 512;
+            ds_oam_size((int)((a0 >> 14) & 3u), (int)((a1 >> 14) & 3u), &ow, &oh);
+            if (ow <= 0 || oh <= 0) continue;
+            write_ncgr_4bpp_oam_from_canvas(
+                px_dst, px_avail, (int)tx_cnt, (int)linear, mapping,
+                canvas, 32, 32, min_x, min_y,
+                x, y, ow, oh, hflip, vflip, tile);
+        }
+    }
+
+    if (was_lz10) {
+        uint32_t lz_sz = 0u;
+        uint8_t *lz = wrap_lz10_literal(work, work_sz, &lz_sz);
+        if (lz != NULL) {
+            (void)bw_vfs_mem_set("", arc, ncgr_member, lz, lz_sz);
+            free(lz);
+        }
+    } else {
+        (void)bw_vfs_mem_set("", arc, ncgr_member, work, work_sz);
+    }
+    free(work);
+}
+
+static int decode_front_indexed80(int pack_mode, uint8_t out_idx[80 * 80], uint16_t out_pal[16])
+{
+    const struct PokebwPackSlot *ncgr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCGR);
+    const struct PokebwPackSlot *nclr = pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FRONT_NCLR);
+    uint8_t *dec_buf = NULL;
+    const uint8_t *char_buf = NULL;
+    uint32_t char_size = 0u, rahc_sz = 0u, ttlp_sz = 0u;
+    const uint8_t *rahc, *ttlp, *px;
+    uint32_t tw, linear, data_off, px_avail, cofs, col_avail, n_cols, i, x, y;
+
+    if (ncgr == NULL || ncgr->data == NULL || nclr == NULL || nclr->data == NULL) {
+        return 0;
+    }
+    if (memcmp(ncgr->data, "RGCN", 4) == 0) {
+        char_buf = ncgr->data;
+        char_size = ncgr->size;
+    } else if (ncgr->data[0] == 0x10u) {
+        dec_buf = decompress_lz10_buf(ncgr->data, ncgr->size, &char_size);
+        if (dec_buf == NULL || char_size < 16u || memcmp(dec_buf, "RGCN", 4) != 0) {
+            free(dec_buf);
+            return 0;
+        }
+        char_buf = dec_buf;
+    } else {
+        return 0;
+    }
+    rahc = find_nitro_section(char_buf, char_size, "RAHC", &rahc_sz);
+    ttlp = find_nitro_section(nclr->data, nclr->size, "TTLP", &ttlp_sz);
+    if (rahc == NULL || rahc_sz < 0x20u || ttlp == NULL || ttlp_sz < 0x18u) {
+        free(dec_buf);
+        return 0;
+    }
+    tw = rd16_le(rahc + 0x0Au);
+    if (tw == 0xFFFFu || tw == 0u) tw = 32u;
+    if (rd32_le(rahc + 0x0Cu) != 3u || tw * 8u < 80u) {
+        free(dec_buf);
+        return 0;
+    }
+    linear = rd32_le(rahc + 0x14u);
+    data_off = 8u + rd32_le(rahc + 0x1Cu);
+    cofs = 8u + rd32_le(ttlp + 0x14u);
+    if (data_off >= rahc_sz || cofs >= ttlp_sz) {
+        free(dec_buf);
+        return 0;
+    }
+    px = rahc + data_off;
+    px_avail = rahc_sz - data_off;
+    col_avail = (ttlp_sz - cofs) / 2u;
+    n_cols = (col_avail < 16u) ? col_avail : 16u;
+    memset(out_pal, 0, 16u * sizeof(uint16_t));
+    for (i = 0u; i < n_cols; i++) {
+        out_pal[i] = rd16_le(ttlp + cofs + i * 2u);
+    }
+    for (y = 0u; y < 80u; y++) {
+        for (x = 0u; x < 80u; x++) {
+            uint32_t pid = (linear != 0u)
+                               ? (y * (tw * 8u) + x)
+                               : (((y >> 3) * tw + (x >> 3)) * 64u + (y & 7u) * 8u + (x & 7u));
+            uint32_t byte_idx = pid >> 1;
+            out_idx[y * 80u + x] = (byte_idx < px_avail)
+                                       ? ((pid & 1u) ? (uint8_t)(px[byte_idx] >> 4)
+                                                     : (uint8_t)(px[byte_idx] & 0x0Fu))
+                                       : 0u;
+        }
+    }
+    free(dec_buf);
+    return 1;
+}
+
+static void patch_sprite_bundle_from_front(
+    const char *arc, uint32_t ncgr_member,
+    const struct PokebwVfsBackup *ncer_bak,
+    const struct PokebwVfsBackup *ncgr_bak,
+    const uint8_t front_idx[80 * 80])
+{
+    uint32_t kbec_sz = 0u, rahc_sz = 0u, work_sz = 0u;
+    const uint8_t *kbec, *rahc;
+    uint8_t *work = NULL;
+    int was_lz10 = 0;
+    uint32_t ncells, ctype, rec_off, mapping, cell_sz, oam_base, ci;
+    uint32_t tx_cnt, linear, data_off, px_avail;
+    uint8_t *px_dst;
+
+    if (ncer_bak == NULL || !ncer_bak->valid || ncgr_bak == NULL || !ncgr_bak->valid) {
+        return;
+    }
+    kbec = find_nitro_section(ncer_bak->data, ncer_bak->size, "KBEC", &kbec_sz);
+    if (kbec == NULL || kbec_sz < 24u) return;
+    ncells = rd16_le(kbec + 8u);
+    ctype = rd16_le(kbec + 10u);
+    rec_off = 8u + rd32_le(kbec + 12u);
+    mapping = rd32_le(kbec + 16u);
+    cell_sz = (ctype == 1u) ? 16u : 8u;
+    oam_base = rec_off + ncells * cell_sz;
+    if (ncells == 0u || ncells > 64u || oam_base > kbec_sz) return;
+
+    if (ncgr_bak->data[0] == 0x10u && memcmp(ncgr_bak->data, "RGCN", 4) != 0) {
+        work = decompress_lz10_buf(ncgr_bak->data, ncgr_bak->size, &work_sz);
+        was_lz10 = 1;
+    } else {
+        work_sz = ncgr_bak->size;
+        work = (uint8_t *)malloc(work_sz);
+        if (work != NULL) memcpy(work, ncgr_bak->data, work_sz);
+    }
+    if (work == NULL) return;
+    rahc = find_nitro_section(work, work_sz, "RAHC", &rahc_sz);
+    if (rahc == NULL || rahc_sz < 0x20u || rd32_le(rahc + 0x0Cu) != 3u) {
+        free(work);
+        return;
+    }
+    tx_cnt = rd16_le(rahc + 0x0Au);
+    linear = rd32_le(rahc + 0x14u);
+    data_off = 8u + rd32_le(rahc + 0x1Cu);
+    if (data_off >= rahc_sz) {
+        free(work);
+        return;
+    }
+    px_dst = work + (uint32_t)(rahc - work) + data_off;
+    px_avail = rahc_sz - data_off;
+
+    for (ci = 0u; ci < ncells; ci++) {
+        const uint8_t *cell = kbec + rec_off + ci * cell_sz;
+        uint32_t noam = rd16_le(cell);
+        uint32_t oam_off = oam_base + rd32_le(cell + 4u);
+        int min_x = 1000, min_y = 1000, max_x = -1000, max_y = -1000;
+        uint32_t oi;
+        int cw, ch, sz_sq, dx, dy, y, x;
+        uint8_t *canvas;
+
+        if (noam == 0u || oam_off + noam * 6u > kbec_sz) continue;
+        for (oi = 0u; oi < noam; oi++) {
+            const uint8_t *o = kbec + oam_off + oi * 6u;
+            uint16_t a0 = rd16_le(o), a1 = rd16_le(o + 2u);
+            int y0 = (int)(int8_t)(a0 & 0xFFu);
+            int x0 = (int)(a1 & 0x1FFu);
+            int ow = 0, oh = 0;
+            if (x0 >= 256) x0 -= 512;
+            ds_oam_size((int)((a0 >> 14) & 3u), (int)((a1 >> 14) & 3u), &ow, &oh);
+            if (ow <= 0 || oh <= 0) continue;
+            if (x0 < min_x) min_x = x0;
+            if (y0 < min_y) min_y = y0;
+            if (x0 + ow > max_x) max_x = x0 + ow;
+            if (y0 + oh > max_y) max_y = y0 + oh;
+        }
+        if (max_x <= min_x || max_y <= min_y) continue;
+        cw = max_x - min_x;
+        ch = max_y - min_y;
+        if (cw > 256 || ch > 256) continue;
+        canvas = (uint8_t *)calloc((size_t)(cw * ch), 1u);
+        if (canvas == NULL) continue;
+        sz_sq = (cw < ch) ? cw : ch;
+        dx = (cw - sz_sq) / 2;
+        dy = ch - sz_sq;
+        for (y = 0; y < sz_sq; y++) {
+            int sy = (y * 80) / sz_sq;
+            for (x = 0; x < sz_sq; x++) {
+                int sx = (x * 80) / sz_sq;
+                canvas[(dy + y) * cw + (dx + x)] = front_idx[sy * 80 + sx];
+            }
+        }
+        for (oi = 0u; oi < noam; oi++) {
+            const uint8_t *o = kbec + oam_off + oi * 6u;
+            uint16_t a0 = rd16_le(o), a1 = rd16_le(o + 2u), a2 = rd16_le(o + 4u);
+            int y0 = (int)(int8_t)(a0 & 0xFFu);
+            int affine = (int)((a0 >> 8) & 1u);
+            int x0 = (int)(a1 & 0x1FFu);
+            int hflip = affine ? 0 : (int)((a1 >> 12) & 1u);
+            int vflip = affine ? 0 : (int)((a1 >> 13) & 1u);
+            int ow = 0, oh = 0;
+            int tile = (int)(a2 & 0x3FFu);
+            if (x0 >= 256) x0 -= 512;
+            ds_oam_size((int)((a0 >> 14) & 3u), (int)((a1 >> 14) & 3u), &ow, &oh);
+            if (ow <= 0 || oh <= 0) continue;
+            write_ncgr_4bpp_oam_from_canvas(
+                px_dst, px_avail, (int)tx_cnt, (int)linear, mapping,
+                canvas, cw, ch, min_x, min_y,
+                x0, y0, ow, oh, hflip, vflip, tile);
+        }
+        free(canvas);
+    }
+
+    if (was_lz10) {
+        uint32_t lz_sz = 0u;
+        uint8_t *lz = wrap_lz10_literal(work, work_sz, &lz_sz);
+        if (lz != NULL) {
+            (void)bw_vfs_mem_set("", arc, ncgr_member, lz, lz_sz);
+            free(lz);
+        }
+    } else {
+        (void)bw_vfs_mem_set("", arc, ncgr_member, work, work_sz);
+    }
+    free(work);
+}
+
+static void apply_fly_name_menu_intro_patches(int pack_mode)
+{
+    int i;
+    if (pack_mode > 0) {
+        struct Btx0IndexedView walk_view, fly_view;
+        int has_walk = decode_btx0_indexed(pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_WALK), &walk_view);
+        int has_fly = decode_btx0_indexed(pick_slot(pack_mode, POKEBW_PP_SLOT_HERO_FLY), &fly_view);
+        uint8_t front_idx[80 * 80];
+        uint16_t front_pal[16];
+        int has_front = decode_front_indexed80(pack_mode, front_idx, front_pal);
+
+        if (!has_fly && has_walk) {
+            fly_view = walk_view;
+            has_fly = 1;
+        }
+
+        /* 1. Name Entry direct a/0/4/9 members 6 (male) & 9 (female) */
+        if (has_walk) {
+            patch_btx0_walk_inplace("a/0/4/9", 6u, &g_orig_ow_walk[0], &walk_view);
+            patch_btx0_walk_inplace("a/0/4/9", 9u, &g_orig_ow_walk[1], &walk_view);
+            bw_vfs_flush_path("a/0/4/9");
+        }
+
+        /* 2. HM Fly cut-in a/1/1/5 BMD0/TEX0 */
+        if (has_fly && g_fly_member_count > 0) {
+            for (i = 0; i < g_fly_member_count; i++) {
+                patch_fly_bmd0_inplace(&g_fly_members[i], &fly_view);
+            }
+            bw_vfs_flush_path("a/1/1/5");
+            g_fly_logged = 1;
+        }
+
+        /* 3. DS Start Menu & GTS (a/0/3/1: male 0,1,4,5 + GTS 0xC,0xD,4,0xE; female 2,3,6,7 + GTS 0xF,0x10,6,0x11) */
+        if (has_walk) {
+            patch_sprite_bundle_from_walk("a/0/3/1", 5u,     &g_orig_menu_meta[0], &g_orig_menu_meta[1], &g_orig_title[0], &walk_view);
+            patch_sprite_bundle_from_walk("a/0/3/1", 7u,     &g_orig_menu_meta[2], &g_orig_menu_meta[3], &g_orig_menu_f[0], &walk_view);
+            patch_sprite_bundle_from_walk("a/0/3/1", 0x0Eu,  &g_orig_menu_meta[4], &g_orig_menu_meta[5], &g_orig_gts[0], &walk_view);
+            patch_sprite_bundle_from_walk("a/0/3/1", 0x11u,  &g_orig_menu_meta[6], &g_orig_menu_meta[7], &g_orig_gts[1], &walk_view);
+            patch_nclr_row0("a/0/3/1", 4u, &g_orig_title[1],  walk_view.pal);
+            patch_nclr_row0("a/0/3/1", 6u, &g_orig_menu_f[1], walk_view.pal);
+            bw_vfs_flush_path("a/0/3/1");
+        }
+
+        /* 4. New Game Prof. Juniper Intro (a/1/7/0: male 5,6,7; female 9,10,11) */
+        if (has_front) {
+            patch_sprite_bundle_from_front("a/1/7/0", 6u,  &g_orig_intro_meta[0], &g_orig_intro[0], front_idx);
+            patch_nclr_row0("a/1/7/0", 7u,  &g_orig_intro[1], front_pal);
+            patch_sprite_bundle_from_front("a/1/7/0", 10u, &g_orig_intro_meta[1], &g_orig_intro[2], front_idx);
+            patch_nclr_row0("a/1/7/0", 11u, &g_orig_intro[3], front_pal);
+            bw_vfs_flush_path("a/1/7/0");
+        }
+    } else {
+        /* Restore vanilla backups cleanly */
+        apply_vfs_member("a/0/4/9", 6u, NULL, &g_orig_ow_walk[0]);
+        apply_vfs_member("a/0/4/9", 9u, NULL, &g_orig_ow_walk[1]);
+        bw_vfs_flush_path("a/0/4/9");
+
+        for (i = 0; i < g_fly_member_count; i++) {
+            apply_vfs_member("a/1/1/5", g_fly_members[i].member, NULL, &g_fly_members[i].backup);
+        }
+        bw_vfs_flush_path("a/1/1/5");
+
+        apply_vfs_member("a/0/3/1", 5u,    NULL, &g_orig_title[0]);
+        apply_vfs_member("a/0/3/1", 4u,    NULL, &g_orig_title[1]);
+        apply_vfs_member("a/0/3/1", 7u,    NULL, &g_orig_menu_f[0]);
+        apply_vfs_member("a/0/3/1", 6u,    NULL, &g_orig_menu_f[1]);
+        apply_vfs_member("a/0/3/1", 0x0Eu, NULL, &g_orig_gts[0]);
+        apply_vfs_member("a/0/3/1", 0x11u, NULL, &g_orig_gts[1]);
+        bw_vfs_flush_path("a/0/3/1");
+
+        apply_vfs_member("a/1/7/0", 6u,  NULL, &g_orig_intro[0]);
+        apply_vfs_member("a/1/7/0", 7u,  NULL, &g_orig_intro[1]);
+        apply_vfs_member("a/1/7/0", 10u, NULL, &g_orig_intro[2]);
+        apply_vfs_member("a/1/7/0", 11u, NULL, &g_orig_intro[3]);
+        bw_vfs_flush_path("a/1/7/0");
     }
 }
 

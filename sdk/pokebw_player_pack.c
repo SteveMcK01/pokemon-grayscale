@@ -204,6 +204,7 @@ static int      g_fly_logged = 0;
 
 static int      g_applied_pack_mode = -1;
 static int      g_applied_skate_mode = -1;
+static int      g_applied_pack_gen = -1;
 static char     g_applied_user_path[1024] = "";
 static int      g_need_mmdl_refresh = 0;
 static int      g_need_res_arc_reopen = 0;
@@ -601,8 +602,11 @@ static const struct PokebwPackSlot *pick_slot(int pack_mode, uint32_t slot)
     if (slot >= POKEBW_PP_SLOT_COUNT) {
         return NULL;
     }
-    if (pack_mode >= 3 && g_user.slots[slot].data != NULL && g_user.slots[slot].size > 0u) {
-        return &g_user.slots[slot];
+    if (pack_mode >= 3) {
+        if (g_user.slots[slot].data != NULL && g_user.slots[slot].size > 0u) {
+            return &g_user.slots[slot];
+        }
+        return NULL;
     }
     if (pack_mode == 2 && g_bundled_v2.slots[slot].data != NULL && g_bundled_v2.slots[slot].size > 0u) {
         return &g_bundled_v2.slots[slot];
@@ -865,6 +869,14 @@ static void apply_non_ow_vfs(int pack_mode, int skate_mode)
         if (skate_mode) {
             icon_ncgr = pick_slot(pack_mode > 0 ? pack_mode : 1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR);
             icon_nclr = pick_slot(pack_mode > 0 ? pack_mode : 1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR);
+            if (icon_ncgr == NULL || icon_nclr == NULL) {
+                icon_ncgr = pick_slot(2, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR);
+                icon_nclr = pick_slot(2, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR);
+            }
+            if (icon_ncgr == NULL || icon_nclr == NULL) {
+                icon_ncgr = pick_slot(1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCGR);
+                icon_nclr = pick_slot(1, POKEBW_PP_SLOT_SKATEBOARD_ICON_NCLR);
+            }
         }
         apply_vfs_member("a/0/2/5", g_bike_icon_ncgr, icon_ncgr, &g_orig_icon[0]);
         apply_vfs_member("a/0/2/5", g_bike_icon_nclr, icon_nclr, &g_orig_icon[1]);
@@ -1075,6 +1087,7 @@ int pokebw_player_pack_register(void)
 
     g_applied_pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
     g_applied_skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
+    g_applied_pack_gen = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK_GEN);
 #if defined(__wasm__)
     (void)bw_host_player_pack_path(user_path, (unsigned)sizeof(user_path));
 #endif
@@ -1152,6 +1165,7 @@ static void sync_pack_mode_if_changed(void)
 {
     int pack_mode;
     int skate_mode;
+    int pack_gen;
     char user_path[1024];
 
     if (!g_registered) {
@@ -1159,6 +1173,7 @@ static void sync_pack_mode_if_changed(void)
     }
     pack_mode = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK);
     skate_mode = bw_pokebw_setting(POKEBW_SET_SKATEBOARD_MODE);
+    pack_gen = bw_pokebw_setting(POKEBW_SET_PLAYER_SPRITE_PACK_GEN);
     user_path[0] = '\0';
 #if defined(__wasm__)
     (void)bw_host_player_pack_path(user_path, (unsigned)sizeof(user_path));
@@ -1166,9 +1181,10 @@ static void sync_pack_mode_if_changed(void)
 
     if (pack_mode != g_applied_pack_mode ||
         skate_mode != g_applied_skate_mode ||
+        pack_gen != g_applied_pack_gen ||
         (pack_mode >= 3 && strcmp(user_path, g_applied_user_path) != 0)) {
         if (pack_mode >= 3 && user_path[0] != '\0' &&
-            strcmp(user_path, g_user_path) != 0) {
+            (strcmp(user_path, g_user_path) != 0 || pack_gen != g_applied_pack_gen)) {
             snprintf(g_user_path, sizeof(g_user_path), "%s", user_path);
             if (load_pack_from_dir_or_file(user_path, &g_user) == 0) {
                 push_ow_set_to_vfs(&g_user, g_user_ow_base);
@@ -1177,6 +1193,7 @@ static void sync_pack_mode_if_changed(void)
         }
         g_applied_pack_mode = pack_mode;
         g_applied_skate_mode = skate_mode;
+        g_applied_pack_gen = pack_gen;
         snprintf(g_applied_user_path, sizeof(g_applied_user_path), "%s", user_path);
         apply_non_ow_vfs(pack_mode, skate_mode);
         g_need_mmdl_refresh = 1;

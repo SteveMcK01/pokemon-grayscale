@@ -116,6 +116,14 @@ const char *host_player_packs_name(int index);
 const char *host_player_packs_dir(void);
 int         host_player_pack_active_path(char *out, unsigned n);
 void        host_player_pack_set(const char *name);
+void        host_player_pack_bump_gen(void);
+void        host_player_pack_import_begin(void);
+void        host_player_pack_export_templates(void);
+void        host_player_pack_import_pump(void);
+const char *host_player_pack_import_status(void);
+void        host_player_pack_import_set_status(const char *msg);
+int         host_player_pack_import_busy(void);
+void        host_player_pack_import_set_busy(int busy);
 
 /* Swappable Pokémon Overworld & Following Sprite Packs (<effective_save_dir>/ow_sprites/). */
 void        host_ow_packs_refresh(void);

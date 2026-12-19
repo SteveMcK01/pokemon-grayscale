@@ -48,14 +48,19 @@ public class EidosActivity extends SDLActivity {
     private static final int REQ_MANAGE_STORAGE = 9101;
     private static final int REQ_PICK_SAVE_DIR = 9102;
     private static final int REQ_PICK_OW_PACK = 9103;
+    private static final int REQ_PICK_PLAYER_PACK = 9104;
     private static volatile boolean sCrashHandlerInstalled = false;
 
     private volatile String mPendingOwPackDestDir = null;
     private volatile boolean mOwPackImporting = false;
+    private volatile String mPendingPlayerPackDestDir = null;
+    private volatile boolean mPlayerPackImporting = false;
 
     private native void nativeOnSaveFolderPicked(String path);
     private native void nativeOnOwPackImportStatus(String status);
     private native void nativeOnOwPackImported(String filename, String message);
+    private native void nativeOnPlayerPackImportStatus(String status);
+    private native void nativeOnPlayerPackImported(String filename, String message);
 
     static class EidosSurface extends SDLSurface {
         EidosSurface(Context context) {
@@ -247,6 +252,49 @@ public class EidosActivity extends SDLActivity {
         });
     }
 
+    public void importPlayerSpritePack(final String destDir) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (mPlayerPackImporting) {
+                    return;
+                }
+                mPendingPlayerPackDestDir = destDir;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(intent, REQ_PICK_PLAYER_PACK);
+                } catch (Exception e) {
+                    nativeOnPlayerPackImported("", "ERR:No file picker available on this device");
+                }
+            }
+        });
+    }
+
+    public void exportPlayerTemplates(final String destDir) {
+        final String targetDir = (destDir != null && !destDir.isEmpty())
+            ? destDir
+            : new File(getFilesDir(), "player_sprites").getAbsolutePath();
+        nativeOnPlayerPackImportStatus("Exporting player templates...");
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String msg = PlayerSpritePackImporter.exportBundledTemplates(EidosActivity.this, targetDir);
+                    nativeOnPlayerPackImported("", msg);
+                } catch (Throwable t) {
+                    String msg = t.getMessage();
+                    if (msg == null || msg.trim().isEmpty()) {
+                        msg = t.getClass().getSimpleName();
+                    }
+                    nativeOnPlayerPackImported("", "ERR:" + msg);
+                }
+            }
+        }, "player-template-export");
+        worker.start();
+    }
+
     private String queryDisplayName(Uri uri) {
         String name = null;
         if ("content".equals(uri.getScheme())) {
@@ -374,6 +422,49 @@ public class EidosActivity extends SDLActivity {
                     }
                 }
             }, "ow-pack-import");
+            worker.start();
+            return;
+        }
+        if (requestCode == REQ_PICK_PLAYER_PACK) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                nativeOnPlayerPackImported("", "");
+                return;
+            }
+            final Uri uri = data.getData();
+            final String displayName = queryDisplayName(uri);
+            final String destDir = (mPendingPlayerPackDestDir != null && !mPendingPlayerPackDestDir.isEmpty())
+                ? mPendingPlayerPackDestDir
+                : new File(getFilesDir(), "player_sprites").getAbsolutePath();
+            mPlayerPackImporting = true;
+            nativeOnPlayerPackImportStatus("Importing " + displayName + "...");
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        PlayerSpritePackImporter.ImportResult res = PlayerSpritePackImporter.importFromUri(
+                            EidosActivity.this,
+                            uri,
+                            displayName,
+                            destDir,
+                            new PlayerSpritePackImporter.ProgressCallback() {
+                                @Override
+                                public void onProgress(String msg) {
+                                    nativeOnPlayerPackImportStatus(msg);
+                                }
+                            }
+                        );
+                        nativeOnPlayerPackImported(res.filename, res.message);
+                    } catch (Throwable t) {
+                        String msg = t.getMessage();
+                        if (msg == null || msg.trim().isEmpty()) {
+                            msg = t.getClass().getSimpleName();
+                        }
+                        nativeOnPlayerPackImported("", "ERR:" + msg);
+                    } finally {
+                        mPlayerPackImporting = false;
+                    }
+                }
+            }, "player-pack-import");
             worker.start();
             return;
         }

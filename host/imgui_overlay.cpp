@@ -6396,11 +6396,43 @@ void draw_settings_gameplay_tab(PokebwSettings *cfg)
         if (ImGui::Combo("Player Sprite Pack", &cur_idx, labels, count)) {
             host_player_pack_set(values[cur_idx]);
         }
-        help_marker("Swap between Vanilla, Custom Boy (v2 Classic), and Custom Boy (Gen 5 Head), or place custom packs/PNG-converted files in your save folder's player_sprites directory.");
-        if (pokedex
-                ? eidos_button_ex("Rescan Player Packs", ImVec2(0, 0), 0x31B4FFu, false, true, true, et)
-                : ImGui::SmallButton("Rescan Player Packs")) {
-            host_player_packs_refresh();
+        help_marker("Swap between Vanilla, Custom Boy (v2 Classic), and Custom Boy (Gen 5 Head), or import a 1024x704 custom player template PNG, .bwpp pack, or .zip archive directly.");
+        {
+            int pl_busy = host_player_pack_import_busy();
+            if (pokedex
+                    ? eidos_button_ex("Import .png / .bwpp / .zip...", ImVec2(0, 0), 0x00D5C5u, false, pl_busy == 0, true, et)
+                    : (pl_busy ? (ImGui::BeginDisabled(), ImGui::SmallButton("Import .png / .bwpp / .zip..."), ImGui::EndDisabled(), false)
+                               : ImGui::SmallButton("Import .png / .bwpp / .zip..."))) {
+                host_player_pack_import_begin();
+            }
+            ImGui::SameLine();
+            if (pokedex
+                    ? eidos_button_ex("Rescan Player Packs", ImVec2(0, 0), 0x31B4FFu, false, true, true, et)
+                    : ImGui::SmallButton("Rescan Player Packs")) {
+                host_player_packs_refresh();
+                host_player_pack_bump_gen();
+            }
+            ImGui::SameLine();
+            if (pokedex
+                    ? eidos_button_ex("Export Templates", ImVec2(0, 0), 0xFFBD29u, false, pl_busy == 0, true, et)
+                    : (pl_busy ? (ImGui::BeginDisabled(), ImGui::SmallButton("Export Templates"), ImGui::EndDisabled(), false)
+                               : ImGui::SmallButton("Export Templates"))) {
+                host_player_pack_export_templates();
+            }
+            const char *pl_st = host_player_pack_import_status();
+            if (pl_st != NULL && pl_st[0] != '\0') {
+                ImVec4 st_col = ImVec4(0.45f, 0.92f, 0.55f, 1.0f);
+                const char *disp = pl_st;
+                if (std::strncmp(pl_st, "ERR:", 4) == 0) {
+                    st_col = ImVec4(1.0f, 0.45f, 0.42f, 1.0f);
+                    disp = pl_st + 4;
+                } else if (pl_busy) {
+                    st_col = ImVec4(1.0f, 0.82f, 0.38f, 1.0f);
+                }
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(st_col, "%s", disp);
+                ImGui::PopTextWrapPos();
+            }
         }
         ImGui::TextDisabled("User folder: %s", host_player_packs_dir());
     }
@@ -7511,6 +7543,7 @@ void host_imgui_render(SDL_Window *window)
 {
     host_pick_save_dir_pump();
     host_ow_pack_import_pump();
+    host_player_pack_import_pump();
 
     Uint64 now = SDL_GetTicksNS();
     if (g_last_ns != 0 && now > g_last_ns) {

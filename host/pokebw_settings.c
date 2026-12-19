@@ -49,6 +49,9 @@ static char g_player_packs_dir[1088] = "saves/player_sprites";
 static char g_user_packs[32][64];
 static int  g_user_pack_count = 0;
 static int  g_user_packs_scanned = 0;
+static volatile int g_player_pack_gen = 1;
+static char g_player_pack_import_status[256] = "";
+static int  g_player_pack_import_busy = 0;
 static char g_ow_packs_dir[1088] = "saves/ow_sprites";
 static char g_ow_user_packs[32][64];
 static int  g_ow_user_pack_count = 0;
@@ -351,6 +354,7 @@ int host_settings_get_by_id(int id)
     }
     case POKEBW_SET_OW_SPRITE_PACK_GEN:   return (int)g_ow_pack_gen;
     case POKEBW_SET_MAP_VISUAL_STYLE:     return clamp_int(s->map_visual_style, 0, 1);
+    case POKEBW_SET_PLAYER_SPRITE_PACK_GEN: return (int)g_player_pack_gen;
     default:                              return 0;
     }
 }
@@ -1347,7 +1351,8 @@ void host_player_packs_refresh(void)
             if (name[0] == '.') {
                 continue;
             }
-            if (strcmp(name, "vanilla") == 0 || strcmp(name, "custom") == 0) {
+            if (strcmp(name, "vanilla") == 0 || strcmp(name, "custom") == 0 ||
+                strcmp(name, "custom_v2") == 0) {
                 continue;
             }
             snprintf(full, sizeof(full), "%s/%s", dir, name);
@@ -1426,6 +1431,11 @@ int host_player_pack_active_path(char *out, unsigned n)
     return 3;
 }
 
+void host_player_pack_bump_gen(void)
+{
+    g_player_pack_gen++;
+}
+
 void host_player_pack_set(const char *name)
 {
     PokebwSettings *s = host_settings_get();
@@ -1435,6 +1445,27 @@ void host_player_pack_set(const char *name)
         snprintf(s->player_sprite_pack, sizeof(s->player_sprite_pack), "%s", name);
     }
     (void)host_settings_save();
+    host_player_pack_bump_gen();
+}
+
+const char *host_player_pack_import_status(void)
+{
+    return g_player_pack_import_status;
+}
+
+void host_player_pack_import_set_status(const char *msg)
+{
+    snprintf(g_player_pack_import_status, sizeof(g_player_pack_import_status), "%s", msg != NULL ? msg : "");
+}
+
+int host_player_pack_import_busy(void)
+{
+    return g_player_pack_import_busy;
+}
+
+void host_player_pack_import_set_busy(int busy)
+{
+    g_player_pack_import_busy = busy ? 1 : 0;
 }
 
 const char *host_ow_packs_dir(void)

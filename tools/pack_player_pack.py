@@ -38,6 +38,7 @@ Supported input files in `--input` directory:
 
 Usage:
   python3 tools/pack_player_pack.py pack --input ./player_pack_src --output pokebw_player_sprites.bwpp
+  python3 tools/pack_player_pack.py pack --template my_template.png --output my_player.bwpp
   python3 tools/pack_player_pack.py inspect pokebw_player_sprites.bwpp
   python3 tools/pack_player_pack.py --selftest
 """
@@ -849,14 +850,30 @@ def main(argv: List[str]) -> int:
         return 0
     ap = argparse.ArgumentParser(description="Pokemon Grayscale Player Sprite & Skateboard Packer")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p_pack = sub.add_parser("pack", help="Pack PNG / Nitro assets into a .bwpp file")
-    p_pack.add_argument("--input", "-i", type=pathlib.Path, required=True)
+    p_pack = sub.add_parser("pack", help="Pack PNG / Nitro assets or a 1024x704 master template PNG into a .bwpp file")
+    src_g = p_pack.add_mutually_exclusive_group(required=True)
+    src_g.add_argument("--input", "-i", type=pathlib.Path)
+    src_g.add_argument("--template", "-t", type=pathlib.Path)
     p_pack.add_argument("--output", "-o", type=pathlib.Path, required=True)
     p_insp = sub.add_parser("inspect", help="Inspect a .bwpp file")
     p_insp.add_argument("file", type=pathlib.Path)
     ns = ap.parse_args(argv)
     if ns.cmd == "pack":
-        cmd_pack(ns.input, ns.output)
+        if ns.template is not None:
+            _here = pathlib.Path(__file__).resolve().parent
+            if str(_here) not in sys.path:
+                sys.path.insert(0, str(_here))
+            from player_template import slice_template_to_slots
+
+            slots = slice_template_to_slots(ns.template)
+            if not slots:
+                raise RuntimeError(f"No drawn sprites found in template {ns.template}")
+            write_bwpp(slots, ns.output)
+            print(f"Packed {len(slots)} slot(s) from template {ns.template} into {ns.output} ({ns.output.stat().st_size} bytes)")
+            for sid in sorted(slots):
+                print(f"  slot {sid:2d} ({SLOT_NAMES[sid]}): {len(slots[sid])} bytes")
+        else:
+            cmd_pack(ns.input, ns.output)
     elif ns.cmd == "inspect":
         cmd_inspect(ns.file)
     return 0

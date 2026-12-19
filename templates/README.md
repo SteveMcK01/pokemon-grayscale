@@ -16,7 +16,7 @@ Draw your own playable character at native 1:1 Nintendo DS resolution and import
    - `RUN` → copies `WALK`
    - `BICYCLE` → copies `SKATEBOARD` or `WALK`
    - `SKATEBOARD` → copies `WALK`
-   - `SURF` / `HM FLY` / `FISHING` → falls back to `WALK` Stand poses
+   - `SURF` / `HM FLY` / `FISHING` → falls back to `WALK` Stand poses (`SURF / DIVE` draws the seated rider sitting atop the game's built-in 3D classic Surf Blob `FLDEFF_NAMIPOKE`)
    - `ITEM GET` (`ACT 4`) / `SAVE/RPT` (`ACT 5`) / `ACTION 6` / `ACTION 7` / `HM/SCENT` (`ACT 9`) → falls back to `ITEM GET` or `WALK` Down
    - `WALK TURNS`, `BIKE TURNS`, `SKATE TURNS` → copy Stand/Idle poses
 5. **Screens automatically built for you:**

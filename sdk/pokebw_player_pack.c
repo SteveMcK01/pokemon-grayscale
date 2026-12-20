@@ -1975,25 +1975,45 @@ struct NitroDictView {
 
 static int parse_nitro_dict(const uint8_t *base, uint32_t size, uint32_t off, struct NitroDictView *out)
 {
-    uint32_t count, sub, names_off;
+    uint32_t count, dict_size, ofs_entry, dict_end, sub, entry_size, raw_ofs, names_off;
     if (base == NULL || off + 16u > size) {
         return 0;
     }
     count = base[off + 1u];
-    sub = off + 8u + (count + 1u) * 4u;
-    if (sub + 4u > size) {
+    dict_size = rd16_le(base + off + 2u);
+    ofs_entry = rd16_le(base + off + 6u);
+    if (ofs_entry < 8u) {
+        ofs_entry = 8u + (count + 1u) * 4u;
+    }
+    dict_end = (dict_size >= 12u && off + dict_size <= size) ? (off + dict_size) : size;
+    sub = off + ofs_entry;
+    if (sub + 4u > dict_end) {
         return 0;
     }
     out->count = count;
-    out->entry_size = rd16_le(base + sub);
-    names_off = off + rd16_le(base + sub + 2u);
-    if (out->entry_size == 0u || sub + 4u + count * out->entry_size > names_off ||
-        names_off + count * 16u > size) {
+    entry_size = rd16_le(base + sub);
+    raw_ofs = rd16_le(base + sub + 2u);
+    if (entry_size == 0u) {
         return 0;
     }
-    out->records = base + sub + 4u;
-    out->names = base + names_off;
-    return 1;
+    out->entry_size = entry_size;
+    /* Official NNS_G3d spec: NNSG3dResDictEntryHdr.ofsName is relative to hdr (sub). */
+    names_off = sub + raw_ofs;
+    if (sub + 4u + count * entry_size <= names_off && names_off + count * 16u <= dict_end) {
+        out->records = base + sub + 4u;
+        out->names = base + names_off;
+        return 1;
+    }
+    /* Legacy fallback for custom BTX0 packers that wrote ofsName relative to dict start (off). */
+    {
+        uint32_t alt = off + raw_ofs;
+        if (sub + 4u + count * entry_size <= alt && alt + count * 16u <= dict_end) {
+            out->records = base + sub + 4u;
+            out->names = base + alt;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void nitro_dict_name(const struct NitroDictView *d, uint32_t idx, char out[17])
@@ -2113,7 +2133,7 @@ static void patch_btx0_walk_inplace(
             wr16_le(buf + tex_off + pal_data_ofs + c * 2u, walk->pal[c]);
         }
     }
-    pal_dict_ofs = rd32_le(buf + tex_off + 0x34u);
+    pal_dict_ofs = rd16_le(buf + tex_off + 0x34u);
     if (pal_dict_ofs < 0x3Cu || pal_dict_ofs >= tex_sz) {
         pal_dict_ofs = tex_dict_ofs + rd16_le(buf + tex_off + tex_dict_ofs + 2u);
     }
@@ -2353,18 +2373,34 @@ static int bgr555_dist(uint16_t a, uint16_t b)
     return dr + dg + db;
 }
 
-static int fly_name_rejected(const char *name)
+static int fly_name_hard_rejected(const char *name)
 {
-    static const char *const k_reject[] = {
-        "kage", "shadow", "bird", "tori", "hane", "feather",
+    static const char *const k_hard_reject[] = {
+        "kage", "shadow", "hane", "feather",
         "kaze", "wind", "smoke", "kemuri", "cloud", "kumo",
-        "aura", "ring", "star", "line", "obi", "band",
-        "hikari", "light", "mask", "sky"
+        "aura", "ring", "star", "obi", "band",
+        "hikari", "light", "mask"
     };
     size_t i;
     if (name == NULL || name[0] == '\0') return 0;
-    for (i = 0u; i < sizeof(k_reject) / sizeof(k_reject[0]); i++) {
-        if (ascii_strcasestr(name, k_reject[i])) {
+    for (i = 0u; i < sizeof(k_hard_reject) / sizeof(k_hard_reject[0]); i++) {
+        if (ascii_strcasestr(name, k_hard_reject[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fly_name_rejected(const char *name)
+{
+    static const char *const k_scene_reject[] = {
+        "bird", "tori", "line", "sky"
+    };
+    size_t i;
+    if (fly_name_hard_rejected(name)) return 1;
+    if (name == NULL || name[0] == '\0') return 0;
+    for (i = 0u; i < sizeof(k_scene_reject) / sizeof(k_scene_reject[0]); i++) {
+        if (ascii_strcasestr(name, k_scene_reject[i])) {
             return 1;
         }
     }
@@ -2544,7 +2580,7 @@ static uint32_t resolve_fly_tex_palette(
     }
 
     if (pd->count == 1u) return 0u;
-    if (pal_is_hero != NULL && fly_name_hero_keyword(tname) && !fly_name_rejected(tname)) {
+    if (pal_is_hero != NULL && fly_name_hero_keyword(tname) && !fly_name_hard_rejected(tname)) {
         for (pi = 0u; pi < pd->count && pi < FLY_PAL_MAX; pi++) {
             if (pal_is_hero[pi]) return pi;
         }
@@ -2645,10 +2681,14 @@ static int patch_fly_tex0_block(
     struct NitroDictView td, pd;
     uint32_t tex_dict_ofs, tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
     uint8_t pal_is_hero[FLY_PAL_MAX];
+    uint8_t pal_matched_colors[FLY_PAL_MAX];
     uint8_t pal_write_cols[FLY_PAL_MAX];
     uint32_t pal_offs[FLY_PAL_MAX];
     uint32_t pal_ncols[FLY_PAL_MAX];
     int patched_any = 0;
+
+    memset(&td, 0, sizeof(td));
+    memset(&pd, 0, sizeof(pd));
 
     if (tex0 == NULL || tex_sz < 0x3Cu || memcmp(tex0, "TEX0", 4) != 0) {
         return 0;
@@ -2659,13 +2699,22 @@ static int patch_fly_tex0_block(
     }
     tex_data_ofs = rd32_le(tex0 + 0x14u);
     pal_data_ofs = rd32_le(tex0 + 0x38u);
-    if (tex_data_ofs > tex_sz || pal_data_ofs > tex_sz || pal_data_ofs < tex_data_ofs) {
+    if (tex_data_ofs >= tex_sz || pal_data_ofs > tex_sz) {
+        if (!g_fly_logged) {
+            fprintf(stderr, "eidos: player_pack: fly a/1/1/5[%u] TEX0 bad offsets tex=%u pal=%u sz=%u\n",
+                    (unsigned)member, (unsigned)tex_data_ofs, (unsigned)pal_data_ofs, (unsigned)tex_sz);
+        }
         return 0;
     }
     if (!parse_nitro_dict(tex0, tex_sz, tex_dict_ofs, &td) || td.entry_size != 8u) {
+        if (!g_fly_logged) {
+            fprintf(stderr, "eidos: player_pack: fly a/1/1/5[%u] TEX0 dict parse failed (sz=%u ofs=%u cnt=%u esz=%u)\n",
+                    (unsigned)member, (unsigned)tex_sz, (unsigned)tex_dict_ofs,
+                    (unsigned)td.count, (unsigned)td.entry_size);
+        }
         return 0;
     }
-    pal_dict_ofs = rd32_le(tex0 + 0x34u);
+    pal_dict_ofs = rd16_le(tex0 + 0x34u);
     if (pal_dict_ofs < 0x3Cu || pal_dict_ofs >= tex_sz) {
         pal_dict_ofs = tex_dict_ofs + rd16_le(tex0 + tex_dict_ofs + 2u);
     }
@@ -2675,6 +2724,7 @@ static int patch_fly_tex0_block(
 
     /* Pass 1: snapshot original palettes BEFORE mutating any palette bytes */
     memset(pal_is_hero, 0, sizeof(pal_is_hero));
+    memset(pal_matched_colors, 0, sizeof(pal_matched_colors));
     memset(pal_write_cols, 0, sizeof(pal_write_cols));
     memset(pal_offs, 0, sizeof(pal_offs));
     memset(pal_ncols, 0, sizeof(pal_ncols));
@@ -2682,10 +2732,17 @@ static int patch_fly_tex0_block(
         char pname[17];
         uint16_t orig_cols[32];
         uint32_t poff = pal_data_ofs + (uint32_t)rd16_le(pd.records + pi * 4u) * 8u;
-        uint32_t ncols = 0u, ci;
+        uint32_t pend = tex_sz, pj, ncols = 0u, ci;
+        int col_match;
         nitro_dict_name(&pd, pi, pname);
-        if (poff < tex_sz) {
-            ncols = (tex_sz - poff) / 2u;
+        for (pj = 0u; pj < pd.count; pj++) {
+            uint32_t other = pal_data_ofs + (uint32_t)rd16_le(pd.records + pj * 4u) * 8u;
+            if (other > poff && other < pend) {
+                pend = other;
+            }
+        }
+        if (poff < pend) {
+            ncols = (pend - poff) / 2u;
             if (ncols > 32u) ncols = 32u;
             for (ci = 0u; ci < ncols; ci++) {
                 orig_cols[ci] = rd16_le(tex0 + poff + ci * 2u);
@@ -2693,8 +2750,11 @@ static int patch_fly_tex0_block(
         }
         pal_offs[pi] = poff;
         pal_ncols[pi] = ncols;
-        if (score_pal_against_vanilla(orig_cols, ncols) ||
-            (fly_name_hero_keyword(pname) && !fly_name_rejected(pname))) {
+        col_match = score_pal_against_vanilla(orig_cols, ncols);
+        if (col_match) {
+            pal_matched_colors[pi] = 1u;
+            pal_is_hero[pi] = 1u;
+        } else if (fly_name_hero_keyword(pname) && !fly_name_hard_rejected(pname)) {
             pal_is_hero[pi] = 1u;
         }
     }
@@ -2723,10 +2783,14 @@ static int patch_fly_tex0_block(
         }
 
         if (w >= 16u && h >= 16u) {
-            if (fly_name_rejected(tname) || fly_name_rejected(pname)) {
+            if (fly_name_hard_rejected(tname) || fly_name_hard_rejected(pname)) {
                 match = 0;
             } else if (fly_name_hero_keyword(tname)) {
                 match = 1;
+            } else if (chosen_pi < FLY_PAL_MAX && chosen_pi < pd.count && pal_matched_colors[chosen_pi]) {
+                match = 1;
+            } else if (fly_name_rejected(tname) || fly_name_rejected(pname)) {
+                match = 0;
             } else if (fmt == 7u) {
                 match = score_fmt7_against_vanilla(tex0 + off, w, h);
             } else if (chosen_pi < FLY_PAL_MAX && chosen_pi < pd.count && pal_is_hero[chosen_pi]) {

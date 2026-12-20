@@ -68,6 +68,7 @@ typedef struct {
     RectGeom r_btn;
     RectGeom select_btn;
     RectGeom start_btn;
+    RectGeom rail_bg;
     RectGeom toggle_btn;
     RectGeom pip_btn;
     RectGeom ff_btn;
@@ -200,8 +201,8 @@ static void compute_layout(TouchLayout *L)
     span_x1 = face_left - u * 0.016f;
     span_w = span_x1 - span_x0;
 
-    if (span_w >= u * 0.36f) {
-        /* Standard / Landscape / Fold Unfolded: 8 pills centered between D-Pad and A/B/X/Y */
+    if (span_w >= u * 0.30f) {
+        /* Standard / Landscape / Fold Unfolded: 4 pills centered between D-Pad and A/B/X/Y */
         L->dpad.cx = sx + margin + dpad_r;
         L->dpad.cy = sy + sh - margin - dpad_r;
         L->dpad.r = dpad_r;
@@ -209,20 +210,21 @@ static void compute_layout(TouchLayout *L)
         face_cx = sx + sw - margin - face_step - btn_r;
         face_cy = sy + sh - margin - face_step - btn_r;
 
-        gap = fmaxf(4.0f, fminf(span_w * 0.012f, u * 0.015f));
-        pill_w = fminf((span_w - 7.0f * gap) / 8.0f, u * 0.120f * sc);
+        gap = fmaxf(5.0f, fminf(span_w * 0.024f, u * 0.016f));
+        pill_w = fminf((span_w - 3.0f * gap) / 4.0f, u * 0.120f * sc);
         pill_hw = pill_w * 0.5f;
-        row_w = 8.0f * pill_w + 7.0f * gap;
+        row_w = 4.0f * pill_w + 3.0f * gap;
         start_x = (span_x0 + span_x1) * 0.5f - row_w * 0.5f;
     } else {
-        /* Narrow Portrait Fallback: full-width bottom pill row with D-Pad & A/B/X/Y lifted above */
-        float full_w = sw - 2.0f * margin;
+        /* Narrow Portrait Fallback: full-width bottom 4-pill row with D-Pad & A/B/X/Y lifted above */
+        float full_w = fmaxf(64.0f, sw - 2.0f * margin);
         float pad_base_y = row_cy - row_hh - u * 0.024f;
 
-        gap = fmaxf(3.0f, full_w * 0.008f);
-        pill_w = (full_w - 7.0f * gap) / 8.0f;
+        gap = fmaxf(4.0f, full_w * 0.016f);
+        pill_w = fminf((full_w - 3.0f * gap) / 4.0f, u * 0.14f * sc);
         pill_hw = pill_w * 0.5f;
-        start_x = sx + margin;
+        row_w = 4.0f * pill_w + 3.0f * gap;
+        start_x = sx + sw * 0.5f - row_w * 0.5f;
 
         L->dpad.cx = sx + margin + dpad_r;
         L->dpad.cy = pad_base_y - dpad_r;
@@ -238,22 +240,84 @@ static void compute_layout(TouchLayout *L)
     L->face[2] = (CircleGeom){ face_cx, face_cy - face_step, btn_r }; /* X (top)    */
     L->face[3] = (CircleGeom){ face_cx - face_step, face_cy, btn_r }; /* Y (left)   */
 
-    /* Bottom row: L, SEL, PAD, PIP, FF, MENU, STA, R */
+    /* Bottom row: L, SEL, STA, R */
     step = pill_w + gap;
     L->l_btn      = (RectGeom){ start_x + 0.0f * step + pill_hw, row_cy, pill_hw, row_hh };
     L->select_btn = (RectGeom){ start_x + 1.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->toggle_btn = (RectGeom){ start_x + 2.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->pip_btn    = (RectGeom){ start_x + 3.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->ff_btn     = (RectGeom){ start_x + 4.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->menu_btn   = (RectGeom){ start_x + 5.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->start_btn  = (RectGeom){ start_x + 6.0f * step + pill_hw, row_cy, pill_hw, row_hh };
-    L->r_btn      = (RectGeom){ start_x + 7.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->start_btn  = (RectGeom){ start_x + 2.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+    L->r_btn      = (RectGeom){ start_x + 3.0f * step + pill_hw, row_cy, pill_hw, row_hh };
+
+    /* Right-side vertical utility column cleanly between top badge/HUD and A/B/X/Y */
+    {
+        float top_guard = sy + margin + u * 0.085f;
+        float bot_guard = face_cy - face_step - btn_r - u * 0.022f;
+        float avail_h = bot_guard - top_guard;
+        float rail_hw = fmaxf(22.0f, fminf(u * 0.029f * sc, 54.0f));
+        float slot_hh;
+        float slot_hw;
+        float slot_gap;
+        float rail_step;
+        float rail_hh;
+        float rail_cx;
+        float rail_cy;
+
+        if (avail_h > 48.0f && rail_hw * 8.60f > avail_h) {
+            rail_hw = fmaxf(16.0f, avail_h / 8.60f);
+        }
+        slot_hh = rail_hw * 0.90f;
+        slot_hw = rail_hw * 0.88f;
+        slot_gap = slot_hh * 0.26f;
+        rail_step = 2.0f * slot_hh + slot_gap;
+        rail_hh = 1.5f * rail_step + slot_hh + rail_hw * 0.34f;
+        rail_cx = sx + sw - margin * 0.45f - rail_hw;
+        rail_cy = (top_guard + bot_guard) * 0.5f;
+        if (rail_cy < top_guard + rail_hh) {
+            rail_cy = top_guard + rail_hh;
+        }
+
+        L->rail_bg    = (RectGeom){ rail_cx, rail_cy, rail_hw, rail_hh };
+        L->menu_btn   = (RectGeom){ rail_cx, rail_cy - 1.5f * rail_step, slot_hw, slot_hh };
+        L->ff_btn     = (RectGeom){ rail_cx, rail_cy - 0.5f * rail_step, slot_hw, slot_hh };
+        L->pip_btn    = (RectGeom){ rail_cx, rail_cy + 0.5f * rail_step, slot_hw, slot_hh };
+        L->toggle_btn = (RectGeom){ rail_cx, rail_cy + 1.5f * rail_step, slot_hw, slot_hh };
+    }
 }
 
 static int hit_rect(const RectGeom *r, float x, float y, float pad)
 {
     return x >= r->cx - r->hw - pad && x <= r->cx + r->hw + pad &&
            y >= r->cy - r->hh - pad && y <= r->cy + r->hh + pad;
+}
+
+static int hit_rail_slot(const TouchLayout *L, float x, float y)
+{
+    float pad_x = 12.0f;
+    float pad_y = 8.0f;
+    float centers[4];
+    int best = 0;
+    float best_d;
+    int i;
+
+    if (x < L->rail_bg.cx - L->rail_bg.hw - pad_x ||
+        x > L->rail_bg.cx + L->rail_bg.hw + pad_x ||
+        y < L->rail_bg.cy - L->rail_bg.hh - pad_y ||
+        y > L->rail_bg.cy + L->rail_bg.hh + pad_y) {
+        return -1;
+    }
+
+    centers[0] = L->menu_btn.cy;
+    centers[1] = L->ff_btn.cy;
+    centers[2] = L->pip_btn.cy;
+    centers[3] = L->toggle_btn.cy;
+    best_d = fabsf(y - centers[0]);
+    for (i = 1; i < 4; i++) {
+        float d = fabsf(y - centers[i]);
+        if (d < best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    return best;
 }
 
 static int hit_circle(const CircleGeom *c, float x, float y, float scale)
@@ -406,51 +470,54 @@ void host_touch_on_event(const SDL_Event *ev)
         g_fingers[slot].nx = ev->tfinger.x;
         g_fingers[slot].ny = ev->tfinger.y;
 
-        if (hit_rect(&L.menu_btn, x, y, 12.0f)) {
-            g_fingers[slot].role = FINGER_ROLE_MENU;
-            host_imgui_toggle();
-            g_last_down_claimed = 1;
-        } else if (host_imgui_is_open()) {
+        if (host_imgui_is_open()) {
             g_fingers[slot].role = FINGER_ROLE_STYLUS;
             g_last_down_claimed = 0;
         } else if (host_imgui_point_in_pip(x, y)) {
             g_fingers[slot].role = FINGER_ROLE_PIP;
             g_last_down_claimed = 1;
-        } else if (hit_rect(&L.toggle_btn, x, y, 12.0f)) {
-            g_fingers[slot].role = FINGER_ROLE_TOGGLE;
-            if (g_in_battle) {
-                g_battle_touch_visible = !g_battle_touch_visible;
-            } else {
-                PokebwSettings *cfg = host_settings_get();
-                cfg->touch_visible = !cfg->touch_visible;
-                host_settings_save();
-            }
-            g_last_down_claimed = 1;
-        } else if (hit_rect(&L.pip_btn, x, y, 12.0f)) {
-            PokebwSettings *cfg = host_settings_get();
-            g_fingers[slot].role = FINGER_ROLE_PIP_BTN;
-            if (cfg->pip_enabled == 0 || cfg->pip_collapsed != 0) {
-                cfg->pip_enabled = 1;
-                cfg->pip_collapsed = 0;
-            } else {
-                cfg->pip_collapsed = 1;
-            }
-            host_settings_save();
-            g_last_down_claimed = 1;
-        } else if (hit_rect(&L.ff_btn, x, y, 12.0f)) {
-            PokebwSettings *cfg = host_settings_get();
-            g_fingers[slot].role = FINGER_ROLE_FF;
-            cfg->fast_forward = !cfg->fast_forward;
-            g_last_down_claimed = 1;
-        } else if (effective_touch_visible() && point_hits_vpad(&L, x, y)) {
-            g_fingers[slot].role = FINGER_ROLE_VPAD;
-            g_last_down_claimed = 1;
         } else {
-            g_fingers[slot].role = FINGER_ROLE_STYLUS;
-            g_last_down_claimed = 0;
-            g_stylus_last_nx = ev->tfinger.x;
-            g_stylus_last_ny = ev->tfinger.y;
-            g_stylus_release_frames = 0;
+            int rail_slot = hit_rail_slot(&L, x, y);
+            if (rail_slot == 0) {
+                g_fingers[slot].role = FINGER_ROLE_MENU;
+                host_imgui_toggle();
+                g_last_down_claimed = 1;
+            } else if (rail_slot == 1) {
+                PokebwSettings *cfg = host_settings_get();
+                g_fingers[slot].role = FINGER_ROLE_FF;
+                cfg->fast_forward = !cfg->fast_forward;
+                g_last_down_claimed = 1;
+            } else if (rail_slot == 2) {
+                PokebwSettings *cfg = host_settings_get();
+                g_fingers[slot].role = FINGER_ROLE_PIP_BTN;
+                if (cfg->pip_enabled == 0 || cfg->pip_collapsed != 0) {
+                    cfg->pip_enabled = 1;
+                    cfg->pip_collapsed = 0;
+                } else {
+                    cfg->pip_collapsed = 1;
+                }
+                host_settings_save();
+                g_last_down_claimed = 1;
+            } else if (rail_slot == 3) {
+                g_fingers[slot].role = FINGER_ROLE_TOGGLE;
+                if (g_in_battle) {
+                    g_battle_touch_visible = !g_battle_touch_visible;
+                } else {
+                    PokebwSettings *cfg = host_settings_get();
+                    cfg->touch_visible = !cfg->touch_visible;
+                    host_settings_save();
+                }
+                g_last_down_claimed = 1;
+            } else if (effective_touch_visible() && point_hits_vpad(&L, x, y)) {
+                g_fingers[slot].role = FINGER_ROLE_VPAD;
+                g_last_down_claimed = 1;
+            } else {
+                g_fingers[slot].role = FINGER_ROLE_STYLUS;
+                g_last_down_claimed = 0;
+                g_stylus_last_nx = ev->tfinger.x;
+                g_stylus_last_ny = ev->tfinger.y;
+                g_stylus_release_frames = 0;
+            }
         }
         recompute_pad_mask();
         break;
@@ -501,16 +568,17 @@ int host_touch_should_swallow_event(const SDL_Event *ev)
         return 0;
     }
     if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev->button.which == SDL_TOUCH_MOUSEID) {
+        if (host_imgui_is_open()) {
+            g_last_down_claimed = 0;
+            return 0;
+        }
         if (g_last_down_claimed) {
             g_last_down_claimed = 0;
             return 1;
         }
         compute_layout(&L);
-        if (hit_rect(&L.menu_btn, ev->button.x, ev->button.y, 12.0f) ||
-            (!host_imgui_is_open() && host_imgui_point_in_pip(ev->button.x, ev->button.y)) ||
-            hit_rect(&L.toggle_btn, ev->button.x, ev->button.y, 12.0f) ||
-            hit_rect(&L.pip_btn, ev->button.x, ev->button.y, 12.0f) ||
-            hit_rect(&L.ff_btn, ev->button.x, ev->button.y, 12.0f) ||
+        if (host_imgui_point_in_pip(ev->button.x, ev->button.y) ||
+            hit_rail_slot(&L, ev->button.x, ev->button.y) >= 0 ||
             (effective_touch_visible() && point_hits_vpad(&L, ev->button.x, ev->button.y))) {
             return 1;
         }
@@ -583,7 +651,7 @@ void host_touch_get_insets(int out5[5])
 {
     TouchLayout L;
     float sx_pix, sy_pix;
-    float left_x1, right_x0, row_top, bot_y0;
+    float left_x1, right_x0, rail_left, row_top, bot_y0;
 
     if (out5 == NULL) {
         return;
@@ -595,20 +663,24 @@ void host_touch_get_insets(int out5[5])
     compute_layout(&L);
     sx_pix = g_pix_w / g_win_w;
     sy_pix = g_pix_h / g_win_h;
+    rail_left = L.rail_bg.cx - L.rail_bg.hw - 4.0f;
 
-    /* Bottom-center control pill row height (PAD/FF/MENU remain visible even when touch_visible == 0) */
-    row_top = L.ff_btn.cy - L.ff_btn.hh - 4.0f;
+    if (!effective_touch_visible()) {
+        /* Utility rail remains on the right side even when controller is hidden */
+        if (L.ww - rail_left > 0.0f) {
+            out5[1] = (int)ceilf((L.ww - rail_left) * sx_pix);
+        }
+        return;
+    }
+
+    /* Bottom-center 4-pill bar (L, SEL, STA, R) */
+    row_top = L.l_btn.cy - L.l_btn.hh - 4.0f;
     if (L.wh - row_top > 0.0f) {
         out5[4] = (int)ceilf((L.wh - row_top) * sy_pix);
     }
 
-    if (!effective_touch_visible()) {
-        out5[3] = out5[4];
-        return;
-    }
-
     left_x1 = L.dpad.cx + L.dpad.r + 6.0f;
-    right_x0 = L.face[3].cx - L.face[3].r - 6.0f;
+    right_x0 = fminf(L.face[3].cx - L.face[3].r - 6.0f, rail_left);
     bot_y0 = fminf(L.dpad.cy - L.dpad.r, L.face[2].cy - L.face[2].r) - 6.0f;
     if (row_top < bot_y0) {
         bot_y0 = row_top;
@@ -1398,128 +1470,146 @@ static void build_geometry(const TouchLayout *L)
 
     g_vert_count = 0;
 
-    /* Always draw the bottom-center PAD, PIP, FF, and MENU/DEX pills */
+    if (menu_open) {
+        return;
+    }
+
+    /* Right-side vertical utility column: Companion/Settings (MENU), FF, PiP HUD, Touch Toggle */
     {
-        float fa = touch_vis ? 0.30f : 0.18f;
-        float ba = touch_vis ? 0.65f : 0.45f;
         const PokebwGearSnapshot *gear = host_gear_get();
         int pip_open = (cfg->pip_enabled != 0 && cfg->pip_collapsed == 0);
         int egg_alert = (gear != NULL && gear->valid != 0u && gear->daycare.egg_ready != 0u);
         int ff_on = cfg->fast_forward != 0;
+        const RectGeom *slots[4] = { &L->menu_btn, &L->ff_btn, &L->pip_btn, &L->toggle_btn };
+        int i;
 
         if (pokedex) {
-            /* PAD pill: matte charcoal hardware key with crimson bezel & power LED + gamepad icon */
-            push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.90f,
-                      0.11f, 0.15f, 0.18f, touch_vis ? 0.56f : 0.32f,
-                      touch_vis ? 0.84f : 0.48f, 0.14f, 0.18f, touch_vis ? 0.82f : 0.52f);
-            {
-                float led_r = L->toggle_btn.hh * 0.23f;
-                float pad_ix = L->toggle_btn.cx;
-                if (L->toggle_btn.hw >= L->toggle_btn.hh * 1.45f) {
-                    push_status_led(L->toggle_btn.cx - L->toggle_btn.hw * 0.54f, L->toggle_btn.cy, led_r,
-                                    touch_vis ? 0.24f : 0.76f,
-                                    touch_vis ? 0.90f : 0.18f,
-                                    touch_vis ? 0.44f : 0.22f,
-                                    touch_vis ? 0.95f : 0.70f);
-                    pad_ix = L->toggle_btn.cx + led_r * 0.70f;
-                }
-                draw_icon_gamepad(touch_vis == 0, pad_ix, L->toggle_btn.cy,
-                                  pill_icon_size(&L->toggle_btn), thick * 0.88f,
-                                  0.94f, 0.96f, 0.98f, touch_vis ? 0.92f : 0.65f);
+            float div_hw = L->rail_bg.hw * 0.62f;
+
+            push_pill(&L->rail_bg, L->rail_bg.hw * 0.72f, thick * 0.90f,
+                      0.09f, 0.12f, 0.15f, 0.84f,
+                      0.84f, 0.14f, 0.18f, 0.86f);
+            for (i = 1; i < 4; i++) {
+                float div_y = (slots[i - 1]->cy + slots[i]->cy) * 0.5f;
+                push_line(L->rail_bg.cx - div_hw, div_y, L->rail_bg.cx + div_hw, div_y,
+                          thick * 0.45f, 0.76f, 0.24f, 0.28f, 0.34f);
             }
 
-            /* PIP pill: charcoal hardware key with LCD-active LED + PiP window glyph */
-            push_pill(&L->pip_btn, L->pip_btn.hh * 0.72f, thick * 0.90f,
-                      pip_open ? 0.12f : 0.10f, pip_open ? 0.26f : 0.14f, pip_open ? 0.34f : 0.18f,
-                      pip_open ? 0.68f : 0.38f,
-                      egg_alert ? 0.96f : (pip_open ? 0.24f : 0.76f),
-                      egg_alert ? 0.80f : (pip_open ? 0.78f : 0.14f),
-                      egg_alert ? 0.22f : (pip_open ? 0.94f : 0.18f),
-                      (pip_open || egg_alert) ? 0.92f : 0.56f);
-            {
-                float led_r = L->pip_btn.hh * 0.23f;
-                float pip_ix = L->pip_btn.cx;
-                if (L->pip_btn.hw >= L->pip_btn.hh * 1.45f) {
-                    push_status_led(L->pip_btn.cx - L->pip_btn.hw * 0.54f, L->pip_btn.cy, led_r,
-                                    egg_alert ? 0.98f : (pip_open ? 0.22f : 0.42f),
-                                    egg_alert ? 0.84f : (pip_open ? 0.88f : 0.46f),
-                                    egg_alert ? 0.24f : (pip_open ? 0.96f : 0.52f),
-                                    (pip_open || egg_alert) ? 0.96f : 0.65f);
-                    pip_ix = L->pip_btn.cx + led_r * 0.70f;
-                }
-                draw_icon_pip(pip_open, egg_alert, pip_ix, L->pip_btn.cy,
-                              pill_icon_size(&L->pip_btn), thick * 0.88f,
-                              0.94f, 0.96f, 0.98f, (pip_open || egg_alert) ? 0.96f : 0.72f);
-            }
+            /* Slot 0: Companion / Settings (crimson Kanto capsule + miniature lens + menu bars) */
+            push_pill(&L->menu_btn, L->menu_btn.hh * 0.45f, thick * 0.85f,
+                      0.66f, 0.10f, 0.14f, 0.88f,
+                      0.90f, 0.86f, 0.88f, 0.86f);
+            push_pokedex_lens(L->menu_btn.cx + L->menu_btn.hw * 0.54f,
+                              L->menu_btn.cy - L->menu_btn.hh * 0.54f,
+                              L->menu_btn.hh * 0.21f, 0.92f);
+            draw_icon_menu_bars(L->menu_btn.cx, L->menu_btn.cy + L->menu_btn.hh * 0.06f,
+                                pill_icon_size(&L->menu_btn) * 0.88f, thick * 0.92f,
+                                0.96f, 0.98f, 1.0f, 0.95f);
 
-            /* FF pill: charcoal + amber glow when active + fast-forward icon */
-            push_pill(&L->ff_btn, L->ff_btn.hh * 0.72f, thick * 0.90f,
-                      ff_on ? 0.86f : 0.11f, ff_on ? 0.52f : 0.15f, ff_on ? 0.08f : 0.18f,
-                      ff_on ? 0.84f : 0.50f,
-                      ff_on ? 1.0f : 0.84f, ff_on ? 0.84f : 0.14f, ff_on ? 0.36f : 0.18f,
-                      ff_on ? 0.98f : 0.75f);
+            /* Slot 1: Fast-Forward */
+            if (ff_on) {
+                push_pill(&L->ff_btn, L->ff_btn.hh * 0.45f, thick * 0.80f,
+                          0.86f * 0.34f, 0.52f * 0.34f, 0.08f * 0.34f, 0.82f,
+                          1.0f, 0.78f, 0.24f, 0.94f);
+            }
             draw_icon_ff(ff_on, cfg->fast_forward_speed, L->ff_btn.cx, L->ff_btn.cy,
                          pill_icon_size(&L->ff_btn), thick * 0.85f,
-                         0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.90f);
+                         0.96f, 0.98f, 1.0f, ff_on ? 0.99f : 0.92f);
 
-            /* Menu pill: Kanto crimson casing + glowing blue camera lens + menu bars */
-            push_pill(&L->menu_btn, L->menu_btn.hh * 0.72f, thick * 0.95f,
-                      menu_open ? 0.86f : 0.68f, menu_open ? 0.16f : 0.09f, menu_open ? 0.22f : 0.13f,
-                      menu_open ? 0.92f : 0.74f,
-                      menu_open ? 0.36f : 0.88f, menu_open ? 0.86f : 0.88f, menu_open ? 0.98f : 0.92f,
-                      menu_open ? 0.98f : 0.84f);
-            {
-                float ih = pill_icon_size(&L->menu_btn);
-                float lens_r = L->menu_btn.hh * 0.42f;
-                float lens_x = L->menu_btn.cx - L->menu_btn.hw * 0.48f;
-                float icon_x = L->menu_btn.cx + lens_r * 0.68f;
-                if (L->menu_btn.hw < L->menu_btn.hh * 1.45f) {
-                    icon_x = L->menu_btn.cx;
-                } else {
-                    push_pokedex_lens(lens_x, L->menu_btn.cy, lens_r, menu_open ? 0.98f : 0.88f);
-                }
-                draw_icon_menu_bars(icon_x, L->menu_btn.cy, ih, thick * 0.92f,
-                                    0.96f, 0.98f, 1.0f, menu_open ? 0.98f : 0.92f);
+            /* Slot 2: PiP HUD toggle */
+            if (pip_open || egg_alert) {
+                push_pill(&L->pip_btn, L->pip_btn.hh * 0.45f, thick * 0.80f,
+                          egg_alert ? 0.28f : 0.10f,
+                          egg_alert ? 0.22f : 0.26f,
+                          egg_alert ? 0.06f : 0.34f,
+                          0.80f,
+                          egg_alert ? 0.96f : 0.24f,
+                          egg_alert ? 0.80f : 0.84f,
+                          egg_alert ? 0.22f : 0.98f,
+                          0.94f);
             }
-        } else {
-            push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.72f, thick * 0.85f,
-                      0.10f, 0.12f, 0.16f, fa, 0.78f, 0.84f, 0.94f, ba);
-            draw_icon_gamepad(touch_vis == 0, L->toggle_btn.cx, L->toggle_btn.cy,
-                              pill_icon_size(&L->toggle_btn), thick * 0.88f,
-                              0.92f, 0.95f, 1.0f, touch_vis ? 0.85f : 0.55f);
+            push_status_led(L->pip_btn.cx + L->pip_btn.hw * 0.54f,
+                            L->pip_btn.cy - L->pip_btn.hh * 0.54f,
+                            L->pip_btn.hh * 0.16f,
+                            egg_alert ? 0.98f : (pip_open ? 0.22f : 0.42f),
+                            egg_alert ? 0.84f : (pip_open ? 0.88f : 0.46f),
+                            egg_alert ? 0.24f : (pip_open ? 0.96f : 0.52f),
+                            (pip_open || egg_alert) ? 0.96f : 0.70f);
+            draw_icon_pip(pip_open, egg_alert, L->pip_btn.cx, L->pip_btn.cy + L->pip_btn.hh * 0.05f,
+                          pill_icon_size(&L->pip_btn) * 0.90f, thick * 0.88f,
+                          0.94f, 0.96f, 0.98f, (pip_open || egg_alert) ? 0.98f : 0.82f);
 
-            push_pill(&L->pip_btn, L->pip_btn.hh * 0.72f, thick * 0.85f,
-                      egg_alert ? 0.62f : (pip_open ? 0.20f : 0.10f),
-                      egg_alert ? 0.45f : (pip_open ? 0.42f : 0.12f),
-                      egg_alert ? 0.12f : (pip_open ? 0.68f : 0.16f),
-                      (pip_open || egg_alert) ? 0.76f : 0.30f,
-                      egg_alert ? 0.98f : 0.78f,
-                      egg_alert ? 0.82f : 0.84f,
-                      egg_alert ? 0.28f : 0.94f,
-                      (pip_open || egg_alert) ? 0.95f : 0.60f);
+            /* Slot 3: Touch Controller visibility toggle */
+            if (touch_vis) {
+                push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.45f, thick * 0.80f,
+                          0.12f, 0.22f, 0.18f, 0.68f,
+                          0.28f, 0.84f, 0.52f, 0.82f);
+            }
+            push_status_led(L->toggle_btn.cx + L->toggle_btn.hw * 0.54f,
+                            L->toggle_btn.cy - L->toggle_btn.hh * 0.54f,
+                            L->toggle_btn.hh * 0.16f,
+                            touch_vis ? 0.24f : 0.82f,
+                            touch_vis ? 0.90f : 0.18f,
+                            touch_vis ? 0.44f : 0.22f,
+                            touch_vis ? 0.96f : 0.78f);
+            draw_icon_gamepad(touch_vis == 0, L->toggle_btn.cx, L->toggle_btn.cy + L->toggle_btn.hh * 0.05f,
+                              pill_icon_size(&L->toggle_btn) * 0.90f, thick * 0.88f,
+                              0.94f, 0.96f, 0.98f, touch_vis ? 0.96f : 0.76f);
+        } else {
+            float div_hw = L->rail_bg.hw * 0.62f;
+
+            push_pill(&L->rail_bg, L->rail_bg.hw * 0.72f, thick * 0.90f,
+                      0.07f, 0.13f, 0.23f, 0.84f,
+                      0.38f, 0.56f, 0.80f, 0.80f);
+            for (i = 1; i < 4; i++) {
+                float div_y = (slots[i - 1]->cy + slots[i]->cy) * 0.5f;
+                push_line(L->rail_bg.cx - div_hw, div_y, L->rail_bg.cx + div_hw, div_y,
+                          thick * 0.45f, 0.45f, 0.62f, 0.86f, 0.34f);
+            }
+
+            /* Slot 0: Companion / Settings */
+            draw_icon_menu_bars(L->menu_btn.cx, L->menu_btn.cy, pill_icon_size(&L->menu_btn), thick * 0.92f,
+                                0.94f, 0.96f, 1.0f, 0.92f);
+
+            /* Slot 1: Fast-Forward */
+            if (ff_on) {
+                push_pill(&L->ff_btn, L->ff_btn.hh * 0.45f, thick * 0.80f,
+                          0.28f, 0.22f, 0.08f, 0.78f,
+                          1.00f, 0.78f, 0.24f, 0.92f);
+            }
+            draw_icon_ff(ff_on, cfg->fast_forward_speed, L->ff_btn.cx, L->ff_btn.cy,
+                         pill_icon_size(&L->ff_btn), thick * 0.85f,
+                         0.96f, 0.98f, 1.0f, ff_on ? 0.99f : 0.92f);
+
+            /* Slot 2: PiP HUD toggle */
+            if (pip_open || egg_alert) {
+                push_pill(&L->pip_btn, L->pip_btn.hh * 0.45f, thick * 0.80f,
+                          egg_alert ? 0.30f : 0.12f,
+                          egg_alert ? 0.24f : 0.28f,
+                          egg_alert ? 0.08f : 0.42f,
+                          0.78f,
+                          egg_alert ? 0.98f : 0.24f,
+                          egg_alert ? 0.82f : 0.86f,
+                          egg_alert ? 0.28f : 0.98f,
+                          0.92f);
+            }
             draw_icon_pip(pip_open, egg_alert, L->pip_btn.cx, L->pip_btn.cy,
                           pill_icon_size(&L->pip_btn), thick * 0.88f,
-                          0.92f, 0.95f, 1.0f, (pip_open || egg_alert) ? 0.96f : 0.65f);
+                          0.94f, 0.96f, 1.0f, (pip_open || egg_alert) ? 0.98f : 0.86f);
 
-            push_pill(&L->ff_btn, L->ff_btn.hh * 0.72f, thick * 0.85f,
-                      ff_on ? 0.88f : 0.10f, ff_on ? 0.54f : 0.12f, ff_on ? 0.10f : 0.16f,
-                      ff_on ? 0.78f : 0.30f,
-                      ff_on ? 1.0f : 0.78f, ff_on ? 0.84f : 0.84f, ff_on ? 0.38f : 0.94f,
-                      ff_on ? 0.96f : 0.65f);
-            draw_icon_ff(ff_on, cfg->fast_forward_speed, L->ff_btn.cx, L->ff_btn.cy,
-                         pill_icon_size(&L->ff_btn), thick * 0.85f,
-                         0.96f, 0.98f, 1.0f, ff_on ? 0.98f : 0.85f);
-
-            push_pill(&L->menu_btn, L->menu_btn.hh * 0.72f, thick * 0.85f,
-                      menu_open ? 0.28f : 0.10f, menu_open ? 0.50f : 0.12f, menu_open ? 0.80f : 0.16f,
-                      menu_open ? 0.72f : 0.32f,
-                      0.78f, 0.84f, 0.94f, menu_open ? 0.95f : 0.65f);
-            draw_icon_menu_bars(L->menu_btn.cx, L->menu_btn.cy, pill_icon_size(&L->menu_btn), thick * 0.92f,
-                                0.92f, 0.95f, 1.0f, menu_open ? 0.98f : 0.85f);
+            /* Slot 3: Touch Controller visibility toggle */
+            if (touch_vis) {
+                push_pill(&L->toggle_btn, L->toggle_btn.hh * 0.45f, thick * 0.80f,
+                          0.12f, 0.28f, 0.22f, 0.70f,
+                          0.24f, 0.92f, 0.58f, 0.88f);
+            }
+            draw_icon_gamepad(touch_vis == 0, L->toggle_btn.cx, L->toggle_btn.cy,
+                              pill_icon_size(&L->toggle_btn), thick * 0.88f,
+                              0.94f, 0.96f, 1.0f, touch_vis ? 0.96f : 0.76f);
         }
     }
 
-    if (!touch_vis || menu_open) {
+    if (!touch_vis) {
         return;
     }
 

@@ -172,12 +172,14 @@ static uint16_t g_bike_icon_ncgr = 0u;
 static uint16_t g_bike_icon_nclr = 0u;
 static int      g_bike_icon_known = 0;
 
-#define FLY_MEMBER_MAX 8
+#define FLY_MEMBER_MAX 16
 
 struct PokebwFlyMember {
     uint16_t member;
     uint8_t  is_landing;
+    uint8_t  is_female;
     uint8_t  valid;
+    uint16_t anim_members[4]; /* trackB (ti=0) or trackC (ti=1) from a/1/1/7 */
     struct PokebwVfsBackup backup;
 };
 
@@ -1019,11 +1021,11 @@ int pokebw_player_pack_register(void)
 
     /* Discover HM Fly cut-in BMD0/TEX0 members from a/1/1/7 (sequences 11, 12, 18, 19) */
     {
-        static const struct { uint32_t seq_id; uint8_t is_landing; } k_fly_seqs[4] = {
-            { 11u, 0u }, /* male takeoff */
-            { 12u, 1u }, /* male landing */
-            { 18u, 0u }, /* female takeoff */
-            { 19u, 1u }, /* female landing */
+        static const struct { uint32_t seq_id; uint8_t is_landing; uint8_t is_female; } k_fly_seqs[4] = {
+            { 11u, 0u, 0u }, /* male takeoff */
+            { 12u, 1u, 0u }, /* male landing */
+            { 18u, 0u, 1u }, /* female takeoff */
+            { 19u, 1u, 1u }, /* female landing */
         };
         BwArcFile arc_seq;
         g_fly_member_count = 0;
@@ -1035,25 +1037,47 @@ int pokebw_player_pack_register(void)
                 uint8_t rec[36];
                 int ti;
                 if (seq_id >= arc_seq.count) continue;
-                if (bw_arc_read_member(&arc_seq, seq_id, rec, sizeof(rec)) < 12) continue;
+                if (bw_arc_read_member(&arc_seq, seq_id, rec, sizeof(rec)) < 36) continue;
+                fprintf(stderr,
+                        "eidos: player_pack: a/1/1/7[%u] eff=%u A=[%u,%u] B=[%u,%u,%u,%u] C=[%u,%u,%u,%u]\n",
+                        (unsigned)seq_id,
+                        (unsigned)rd32_le(rec + 0u),
+                        (unsigned)rd16_le(rec + 8u),  (unsigned)rd16_le(rec + 10u),
+                        (unsigned)rd16_le(rec + 16u), (unsigned)rd16_le(rec + 18u),
+                        (unsigned)rd16_le(rec + 20u), (unsigned)rd16_le(rec + 22u),
+                        (unsigned)rd16_le(rec + 24u), (unsigned)rd16_le(rec + 26u),
+                        (unsigned)rd16_le(rec + 28u), (unsigned)rd16_le(rec + 30u));
                 for (ti = 0; ti < 2; ti++) {
                     uint16_t mid = rd16_le(rec + 8u + (uint32_t)ti * 2u);
-                    int exists = 0, ei;
+                    uint32_t anim_base = (ti == 0) ? 16u : 24u;
+                    int exists = -1, ei, ai;
                     if (mid == 0xFFFFu) continue;
                     for (ei = 0; ei < g_fly_member_count; ei++) {
                         if (g_fly_members[ei].member == mid) {
-                            exists = 1;
+                            exists = ei;
                             break;
                         }
                     }
-                    if (!exists && g_fly_member_count < FLY_MEMBER_MAX) {
+                    if (exists >= 0) {
+                        for (ai = 0; ai < 4; ai++) {
+                            uint16_t amid = rd16_le(rec + anim_base + (uint32_t)ai * 2u);
+                            if (g_fly_members[exists].anim_members[ai] == 0xFFFFu && amid != 0xFFFFu) {
+                                g_fly_members[exists].anim_members[ai] = amid;
+                            }
+                        }
+                    } else if (g_fly_member_count < FLY_MEMBER_MAX) {
                         struct PokebwFlyMember *fm = &g_fly_members[g_fly_member_count++];
                         fm->member = mid;
                         fm->is_landing = k_fly_seqs[si].is_landing;
+                        fm->is_female = k_fly_seqs[si].is_female;
+                        for (ai = 0; ai < 4; ai++) {
+                            fm->anim_members[ai] = rd16_le(rec + anim_base + (uint32_t)ai * 2u);
+                        }
                         backup_arc_member("a/1/1/5", mid, &fm->backup);
                         fm->valid = (uint8_t)fm->backup.valid;
-                        fprintf(stderr, "eidos: player_pack: fly seq %u trackA[%d] -> a/1/1/5[%u] (%s, %u bytes)\n",
+                        fprintf(stderr, "eidos: player_pack: fly seq %u trackA[%d] -> a/1/1/5[%u] (%s/%s, %u bytes)\n",
                                 (unsigned)seq_id, ti, (unsigned)mid,
+                                fm->is_female ? "female" : "male",
                                 fm->is_landing ? "land" : "takeoff",
                                 (unsigned)fm->backup.size);
                     }
@@ -2022,7 +2046,7 @@ static void patch_btx0_walk_inplace(
     const struct Btx0IndexedView *walk)
 {
     uint8_t *buf;
-    uint32_t sz, tex_off = 0u, tex_sz, tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
+    uint32_t sz, tex_off = 0u, tex_sz, tex_dict_ofs, tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
     struct NitroDictView td, pd;
 
     if (backup == NULL || !backup->valid || backup->data == NULL || backup->size < 0x54u || walk == NULL) {
@@ -2054,9 +2078,11 @@ static void patch_btx0_walk_inplace(
         free(buf);
         return;
     }
+    tex_dict_ofs = rd16_le(buf + tex_off + 0x0Eu);
+    if (tex_dict_ofs < 0x3Cu || tex_dict_ofs >= tex_sz) tex_dict_ofs = 0x3Cu;
     tex_data_ofs = rd32_le(buf + tex_off + 0x14u);
     pal_data_ofs = rd32_le(buf + tex_off + 0x38u);
-    if (!parse_nitro_dict(buf + tex_off, tex_sz, 0x3Cu, &td) || td.entry_size != 8u) {
+    if (!parse_nitro_dict(buf + tex_off, tex_sz, tex_dict_ofs, &td) || td.entry_size != 8u) {
         free(buf);
         return;
     }
@@ -2087,7 +2113,10 @@ static void patch_btx0_walk_inplace(
             wr16_le(buf + tex_off + pal_data_ofs + c * 2u, walk->pal[c]);
         }
     }
-    pal_dict_ofs = 0x3Cu + rd16_le(buf + tex_off + 0x3Eu);
+    pal_dict_ofs = rd32_le(buf + tex_off + 0x34u);
+    if (pal_dict_ofs < 0x3Cu || pal_dict_ofs >= tex_sz) {
+        pal_dict_ofs = tex_dict_ofs + rd16_le(buf + tex_off + tex_dict_ofs + 2u);
+    }
     if (parse_nitro_dict(buf + tex_off, tex_sz, pal_dict_ofs, &pd) && pd.entry_size == 4u) {
         for (pi = 0u; pi < pd.count; pi++) {
             uint32_t po = pal_data_ofs + (uint32_t)rd16_le(pd.records + pi * 4u) * 8u;
@@ -2104,7 +2133,215 @@ static void patch_btx0_walk_inplace(
     free(buf);
 }
 
-/* 2. HM Fly cut-in a/1/1/5 BMD0/BTX0 in-place TEX0 patcher */
+/* 2. HM Fly cut-in a/1/1/5 BMD0/BTX0/BTP0 in-place TEX0 patcher */
+#define FLY_PAIR_MAX 64u
+#define FLY_PAL_MAX  64u
+
+struct FlyTexPalPair {
+    char tex[17];
+    char pal[17];
+};
+
+static void add_fly_tex_pal_pair(
+    struct FlyTexPalPair *pairs, uint32_t *io_count, uint32_t max_pairs,
+    const char *tex, const char *pal)
+{
+    uint32_t i;
+    if (pairs == NULL || io_count == NULL || tex == NULL || pal == NULL ||
+        tex[0] == '\0' || pal[0] == '\0' || *io_count >= max_pairs) {
+        return;
+    }
+    for (i = 0u; i < *io_count; i++) {
+        if (strcmp(pairs[i].tex, tex) == 0 && strcmp(pairs[i].pal, pal) == 0) {
+            return;
+        }
+    }
+    snprintf(pairs[*io_count].tex, sizeof(pairs[0].tex), "%s", tex);
+    snprintf(pairs[*io_count].pal, sizeof(pairs[0].pal), "%s", pal);
+    (*io_count)++;
+}
+
+static void collect_mdl0_tex_pal_pairs(
+    const uint8_t *mdl0, uint32_t mdl_sz,
+    struct FlyTexPalPair *pairs, uint32_t *io_count, uint32_t max_pairs)
+{
+    struct NitroDictView models;
+    uint32_t mi;
+
+    if (mdl0 == NULL || mdl_sz < 16u || memcmp(mdl0, "MDL0", 4) != 0) {
+        return;
+    }
+    if (!parse_nitro_dict(mdl0, mdl_sz, 8u, &models) || models.entry_size < 4u) {
+        return;
+    }
+    for (mi = 0u; mi < models.count; mi++) {
+        uint32_t model_off = rd32_le(models.records + mi * models.entry_size);
+        const uint8_t *model, *b;
+        uint32_t model_avail, mat_off, b_avail, nmats, t2m_off, p2m_off, id;
+        struct NitroDictView mat_dict, t2m, p2m;
+        char mat_tex[64][17], mat_pal[64][17];
+        uint32_t i, k;
+
+        if (model_off + 16u > mdl_sz) continue;
+        model = mdl0 + model_off;
+        model_avail = mdl_sz - model_off;
+        mat_off = rd32_le(model + 8u);
+        if (mat_off + 16u > model_avail) continue;
+        b = model + mat_off;
+        b_avail = model_avail - mat_off;
+        if (!parse_nitro_dict(b, b_avail, 4u, &mat_dict)) continue;
+        nmats = mat_dict.count;
+        if (nmats > 64u) nmats = 64u;
+        memset(mat_tex, 0, sizeof(mat_tex));
+        memset(mat_pal, 0, sizeof(mat_pal));
+
+        t2m_off = rd16_le(b + 0u);
+        p2m_off = rd16_le(b + 2u);
+        if (t2m_off >= 8u && parse_nitro_dict(b, b_avail, t2m_off, &t2m) && t2m.entry_size >= 4u) {
+            for (i = 0u; i < t2m.count; i++) {
+                const uint8_t *r = t2m.records + i * t2m.entry_size;
+                uint32_t list = rd16_le(r);
+                uint32_t cnt = r[2];
+                char nm[17];
+                nitro_dict_name(&t2m, i, nm);
+                for (k = 0u; k < cnt && list + k < b_avail; k++) {
+                    id = b[list + k];
+                    if (id < nmats) snprintf(mat_tex[id], 17u, "%s", nm);
+                }
+            }
+        }
+        if (p2m_off >= 8u && parse_nitro_dict(b, b_avail, p2m_off, &p2m) && p2m.entry_size >= 4u) {
+            for (i = 0u; i < p2m.count; i++) {
+                const uint8_t *r = p2m.records + i * p2m.entry_size;
+                uint32_t list = rd16_le(r);
+                uint32_t cnt = r[2];
+                char nm[17];
+                nitro_dict_name(&p2m, i, nm);
+                for (k = 0u; k < cnt && list + k < b_avail; k++) {
+                    id = b[list + k];
+                    if (id < nmats) snprintf(mat_pal[id], 17u, "%s", nm);
+                }
+            }
+        }
+        for (id = 0u; id < nmats; id++) {
+            add_fly_tex_pal_pair(pairs, io_count, max_pairs, mat_tex[id], mat_pal[id]);
+        }
+    }
+}
+
+static void parse_pat0_block_pairs(
+    const uint8_t *pat0, uint32_t pat_sz,
+    struct FlyTexPalPair *pairs, uint32_t *io_count, uint32_t max_pairs)
+{
+    struct NitroDictView anms;
+    uint32_t ai;
+
+    if (pat0 == NULL || pat_sz < 16u || memcmp(pat0, "PAT0", 4) != 0) {
+        return;
+    }
+    if (!parse_nitro_dict(pat0, pat_sz, 8u, &anms) || anms.entry_size < 4u) {
+        return;
+    }
+    for (ai = 0u; ai < anms.count; ai++) {
+        uint32_t rel = rd32_le(anms.records + ai * anms.entry_size);
+        const uint8_t *panm = NULL;
+        uint32_t avail = 0u, ntex, npltt, ofs_tex, ofs_pltt, ti;
+        struct NitroDictView tracks;
+
+        if (rel + 20u <= pat_sz && pat0[rel + 6u] > 0u && pat0[rel + 7u] > 0u &&
+            rd16_le(pat0 + rel + 8u) >= 0x10u) {
+            panm = pat0 + rel;
+            avail = pat_sz - rel;
+        } else if (8u + rel + 20u <= pat_sz && pat0[8u + rel + 6u] > 0u && pat0[8u + rel + 7u] > 0u &&
+                   rd16_le(pat0 + 8u + rel + 8u) >= 0x10u) {
+            panm = pat0 + 8u + rel;
+            avail = pat_sz - (8u + rel);
+        }
+        if (panm == NULL) continue;
+        ntex = panm[6];
+        npltt = panm[7];
+        ofs_tex = rd16_le(panm + 8u);
+        ofs_pltt = rd16_le(panm + 10u);
+        if (ofs_tex + ntex * 16u > avail || ofs_pltt + npltt * 16u > avail) continue;
+        if (!parse_nitro_dict(panm, avail, 12u, &tracks) || tracks.entry_size < 8u) continue;
+        for (ti = 0u; ti < tracks.count; ti++) {
+            const uint8_t *tr = tracks.records + ti * tracks.entry_size;
+            uint16_t nfv = rd16_le(tr + 0u);
+            uint16_t ofs_fv = rd16_le(tr + 6u);
+            uint32_t fi;
+            if ((uint32_t)ofs_fv + (uint32_t)nfv * 4u > avail) continue;
+            for (fi = 0u; fi < nfv; fi++) {
+                const uint8_t *fv = panm + ofs_fv + fi * 4u;
+                uint8_t id_tex = fv[2];
+                uint8_t id_pltt = fv[3];
+                if (id_tex < ntex && id_pltt < npltt) {
+                    char tnm[17], pnm[17];
+                    memcpy(tnm, panm + ofs_tex + (uint32_t)id_tex * 16u, 16u);
+                    memcpy(pnm, panm + ofs_pltt + (uint32_t)id_pltt * 16u, 16u);
+                    tnm[16] = '\0';
+                    pnm[16] = '\0';
+                    add_fly_tex_pal_pair(pairs, io_count, max_pairs, tnm, pnm);
+                }
+            }
+        }
+    }
+}
+
+static void collect_btp0_tex_pal_pairs(
+    const struct PokebwFlyMember *fm,
+    struct FlyTexPalPair *pairs, uint32_t *io_count, uint32_t max_pairs)
+{
+    BwArcFile arc;
+    int ai;
+    if (fm == NULL || bw_arc_open(&arc, "a/1/1/5") != 0) {
+        return;
+    }
+    for (ai = 0; ai < 4; ai++) {
+        uint16_t mid = fm->anim_members[ai];
+        long sz;
+        uint8_t *raw, *work = NULL;
+        uint32_t work_sz = 0u, pat_sz = 0u;
+        const uint8_t *pat0;
+
+        if (mid == 0xFFFFu || (uint32_t)mid >= arc.count) continue;
+        sz = bw_arc_member_size(&arc, mid);
+        if (sz <= 16) continue;
+        raw = (uint8_t *)malloc((size_t)sz);
+        if (raw == NULL) continue;
+        if (bw_arc_read_member(&arc, mid, raw, (uint32_t)sz) == sz) {
+            if (raw[0] == 0x10u && memcmp(raw, "BTP0", 4) != 0) {
+                work = decompress_lz10_buf(raw, (uint32_t)sz, &work_sz);
+            } else {
+                work = raw;
+                raw = NULL;
+                work_sz = (uint32_t)sz;
+            }
+            if (work != NULL && work_sz >= 24u && memcmp(work, "BTP0", 4) == 0 &&
+                rd16_le(work + 4u) == 0xFEFFu) {
+                uint16_t hsz = rd16_le(work + 12u);
+                uint16_t nblk = rd16_le(work + 14u);
+                uint32_t bi;
+                if (hsz >= 16u && nblk > 0u && nblk <= 8u && (uint32_t)hsz + (uint32_t)nblk * 4u <= work_sz) {
+                    for (bi = 0u; bi < nblk; bi++) {
+                        uint32_t boff = rd32_le(work + hsz + bi * 4u);
+                        if (boff + 16u <= work_sz && memcmp(work + boff, "PAT0", 4) == 0) {
+                            pat0 = work + boff;
+                            pat_sz = rd32_le(pat0 + 4u);
+                            if (pat_sz == 0u || boff + pat_sz > work_sz) {
+                                pat_sz = work_sz - boff;
+                            }
+                            parse_pat0_block_pairs(pat0, pat_sz, pairs, io_count, max_pairs);
+                        }
+                    }
+                }
+            }
+            free(work);
+        }
+        free(raw);
+    }
+    bw_arc_close(&arc);
+}
+
 static int bgr555_dist(uint16_t a, uint16_t b)
 {
     int dr = (int)(a & 31u) - (int)(b & 31u);
@@ -2116,74 +2353,203 @@ static int bgr555_dist(uint16_t a, uint16_t b)
     return dr + dg + db;
 }
 
-static int is_fly_hero_texture(
-    const char *tex_name, const char *pal_name,
-    uint32_t w, uint32_t h, uint32_t fmt,
-    const uint16_t *orig_pal, uint32_t n_pal_cols)
+static int fly_name_rejected(const char *name)
 {
     static const char *const k_reject[] = {
         "kage", "shadow", "bird", "tori", "hane", "feather",
         "kaze", "wind", "smoke", "kemuri", "cloud", "kumo",
-        "ef_", "eff_", "aura", "ring", "star", "line",
-        "hikari", "light", "mask", "bg"
+        "aura", "ring", "star", "line", "obi", "band",
+        "hikari", "light", "mask", "sky"
     };
+    size_t i;
+    if (name == NULL || name[0] == '\0') return 0;
+    for (i = 0u; i < sizeof(k_reject) / sizeof(k_reject[0]); i++) {
+        if (ascii_strcasestr(name, k_reject[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fly_name_hero_keyword(const char *name)
+{
     static const char *const k_accept[] = {
         "hero", "boy", "girl", "player", "pl_",
         "h01", "h02", "f01", "m01", "w01",
         "shujin", "chara", "tr_", "pc_"
     };
     size_t i;
-
-    for (i = 0u; i < sizeof(k_reject) / sizeof(k_reject[0]); i++) {
-        if (ascii_strcasestr(tex_name, k_reject[i]) || ascii_strcasestr(pal_name, k_reject[i])) {
-            return 0;
-        }
-    }
+    if (name == NULL || name[0] == '\0') return 0;
     for (i = 0u; i < sizeof(k_accept) / sizeof(k_accept[0]); i++) {
-        if (ascii_strcasestr(tex_name, k_accept[i]) || ascii_strcasestr(pal_name, k_accept[i])) {
+        if (ascii_strcasestr(name, k_accept[i])) {
             return 1;
         }
     }
-    if (w < 16u || h < 16u || fmt == 7u || orig_pal == NULL || n_pal_cols < 4u) {
-        return 0;
+    return 0;
+}
+
+static int tex_name_indicates_up(const char *name)
+{
+    size_t len;
+    if (name == NULL || name[0] == '\0') return 0;
+    if (ascii_strcasestr(name, "_up") || ascii_strcasestr(name, "back") ||
+        ascii_strcasestr(name, "ushiro")) {
+        return 1;
     }
-    {
-        int vi;
-        for (vi = 0; vi < 2; vi++) {
-            uint32_t matched = 0u, ci, vc;
-            int has_skin = 0;
-            if (!g_vanilla_ow_pal_valid[vi]) continue;
-            for (ci = 1u; ci < n_pal_cols && ci < 16u; ci++) {
-                uint16_t c = orig_pal[ci];
-                int r = (int)(c & 31u);
-                int g = (int)((c >> 5) & 31u);
-                int b = (int)((c >> 10) & 31u);
-                if ((r <= 2 && g <= 2 && b <= 2) || (r >= 29 && g >= 29 && b >= 29)) {
+    len = strlen(name);
+    if (len >= 2u && name[len - 2u] == '_' && (name[len - 1u] == 'u' || name[len - 1u] == 'U')) {
+        return 1;
+    }
+    if (len >= 3u && name[len - 3u] == '_' && (name[len - 2u] == 'u' || name[len - 2u] == 'U') &&
+        name[len - 1u] >= '0' && name[len - 1u] <= '9') {
+        return 1;
+    }
+    return 0;
+}
+
+static int tex_name_indicates_leap(const char *name)
+{
+    if (name == NULL || name[0] == '\0') return 0;
+    return ascii_strcasestr(name, "ball") || ascii_strcasestr(name, "throw") ||
+           ascii_strcasestr(name, "cast") || ascii_strcasestr(name, "jump");
+}
+
+static int score_pal_against_vanilla(const uint16_t *cols, uint32_t n_cols)
+{
+    int vi;
+    if (cols == NULL || n_cols < 4u) return 0;
+    for (vi = 0; vi < 2; vi++) {
+        uint32_t matched = 0u, ci, vc;
+        int has_skin = 0;
+        if (!g_vanilla_ow_pal_valid[vi]) continue;
+        for (ci = 1u; ci < n_cols && ci < 32u; ci++) {
+            uint16_t c = cols[ci];
+            int r = (int)(c & 31u);
+            int g = (int)((c >> 5) & 31u);
+            int b = (int)((c >> 10) & 31u);
+            if ((r <= 2 && g <= 2 && b <= 2) || (r >= 29 && g >= 29 && b >= 29)) {
+                continue;
+            }
+            if (r >= 17 && g >= 11 && b >= 7 && r > b) {
+                has_skin = 1;
+            }
+            for (vc = 1u; vc < 16u; vc++) {
+                uint16_t v = g_vanilla_ow_pal[vi][vc];
+                int vr = (int)(v & 31u);
+                int vg = (int)((v >> 5) & 31u);
+                int vb = (int)((v >> 10) & 31u);
+                if ((vr <= 2 && vg <= 2 && vb <= 2) || (vr >= 29 && vg >= 29 && vb >= 29)) {
                     continue;
                 }
-                if (r >= 18 && g >= 12 && b >= 8 && r > b) {
-                    has_skin = 1;
-                }
-                for (vc = 1u; vc < 16u; vc++) {
-                    uint16_t v = g_vanilla_ow_pal[vi][vc];
-                    int vr = (int)(v & 31u);
-                    int vg = (int)((v >> 5) & 31u);
-                    int vb = (int)((v >> 10) & 31u);
-                    if ((vr <= 2 && vg <= 2 && vb <= 2) || (vr >= 29 && vg >= 29 && vb >= 29)) {
-                        continue;
-                    }
-                    if (bgr555_dist(c, v) <= 4) {
-                        matched++;
-                        break;
-                    }
+                if (bgr555_dist(c, v) <= 5) {
+                    matched++;
+                    break;
                 }
             }
-            if (matched >= 4u && has_skin) {
-                return 1;
-            }
+        }
+        /* Match front/side sprites with skin (3+ colors) or back/silhouette sprites (5+ colors). */
+        if ((matched >= 3u && has_skin) || matched >= 5u) {
+            return 1;
         }
     }
     return 0;
+}
+
+static int score_fmt7_against_vanilla(const uint8_t *tx, uint32_t w, uint32_t h)
+{
+    uint16_t uniq[32];
+    uint32_t n_uniq = 0u, n = w * h, i;
+    for (i = 0u; i < n && n_uniq < 32u; i++) {
+        uint16_t v = rd16_le(tx + i * 2u);
+        uint32_t j;
+        int found = 0;
+        if ((v & 0x8000u) == 0u) continue;
+        v &= 0x7FFFu;
+        for (j = 0u; j < n_uniq; j++) {
+            if (uniq[j] == v) { found = 1; break; }
+        }
+        if (!found) uniq[n_uniq++] = v;
+    }
+    return score_pal_against_vanilla(uniq, n_uniq);
+}
+
+static uint32_t find_pal_index_by_name(const struct NitroDictView *pd, const char *name)
+{
+    uint32_t pi;
+    if (pd == NULL || pd->count == 0u || name == NULL || name[0] == '\0') {
+        return 0xFFFFFFFFu;
+    }
+    for (pi = 0u; pi < pd->count; pi++) {
+        char cand[17];
+        nitro_dict_name(pd, pi, cand);
+        if (strcmp(cand, name) == 0) {
+            return pi;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+static void extract_tex_stem(const char *tname, char out_stem[17])
+{
+    uint32_t len;
+    snprintf(out_stem, 17u, "%s", tname != NULL ? tname : "");
+    len = (uint32_t)strlen(out_stem);
+    while (len > 1u &&
+           ((out_stem[len - 1u] >= '0' && out_stem[len - 1u] <= '9') || out_stem[len - 1u] == '_')) {
+        out_stem[--len] = '\0';
+    }
+}
+
+static uint32_t resolve_fly_tex_palette(
+    const char *tname, uint32_t ti,
+    const struct NitroDictView *pd,
+    const struct FlyTexPalPair *pairs, uint32_t pair_count,
+    const uint8_t *pal_is_hero)
+{
+    uint32_t pi;
+    char want[24], stem[17];
+
+    if (pd == NULL || pd->count == 0u) {
+        return 0xFFFFFFFFu;
+    }
+    for (pi = 0u; pi < pair_count; pi++) {
+        if (strcmp(pairs[pi].tex, tname) == 0) {
+            uint32_t found = find_pal_index_by_name(pd, pairs[pi].pal);
+            if (found != 0xFFFFFFFFu) return found;
+        }
+    }
+    snprintf(want, sizeof(want), "%s_pl", tname);
+    pi = find_pal_index_by_name(pd, want);
+    if (pi != 0xFFFFFFFFu) return pi;
+
+    pi = find_pal_index_by_name(pd, tname);
+    if (pi != 0xFFFFFFFFu) return pi;
+
+    /* Stem match for animated frames (e.g. hero_01 -> hero_pl, hero, or sibling pair hero_02) */
+    extract_tex_stem(tname, stem);
+    if (strlen(stem) >= 2u) {
+        snprintf(want, sizeof(want), "%s_pl", stem);
+        pi = find_pal_index_by_name(pd, want);
+        if (pi != 0xFFFFFFFFu) return pi;
+        pi = find_pal_index_by_name(pd, stem);
+        if (pi != 0xFFFFFFFFu) return pi;
+        for (pi = 0u; pi < pair_count; pi++) {
+            char pstem[17];
+            extract_tex_stem(pairs[pi].tex, pstem);
+            if (strcmp(pstem, stem) == 0) {
+                uint32_t found = find_pal_index_by_name(pd, pairs[pi].pal);
+                if (found != 0xFFFFFFFFu) return found;
+            }
+        }
+    }
+
+    if (pd->count == 1u) return 0u;
+    if (pal_is_hero != NULL && fly_name_hero_keyword(tname) && !fly_name_rejected(tname)) {
+        for (pi = 0u; pi < pd->count && pi < FLY_PAL_MAX; pi++) {
+            if (pal_is_hero[pi]) return pi;
+        }
+    }
+    return (ti < pd->count) ? ti : 0u;
 }
 
 static uint32_t nitro_tex_bytes(uint32_t fmt, uint32_t w, uint32_t h)
@@ -2244,13 +2610,13 @@ static void write_tex_pixel(uint8_t *tx, uint32_t fmt, uint32_t w, uint32_t x, u
     }
 }
 
-static void blit_fly_pose_to_tex(
+static void blit_view_frame_to_tex(
     uint8_t *tx, uint32_t fmt, uint32_t tw, uint32_t th,
     uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh,
-    const struct Btx0IndexedView *fly, uint32_t pose_idx)
+    const struct Btx0IndexedView *view, uint32_t pose_idx)
 {
-    uint32_t fidx = (fly->n_frames > 0u) ? (pose_idx % fly->n_frames) : 0u;
-    const uint8_t *src = fly->texels + fidx * 512u;
+    uint32_t fidx = (view->n_frames > 0u) ? (pose_idx % view->n_frames) : 0u;
+    const uint8_t *src = view->texels + fidx * 512u;
     uint32_t x, y;
     for (y = 0u; y < dh && dy + y < th; y++) {
         uint32_t sy = (dh == 32u) ? y : ((y * 32u) / dh);
@@ -2262,7 +2628,7 @@ static void blit_fly_pose_to_tex(
             if (fmt == 6u && pi > 7u) {
                 pi = 1u + (pi % 7u);
             }
-            write_tex_pixel(tx, fmt, tw, dx + x, dy + y, pi, fly->pal[pi & 15u]);
+            write_tex_pixel(tx, fmt, tw, dx + x, dy + y, pi, view->pal[pi & 15u]);
         }
     }
 }
@@ -2270,85 +2636,103 @@ static void blit_fly_pose_to_tex(
 static int patch_fly_tex0_block(
     uint8_t *tex0, uint32_t tex_sz,
     const struct Btx0IndexedView *fly,
+    const struct Btx0IndexedView *walk,
+    const struct FlyTexPalPair *pairs, uint32_t pair_count,
     uint32_t member, int is_landing, int *io_match_counter)
 {
     static const uint8_t k_takeoff_seq[4] = { 0u, 1u, 2u, 2u };
     static const uint8_t k_landing_seq[4] = { 2u, 3u, 3u, 0u };
     struct NitroDictView td, pd;
-    uint32_t tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
+    uint32_t tex_dict_ofs, tex_data_ofs, pal_data_ofs, pal_dict_ofs, ti, pi;
+    uint8_t pal_is_hero[FLY_PAL_MAX];
+    uint8_t pal_write_cols[FLY_PAL_MAX];
+    uint32_t pal_offs[FLY_PAL_MAX];
+    uint32_t pal_ncols[FLY_PAL_MAX];
     int patched_any = 0;
 
     if (tex0 == NULL || tex_sz < 0x3Cu || memcmp(tex0, "TEX0", 4) != 0) {
         return 0;
     }
+    tex_dict_ofs = rd16_le(tex0 + 0x0Eu);
+    if (tex_dict_ofs < 0x3Cu || tex_dict_ofs >= tex_sz) {
+        tex_dict_ofs = 0x3Cu;
+    }
     tex_data_ofs = rd32_le(tex0 + 0x14u);
     pal_data_ofs = rd32_le(tex0 + 0x38u);
-    if (tex_data_ofs >= tex_sz || pal_data_ofs > tex_sz || pal_data_ofs < tex_data_ofs) {
+    if (tex_data_ofs > tex_sz || pal_data_ofs > tex_sz || pal_data_ofs < tex_data_ofs) {
         return 0;
     }
-    if (!parse_nitro_dict(tex0, tex_sz, 0x3Cu, &td) || td.entry_size != 8u) {
+    if (!parse_nitro_dict(tex0, tex_sz, tex_dict_ofs, &td) || td.entry_size != 8u) {
         return 0;
     }
-    pal_dict_ofs = 0x3Cu + rd16_le(tex0 + 0x3Eu);
+    pal_dict_ofs = rd32_le(tex0 + 0x34u);
+    if (pal_dict_ofs < 0x3Cu || pal_dict_ofs >= tex_sz) {
+        pal_dict_ofs = tex_dict_ofs + rd16_le(tex0 + tex_dict_ofs + 2u);
+    }
     if (!parse_nitro_dict(tex0, tex_sz, pal_dict_ofs, &pd) || pd.entry_size != 4u) {
         memset(&pd, 0, sizeof(pd));
     }
 
+    /* Pass 1: snapshot original palettes BEFORE mutating any palette bytes */
+    memset(pal_is_hero, 0, sizeof(pal_is_hero));
+    memset(pal_write_cols, 0, sizeof(pal_write_cols));
+    memset(pal_offs, 0, sizeof(pal_offs));
+    memset(pal_ncols, 0, sizeof(pal_ncols));
+    for (pi = 0u; pi < pd.count && pi < FLY_PAL_MAX; pi++) {
+        char pname[17];
+        uint16_t orig_cols[32];
+        uint32_t poff = pal_data_ofs + (uint32_t)rd16_le(pd.records + pi * 4u) * 8u;
+        uint32_t ncols = 0u, ci;
+        nitro_dict_name(&pd, pi, pname);
+        if (poff < tex_sz) {
+            ncols = (tex_sz - poff) / 2u;
+            if (ncols > 32u) ncols = 32u;
+            for (ci = 0u; ci < ncols; ci++) {
+                orig_cols[ci] = rd16_le(tex0 + poff + ci * 2u);
+            }
+        }
+        pal_offs[pi] = poff;
+        pal_ncols[pi] = ncols;
+        if (score_pal_against_vanilla(orig_cols, ncols) ||
+            (fly_name_hero_keyword(pname) && !fly_name_rejected(pname))) {
+            pal_is_hero[pi] = 1u;
+        }
+    }
+
+    /* Pass 2: match & patch textures cleanly without touching palettes yet */
     for (ti = 0u; ti < td.count; ti++) {
         const uint8_t *rec = td.records + ti * 8u;
-        char tname[17], pname[17], want[24];
+        char tname[17], pname[17];
         uint32_t off = tex_data_ofs + (uint32_t)rd16_le(rec) * 8u;
         uint16_t params = rd16_le(rec + 2u);
         uint32_t w = 8u << ((params >> 4) & 7u);
         uint32_t h = 8u << ((params >> 7) & 7u);
         uint32_t fmt = (params >> 10) & 7u;
         uint32_t tbytes = nitro_tex_bytes(fmt, w, h);
-        uint32_t chosen_pi = 0xFFFFFFFFu;
-        uint32_t pal_ofs = 0u, n_pal_cols = 0u, ci;
-        uint16_t orig_pal[16];
-        int match;
+        uint32_t chosen_pi;
+        int match = 0;
 
         nitro_dict_name(&td, ti, tname);
         pname[0] = '\0';
-        memset(orig_pal, 0, sizeof(orig_pal));
         if (tbytes == 0u || off + tbytes > tex_sz) {
             continue;
         }
-        if (fmt != 7u && pd.count > 0u) {
-            snprintf(want, sizeof(want), "%s_pl", tname);
-            for (pi = 0u; pi < pd.count; pi++) {
-                char cand[17];
-                nitro_dict_name(&pd, pi, cand);
-                if (strcmp(cand, want) == 0) {
-                    chosen_pi = pi;
-                    break;
-                }
-            }
-            if (chosen_pi == 0xFFFFFFFFu) {
-                for (pi = 0u; pi < pd.count; pi++) {
-                    char cand[17];
-                    nitro_dict_name(&pd, pi, cand);
-                    if (strcmp(cand, tname) == 0) {
-                        chosen_pi = pi;
-                        break;
-                    }
-                }
-            }
-            if (chosen_pi == 0xFFFFFFFFu) {
-                chosen_pi = (ti < pd.count) ? ti : 0u;
-            }
+        chosen_pi = (fmt != 7u) ? resolve_fly_tex_palette(tname, ti, &pd, pairs, pair_count, pal_is_hero) : 0xFFFFFFFFu;
+        if (chosen_pi < pd.count) {
             nitro_dict_name(&pd, chosen_pi, pname);
-            pal_ofs = pal_data_ofs + (uint32_t)rd16_le(pd.records + chosen_pi * 4u) * 8u;
-            if (pal_ofs < tex_sz) {
-                n_pal_cols = (tex_sz - pal_ofs) / 2u;
-                if (n_pal_cols > 16u) n_pal_cols = 16u;
-                for (ci = 0u; ci < n_pal_cols; ci++) {
-                    orig_pal[ci] = rd16_le(tex0 + pal_ofs + ci * 2u);
-                }
-            }
         }
 
-        match = is_fly_hero_texture(tname, pname, w, h, fmt, orig_pal, n_pal_cols);
+        if (w >= 16u && h >= 16u) {
+            if (fly_name_rejected(tname) || fly_name_rejected(pname)) {
+                match = 0;
+            } else if (fly_name_hero_keyword(tname)) {
+                match = 1;
+            } else if (fmt == 7u) {
+                match = score_fmt7_against_vanilla(tex0 + off, w, h);
+            } else if (chosen_pi < FLY_PAL_MAX && chosen_pi < pd.count && pal_is_hero[chosen_pi]) {
+                match = 1;
+            }
+        }
         if (!g_fly_logged) {
             fprintf(stderr, "eidos: player_pack: fly a/1/1/5[%u] tex[%u] '%s' %ux%u fmt=%u pal='%s' -> %s\n",
                     (unsigned)member, (unsigned)ti, tname,
@@ -2365,17 +2749,28 @@ static int patch_fly_tex0_block(
         {
             uint8_t *tx = tex0 + off;
             const uint8_t *seq = is_landing ? k_landing_seq : k_takeoff_seq;
-            uint32_t base_pose = seq[(*io_match_counter) & 3];
+            const struct Btx0IndexedView *src_view = fly;
+            uint32_t base_pose;
+
+            if (walk != NULL && tex_name_indicates_up(tname)) {
+                src_view = walk;
+                base_pose = 0u; /* Custom Boy Stand Up */
+            } else if (tex_name_indicates_leap(tname)) {
+                base_pose = 1u; /* Custom Boy Leap / Throw */
+            } else {
+                base_pose = seq[(*io_match_counter) & 3];
+            }
             (*io_match_counter)++;
 
             if (w == 32u && h == 32u) {
                 memset(tx, 0, tbytes);
-                blit_fly_pose_to_tex(tx, fmt, w, h, 0u, 0u, 32u, 32u, fly, base_pose);
+                blit_view_frame_to_tex(tx, fmt, w, h, 0u, 0u, 32u, 32u, src_view, base_pose);
             } else if (w == 32u && h >= 64u) {
                 uint32_t rows = h / 32u, ri;
                 memset(tx, 0, tbytes);
                 for (ri = 0u; ri < rows; ri++) {
-                    blit_fly_pose_to_tex(tx, fmt, w, h, 0u, ri * 32u, 32u, 32u, fly, seq[ri & 3u]);
+                    uint32_t f = (src_view == walk) ? 0u : seq[ri & 3u];
+                    blit_view_frame_to_tex(tx, fmt, w, h, 0u, ri * 32u, 32u, 32u, src_view, f);
                 }
             } else {
                 /* Multi-cell sheet vs single large sprite */
@@ -2414,12 +2809,13 @@ static int patch_fly_tex0_block(
                                 }
                             }
                             if (cell_occ) {
+                                uint32_t f = (src_view == walk) ? 0u : seq[ci_idx & 3u];
                                 for (ly = 0u; ly < 32u; ly++) {
                                     for (lx = 0u; lx < 32u; lx++) {
                                         write_tex_pixel(tx, fmt, w, cx * 32u + lx, cy * 32u + ly, 0u, 0u);
                                     }
                                 }
-                                blit_fly_pose_to_tex(tx, fmt, w, h, cx * 32u, cy * 32u, 32u, 32u, fly, seq[ci_idx & 3u]);
+                                blit_view_frame_to_tex(tx, fmt, w, h, cx * 32u, cy * 32u, 32u, 32u, src_view, f);
                                 ci_idx++;
                             }
                         }
@@ -2445,23 +2841,35 @@ static int patch_fly_tex0_block(
                         uint32_t dx = bmin_x + (bw - sz_sq) / 2u;
                         uint32_t dy = bmax_y + 1u - sz_sq;
                         if (sz_sq < 8u) { dx = 0u; dy = 0u; sz_sq = (w < h) ? w : h; }
-                        blit_fly_pose_to_tex(tx, fmt, w, h, dx, dy, sz_sq, sz_sq, fly, base_pose);
+                        blit_view_frame_to_tex(tx, fmt, w, h, dx, dy, sz_sq, sz_sq, src_view, base_pose);
                     } else {
                         uint32_t sz_sq = (w < h) ? w : h;
-                        blit_fly_pose_to_tex(tx, fmt, w, h, (w - sz_sq) / 2u, (h - sz_sq) / 2u, sz_sq, sz_sq, fly, base_pose);
+                        blit_view_frame_to_tex(tx, fmt, w, h, (w - sz_sq) / 2u, (h - sz_sq) / 2u, sz_sq, sz_sq, src_view, base_pose);
                     }
                 }
             }
         }
 
-        if (fmt != 7u && pal_ofs != 0u && n_pal_cols >= 2u) {
-            uint32_t write_cols = (fmt == 6u) ? 8u : 16u;
-            if (write_cols > n_pal_cols) write_cols = n_pal_cols;
-            for (ci = 1u; ci < write_cols; ci++) {
-                wr16_le(tex0 + pal_ofs + ci * 2u, fly->pal[ci]);
+        if (fmt != 7u && chosen_pi < FLY_PAL_MAX && chosen_pi < pd.count) {
+            uint8_t want_cols = (fmt == 6u) ? 8u : 16u;
+            if (want_cols > pal_write_cols[chosen_pi]) {
+                pal_write_cols[chosen_pi] = want_cols;
             }
         }
         patched_any = 1;
+    }
+
+    /* Pass 3: update all matched hero palettes cleanly at the end */
+    for (pi = 0u; pi < pd.count && pi < FLY_PAL_MAX; pi++) {
+        uint32_t write_cols = pal_write_cols[pi];
+        uint32_t ci;
+        if (write_cols < 2u || pal_offs[pi] == 0u || pal_ncols[pi] < 2u) {
+            continue;
+        }
+        if (write_cols > pal_ncols[pi]) write_cols = pal_ncols[pi];
+        for (ci = 1u; ci < write_cols; ci++) {
+            wr16_le(tex0 + pal_offs[pi] + ci * 2u, fly->pal[ci]);
+        }
     }
 
     return patched_any;
@@ -2469,13 +2877,15 @@ static int patch_fly_tex0_block(
 
 static void patch_fly_bmd0_inplace(
     const struct PokebwFlyMember *fm,
-    const struct Btx0IndexedView *fly)
+    const struct Btx0IndexedView *fly,
+    const struct Btx0IndexedView *walk)
 {
     uint8_t *work = NULL;
-    uint32_t work_sz = 0u;
+    uint32_t work_sz = 0u, pair_count = 0u;
     int was_lz10 = 0;
     uint32_t at = 0u;
     int patched = 0, match_counter = 0;
+    struct FlyTexPalPair pairs[FLY_PAIR_MAX];
 
     if (fm == NULL || !fm->valid || fm->backup.data == NULL || fm->backup.size < 16u || fly == NULL) {
         return;
@@ -2496,6 +2906,34 @@ static void patch_fly_bmd0_inplace(
         return;
     }
 
+    /* Collect MDL0 & companion BTP0 (PAT0) texture->palette pairings before patching TEX0 */
+    memset(pairs, 0, sizeof(pairs));
+    at = 0u;
+    while (at + 16u <= work_sz) {
+        if (memcmp(work + at, "BMD0", 4) == 0 && rd16_le(work + at + 4u) == 0xFEFFu) {
+            uint32_t fsz = rd32_le(work + at + 8u);
+            uint16_t hsz = rd16_le(work + at + 12u);
+            uint16_t nblk = rd16_le(work + at + 14u);
+            if (fsz == 0u || at + fsz > work_sz) fsz = work_sz - at;
+            if (hsz >= 16u && nblk > 0u && nblk <= 8u && hsz + (uint32_t)nblk * 4u <= fsz) {
+                uint32_t bi;
+                for (bi = 0u; bi < nblk; bi++) {
+                    uint32_t boff = rd32_le(work + at + hsz + bi * 4u);
+                    if (boff + 16u <= fsz && memcmp(work + at + boff, "MDL0", 4) == 0) {
+                        uint32_t bsz = rd32_le(work + at + boff + 4u);
+                        if (bsz == 0u || boff + bsz > fsz) bsz = fsz - boff;
+                        collect_mdl0_tex_pal_pairs(work + at + boff, bsz, pairs, &pair_count, FLY_PAIR_MAX);
+                    }
+                }
+                at += fsz;
+                continue;
+            }
+        }
+        at += 4u;
+    }
+    collect_btp0_tex_pal_pairs(fm, pairs, &pair_count, FLY_PAIR_MAX);
+
+    at = 0u;
     while (at + 16u <= work_sz) {
         if ((memcmp(work + at, "BMD0", 4) == 0 || memcmp(work + at, "BTX0", 4) == 0) &&
             rd16_le(work + at + 4u) == 0xFEFFu) {
@@ -2510,7 +2948,8 @@ static void patch_fly_bmd0_inplace(
                     if (boff + 0x3Cu <= fsz && memcmp(work + at + boff, "TEX0", 4) == 0) {
                         uint32_t bsz = rd32_le(work + at + boff + 4u);
                         if (bsz == 0u || boff + bsz > fsz) bsz = fsz - boff;
-                        if (patch_fly_tex0_block(work + at + boff, bsz, fly,
+                        if (patch_fly_tex0_block(work + at + boff, bsz, fly, walk,
+                                                 pairs, pair_count,
                                                  fm->member, fm->is_landing, &match_counter)) {
                             patched = 1;
                         }
@@ -3074,7 +3513,7 @@ static void apply_fly_name_menu_intro_patches(int pack_mode)
         /* 2. HM Fly cut-in a/1/1/5 BMD0/TEX0 */
         if (has_fly && g_fly_member_count > 0) {
             for (i = 0; i < g_fly_member_count; i++) {
-                patch_fly_bmd0_inplace(&g_fly_members[i], &fly_view);
+                patch_fly_bmd0_inplace(&g_fly_members[i], &fly_view, has_walk ? &walk_view : NULL);
             }
             bw_vfs_flush_path("a/1/1/5");
             g_fly_logged = 1;

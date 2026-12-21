@@ -85,6 +85,8 @@
 #define LG_OBJ_ID_BALL               0x00EDu
 #define LG_TILE_FX                   0x10000
 #define LG_SE_DECIDE                 0x0547u
+#define LG_BTL_RESULT_WIN            1u
+#define LG_BTL_RESULT_CAPTURE        5u
 
 #define LG_PARAM_SPECIES             0x05u
 #define LG_PARAM_OT_ID               0x07u
@@ -95,6 +97,7 @@
 #define LG_PARAM_EGG_MONTH           0x90u
 #define LG_PARAM_EGG_DAY             0x91u
 #define LG_PARAM_EGG_LOC             0x95u
+#define LG_PARAM_MET_LOC             0x96u
 #define LG_PARAM_OT_GENDER           0x9Au
 #define LG_PARAM_SPECIES_EXISTS      0xA9u
 #define LG_PARAM_RIBBON_WISHING      0x8Cu /* POKE_TOOL_PARAM_RIBBON_CONTEST_EXTRA */
@@ -383,6 +386,11 @@ static uint16_t g_cached_ball_objcode = 0u;
 static uint16_t g_scanned_zone = 0xFFFFu;
 static uint16_t g_keldeo_script_id = 0u;
 static uint16_t g_meloetta_script_id = 0u;
+static uint8_t  g_pending_repair_script = 0u;
+
+static void discover_zone_event_scripts(void *gd, uint16_t zoneId);
+static const struct LgMmdlHeader *find_npc_header_by_script(void *gd, uint16_t scriptId);
+static void repair_existing_caught_legendaries(void *gd, void *mmdlSys, uint16_t zone_id);
 
 static uint16_t rd16_le(const uint8_t *p)
 {
@@ -775,7 +783,7 @@ static void lg_walk_entry_for_event_mon(
     }
 }
 
-static void discover_zone_event_scripts(uint16_t zoneId)
+static void discover_zone_event_scripts(void *gd, uint16_t zoneId)
 {
     uint16_t fileId = 0u, txtBank = 0u, txtMsg = 0u;
     uint32_t sz, p, entryCount = 0u, i;
@@ -815,17 +823,24 @@ static void discover_zone_event_scripts(uint16_t zoneId)
     for (i = 0u; i < entryCount; i++) {
         uint32_t rel = rd32_le(buf + i * 4u);
         uint32_t start = i * 4u + 4u + rel;
+        uint16_t cand = (uint16_t)(i + 1u);
         int has_k = 0, has_m = 0;
 
         if (rel >= sz || start + 2u > sz) {
             continue;
         }
         lg_walk_entry_for_event_mon(buf, sz, start, &has_k, &has_m);
-        if (has_k && g_keldeo_script_id == 0u) {
-            g_keldeo_script_id = (uint16_t)(i + 1u);
+        if (has_k &&
+            (g_keldeo_script_id == 0u ||
+             (find_npc_header_by_script(gd, g_keldeo_script_id) == NULL &&
+              find_npc_header_by_script(gd, cand) != NULL))) {
+            g_keldeo_script_id = cand;
         }
-        if (has_m && g_meloetta_script_id == 0u) {
-            g_meloetta_script_id = (uint16_t)(i + 1u);
+        if (has_m &&
+            (g_meloetta_script_id == 0u ||
+             (find_npc_header_by_script(gd, g_meloetta_script_id) == NULL &&
+              find_npc_header_by_script(gd, cand) != NULL))) {
+            g_meloetta_script_id = cand;
         }
     }
 
@@ -1060,6 +1075,7 @@ void pokebw_legendary_on_delete_sys(void *mmdlSys)
     g_scanned_zone = 0xFFFFu;
     g_keldeo_script_id = 0u;
     g_meloetta_script_id = 0u;
+    g_pending_repair_script = 0u;
 }
 
 void pokebw_legendary_force_reload(void *mmdlSys)
@@ -1236,7 +1252,8 @@ void pokebw_legendary_tick(void *mmdlSys)
         lg_despawn(mmdlSys);
     }
 
-    discover_zone_event_scripts(zone_id);
+    discover_zone_event_scripts(gd, zone_id);
+    repair_existing_caught_legendaries(gd, mmdlSys, zone_id);
 
     if (zone_id == LG_ZONE_P2_LAB &&
         lg_flag_is_set(gd, LG_FLAG_GENESECT_BALL) &&
@@ -1521,6 +1538,137 @@ static int apply_post_catch_stamp(
     return 0;
 }
 
+static void *find_owned_non_egg_species(
+    void *gd, uint16_t species, int require_summit_met_loc, int *out_is_party)
+{
+    void *party;
+    void *boxMgr;
+    uint32_t cnt, i, usable, b, s;
+
+    if (out_is_party != NULL) {
+        *out_is_party = 0;
+    }
+    if (gd == NULL || species == 0u) {
+        return NULL;
+    }
+    if (GAME_DATA_GetMyParty != NULL && POKEPARTY_GetCount != NULL &&
+        POKEPARTY_GetMember != NULL && POKE_TOOL_GetPartyValue != NULL) {
+        party = GAME_DATA_GetMyParty(gd);
+        if (party != NULL) {
+            cnt = POKEPARTY_GetCount(party);
+            if (cnt > 6u) cnt = 6u;
+            for (i = 0u; i < cnt; i++) {
+                void *mon = POKEPARTY_GetMember(party, i);
+                if (mon == NULL ||
+                    POKE_TOOL_GetPartyValue(mon, LG_PARAM_IS_EGG, 0u) != 0u ||
+                    POKE_TOOL_GetPartyValue(mon, LG_PARAM_SPECIES, 0u) != species) {
+                    continue;
+                }
+                if (require_summit_met_loc &&
+                    (POKE_TOOL_GetPartyValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
+                     POKE_TOOL_GetPartyValue(mon, LG_PARAM_MET_LOC, 0u) != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
+                    continue;
+                }
+                if (out_is_party != NULL) *out_is_party = 1;
+                return mon;
+            }
+        }
+    }
+    if (GAME_DATA_GetBoxManager != NULL && BOX_SAVEDATA_GetBoxPokemon != NULL &&
+        POKE_TOOL_GetBoxValue != NULL) {
+        boxMgr = GAME_DATA_GetBoxManager(gd);
+        usable = (boxMgr != NULL && BOX_SAVEDATA_GetUsableBoxCount != NULL)
+                     ? (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr)
+                     : LG_MAX_BOXES;
+        if (usable > LG_MAX_BOXES) usable = LG_MAX_BOXES;
+        for (b = 0u; b < usable; b++) {
+            const uint8_t *boxMons = (boxMgr != NULL) ? (const uint8_t *)BOX_SAVEDATA_GetBoxPokemon(boxMgr, b) : NULL;
+            if (boxMons == NULL) continue;
+            for (s = 0u; s < LG_BOX_MONS_PER_BOX; s++) {
+                void *mon = (void *)(boxMons + s * LG_BOX_MON_SIZE);
+                if (POKE_TOOL_GetBoxValue(mon, LG_PARAM_SPECIES_EXISTS, 0u) == 0u ||
+                    POKE_TOOL_GetBoxValue(mon, LG_PARAM_IS_EGG, 0u) != 0u ||
+                    POKE_TOOL_GetBoxValue(mon, LG_PARAM_SPECIES, 0u) != species) {
+                    continue;
+                }
+                if (require_summit_met_loc &&
+                    (POKE_TOOL_GetBoxValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
+                     POKE_TOOL_GetBoxValue(mon, LG_PARAM_MET_LOC, 0u) != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
+                    continue;
+                }
+                return mon;
+            }
+        }
+    }
+    return NULL;
+}
+
+static uint32_t read_mon_fateful(void *mon, int is_party)
+{
+    if (mon == NULL) return 0u;
+    if (is_party && POKE_TOOL_GetPartyValue != NULL) {
+        return POKE_TOOL_GetPartyValue(mon, LG_PARAM_FATEFUL, 0u);
+    }
+    if (!is_party && POKE_TOOL_GetBoxValue != NULL) {
+        return POKE_TOOL_GetBoxValue(mon, LG_PARAM_FATEFUL, 0u);
+    }
+    return 0u;
+}
+
+static void repair_existing_caught_legendaries(void *gd, void *mmdlSys, uint16_t zone_id)
+{
+    int in_party = 0;
+    void *mon;
+
+    if (gd == NULL) {
+        return;
+    }
+
+    if (lg_quest_active(gd, LG_CARD_ID_KELDEO, LG_FLAG_KELDEO_QUEST, LG_FLAG_KELDEO_CAUGHT)) {
+        mon = find_owned_non_egg_species(gd, LG_SPECIES_KELDEO, 0, &in_party);
+        if (mon != NULL) {
+            if (read_mon_fateful(mon, in_party) == 0u) {
+                stamp_event_species_params(LG_SPECIES_KELDEO, mon, in_party);
+            }
+            lg_flag_set(gd, LG_FLAG_KELDEO_CAUGHT);
+            lg_despawn(mmdlSys);
+            fprintf(stderr, "eidos: legendary: auto-repaired caught Keldeo (in_party=%d)\n", in_party);
+            if (zone_id == LG_ZONE_MOOR_OF_ICIRRUS && in_party &&
+                party_has_swords_trio(gd) && g_keldeo_script_id != 0u) {
+                g_pending_repair_script = LG_KIND_KELDEO;
+            }
+        }
+    }
+
+    if (lg_quest_active(gd, LG_CARD_ID_MELOETTA, LG_FLAG_MELOETTA_QUEST, LG_FLAG_MELOETTA_CAUGHT)) {
+        mon = find_owned_non_egg_species(gd, LG_SPECIES_MELOETTA, 0, &in_party);
+        if (mon != NULL) {
+            if (read_mon_fateful(mon, in_party) == 0u) {
+                stamp_event_species_params(LG_SPECIES_MELOETTA, mon, in_party);
+            }
+            lg_flag_set(gd, LG_FLAG_MELOETTA_CAUGHT);
+            lg_despawn(mmdlSys);
+            fprintf(stderr, "eidos: legendary: auto-repaired caught Meloetta (in_party=%d)\n", in_party);
+            if (in_party && g_meloetta_script_id != 0u) {
+                g_pending_repair_script = LG_KIND_MELOETTA;
+            }
+        }
+    }
+
+    if (compute_postgame(gd) && bw_pokebw_setting(POKEBW_SET_CATCH_EM_ALL) != 0 &&
+        !lg_flag_is_set(gd, LG_FLAG_OPP_DRAGON_CAUGHT)) {
+        uint16_t opp_dragon = pokebw_events_is_white() ? LG_SPECIES_RESHIRAM : LG_SPECIES_ZEKROM;
+        mon = find_owned_non_egg_species(gd, opp_dragon, 1, &in_party);
+        if (mon != NULL) {
+            stamp_event_species_params(opp_dragon, mon, in_party);
+            lg_flag_set(gd, LG_FLAG_OPP_DRAGON_CAUGHT);
+            lg_despawn(mmdlSys);
+            fprintf(stderr, "eidos: legendary: auto-repaired caught summit dragon species=%u (in_party=%d)\n",
+                    (unsigned)opp_dragon, in_party);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Deliveryman Quest Clue Event                                       */
 /* ------------------------------------------------------------------ */
@@ -1766,6 +1914,7 @@ struct PokebwLgInteractWork {
     uint16_t heapId;
     uint16_t zoneId;
     uint16_t species;
+    uint16_t post_script_id;
     uint8_t  level;
     uint8_t  kind;
     uint32_t pre_party_cnt;
@@ -1953,8 +2102,16 @@ static int static_battle_event_main(void *event, int *seq, void *workPtr)
     case 4: {
         void *gd = GAMESYSTEM_GetGameData(w->gameSystem);
         uint32_t res = (gd != NULL) ? GAME_DATA_GetLastBattleResult(gd) : 0u;
+        void *fresh_fm = (GAMESYSTEM_GetFieldMap != NULL)
+                             ? GAMESYSTEM_GetFieldMap(w->gameSystem)
+                             : w->fieldMap;
+        if (fresh_fm != NULL) {
+            w->fieldMap = fresh_fm;
+            w->msgBg = ov021_FIELDMAP_GetMsgBg(fresh_fm);
+            w->heapId = ov021_FIELDMAP_GetHeapId(fresh_fm);
+        }
 
-        if (res != 4u) {
+        if (res != LG_BTL_RESULT_CAPTURE) {
             /* KO'd, fled, or whiteout: keep legendary in overworld until caught */
             *seq = 7;
             break;
@@ -1964,20 +2121,25 @@ static int static_battle_event_main(void *event, int *seq, void *workPtr)
             int in_party = 0;
             int stamped = apply_post_catch_stamp(
                 gd, w->species, w->pre_party_cnt, w->pre_box_mask, &in_party);
+            void *mmdlSys = (w->fieldMap != NULL) ? ov021_FIELDMAP_GetMmdlSys(w->fieldMap) : NULL;
             lg_flag_set(gd, flag_for_kind(w->kind));
-            lg_despawn(ov021_FIELDMAP_GetMmdlSys(w->fieldMap));
+            lg_despawn(mmdlSys);
             fprintf(stderr, "eidos: legendary: caught species=%u stamped=%d in_party=%d\n",
                     (unsigned)w->species, stamped, in_party);
 
             if ((w->kind == LG_KIND_KELDEO || w->kind == LG_KIND_MELOETTA) &&
                 in_party) {
-                uint16_t sid = (w->kind == LG_KIND_KELDEO)
-                                   ? g_keldeo_script_id
-                                   : g_meloetta_script_id;
+                uint16_t sid;
                 void *target_npc = NULL;
+                discover_zone_event_scripts(gd, w->zoneId);
+                sid = (w->kind == LG_KIND_KELDEO)
+                          ? g_keldeo_script_id
+                          : g_meloetta_script_id;
+                if (sid == 0u) {
+                    sid = w->post_script_id;
+                }
                 if (sid != 0u) {
                     const struct LgMmdlHeader *nh = find_npc_header_by_script(gd, sid);
-                    void *mmdlSys = ov021_FIELDMAP_GetMmdlSys(w->fieldMap);
                     if (nh != NULL && mmdlSys != NULL && ov010_FLDMMDL_SysSearchObjId != NULL) {
                         target_npc = ov010_FLDMMDL_SysSearchObjId(mmdlSys, (uint32_t)nh->objId);
                     }
@@ -1991,7 +2153,6 @@ static int static_battle_event_main(void *event, int *seq, void *workPtr)
                 }
             } else if ((w->kind == LG_KIND_KELDEO || w->kind == LG_KIND_MELOETTA) &&
                        !in_party && w->msgBg != NULL) {
-                void *mmdlSys = ov021_FIELDMAP_GetMmdlSys(w->fieldMap);
                 const char *box_msg = (w->kind == LG_KIND_KELDEO)
                     ? "Keldeo was sent to your PC Box!\nBring it here with Cobalion,\nTerrakion & Virizion for Secret Sword."
                     : "Meloetta was sent to your PC Box!\nBring it back to Cafe Sonata\nin your party for Relic Song.";
@@ -2226,6 +2387,40 @@ void *pokebw_legendary_check_interact(void *gameSystem, void *fieldMapArg)
     void *ev;
     struct PokebwLgInteractWork *w;
 
+    if (g_pending_repair_script != 0u && gameSystem != NULL &&
+        GAMESYSTEM_GetGameData != NULL && ov021_FIELDMAP_GetZoneId != NULL &&
+        ov021_FIELDMAP_GetHeapId != NULL) {
+        uint8_t kind = g_pending_repair_script;
+        g_pending_repair_script = 0u;
+        fm = (fieldMapArg != NULL)
+                 ? fieldMapArg
+                 : ((GAMESYSTEM_GetFieldMap != NULL) ? GAMESYSTEM_GetFieldMap(gameSystem) : NULL);
+        gd = GAMESYSTEM_GetGameData(gameSystem);
+        if (fm != NULL && gd != NULL) {
+            uint16_t sid;
+            discover_zone_event_scripts(gd, ov021_FIELDMAP_GetZoneId(fm));
+            sid = (kind == LG_KIND_KELDEO) ? g_keldeo_script_id : g_meloetta_script_id;
+            if (sid != 0u) {
+                const struct LgMmdlHeader *nh = find_npc_header_by_script(gd, sid);
+                void *mmdlSys = (ov021_FIELDMAP_GetMmdlSys != NULL) ? ov021_FIELDMAP_GetMmdlSys(fm) : NULL;
+                void *target_npc = NULL;
+                if (nh != NULL && mmdlSys != NULL && ov010_FLDMMDL_SysSearchObjId != NULL) {
+                    target_npc = ov010_FLDMMDL_SysSearchObjId(mmdlSys, (uint32_t)nh->objId);
+                }
+                if (ov021_FIELDMAP_GetPlaceName != NULL && ov021_FIELD_PLACE_NAME_Cancel != NULL) {
+                    void *placeName = ov021_FIELDMAP_GetPlaceName(fm);
+                    if (placeName != NULL) {
+                        (void)ov021_FIELD_PLACE_NAME_Cancel(placeName);
+                    }
+                }
+                fprintf(stderr, "eidos: legendary: launching repaired script=%u for kind=%u\n",
+                        (unsigned)sid, (unsigned)kind);
+                return __real_ov010_SCRIPT_SYS_CreateScriptEventSimple(
+                    gameSystem, sid, target_npc, (int)ov021_FIELDMAP_GetHeapId(fm));
+            }
+        }
+    }
+
     if (g_lg_mmdl == NULL || g_lg_kind == 0u || gameSystem == NULL || !interact_api_ready()) {
         return NULL;
     }
@@ -2302,6 +2497,9 @@ void *pokebw_legendary_check_interact(void *gameSystem, void *fieldMapArg)
             w->zoneId = g_lg_zone;
             w->species = g_lg_species;
             w->kind = g_lg_kind;
+            w->post_script_id = (g_lg_kind == LG_KIND_KELDEO)
+                                    ? g_keldeo_script_id
+                                    : ((g_lg_kind == LG_KIND_MELOETTA) ? g_meloetta_script_id : 0u);
             w->level = (g_lg_kind == LG_KIND_KELDEO || g_lg_kind == LG_KIND_GENESECT_BALL) ? 15u : 50u;
         }
     }

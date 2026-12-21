@@ -35,18 +35,25 @@
 #define SPECIES_ARCHEN       566u
 #define SPECIES_ARCHEOPS     567u
 
-#define POKE_PARAM_SPECIES   0x05u
-#define POKE_PARAM_HELD_ITEM 0x06u
-#define POKE_PARAM_IS_EGG    0x4Cu
+#define POKE_PARAM_SPECIES        0x05u
+#define POKE_PARAM_HELD_ITEM      0x06u
+#define POKE_PARAM_IS_EGG         0x4Cu
+#define POKE_PARAM_SPECIES_EXISTS 0xA9u
 
-#define BW_SCRIPT_ARC        0x39u
-#define OP_GET_NATDEX        0x01D1u /* SCRCMD_WORK_CmdGetZukanNationalFlag */
-#define FOSSIL_SE_DECIDE     0x0547u
+#define EVT_BOX_MON_SIZE          0x88u
+#define EVT_BOX_MONS_PER_BOX      30u
+#define EVT_MAX_BOXES             24u
 
-#define CARD_ID_LIBERTY      1001u
-#define CARD_ID_KELDEO       1002u
-#define CARD_ID_MELOETTA     1003u
-#define CARD_ID_GENESECT     1004u
+#define BW_SCRIPT_ARC             0x39u
+#define OP_GET_NATDEX             0x01D1u /* SCRCMD_WORK_CmdGetZukanNationalFlag */
+#define FOSSIL_SE_DECIDE          0x0547u
+
+#define CARD_ID_LIBERTY           1001u
+#define CARD_ID_KELDEO            1002u
+#define CARD_ID_MELOETTA          1003u
+#define CARD_ID_GENESECT          1004u
+#define EVENT_FLAG_TWIST_COVER_FOSSIL 1005u
+#define EVENT_FLAG_TWIST_PLUME_FOSSIL 1006u
 
 /* ABI-matched view of arm9/mystery_data.c struct MysteryData (12 bytes on ILP32). */
 struct PokebwMysteryData {
@@ -69,6 +76,7 @@ extern int g_pm_version POKEBW_EVT_WEAK;
 extern void *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_EVT_WEAK;
 extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) POKEBW_EVT_WEAK;
 extern void *GAME_DATA_GetSaveControl(void *gameData) POKEBW_EVT_WEAK;
+extern void *GAME_DATA_GetBoxManager(const void *gd) POKEBW_EVT_WEAK;
 extern void *GAME_DATA_GetMyParty(const void *gd) POKEBW_EVT_WEAK;
 extern void *GAME_DATA_GetMyItem(const void *gd) POKEBW_EVT_WEAK;
 extern void *ZUKAN_SAVE_GetFromGameData(void *gameData) POKEBW_EVT_WEAK;
@@ -78,6 +86,10 @@ extern uint32_t ZUKAN_SAVE_IsCaught(void *zukan, uint16_t species) POKEBW_EVT_WE
 extern uint32_t POKEPARTY_GetCount(const void *party) POKEBW_EVT_WEAK;
 extern void    *POKEPARTY_GetMember(void *party, uint32_t pos) POKEBW_EVT_WEAK;
 extern uint32_t POKE_TOOL_GetPartyValue(void *pp, uint32_t paramId, uintptr_t arg) POKEBW_EVT_WEAK;
+extern uint8_t  BOX_SAVEDATA_GetUsableBoxCount(void *boxMgr) POKEBW_EVT_WEAK;
+extern int      BOX_SAVEDATA_CountPokemonInBox(void *boxMgr, uint32_t box) POKEBW_EVT_WEAK;
+extern void    *BOX_SAVEDATA_GetBoxPokemon(void *boxMgr, uint32_t box) POKEBW_EVT_WEAK;
+extern uint32_t POKE_TOOL_GetBoxValue(void *ppp, uint32_t paramId, uintptr_t arg) POKEBW_EVT_WEAK;
 
 extern uint32_t MYITEM_SAVEDATA_GetItemQuantity(void *bag, uint16_t itemId, uint16_t heapId) POKEBW_EVT_WEAK;
 extern uint32_t MYITEM_SAVEDATA_CanAddItem(void *bag, uint16_t itemId, uint16_t quantity, uint16_t heapId) POKEBW_EVT_WEAK;
@@ -551,7 +563,6 @@ static int fossil_ui_api_ready(void)
             MYITEM_SAVEDATA_AddItem != NULL &&
             ZUKAN_SAVE_GetFromGameData != NULL &&
             ZUKAN_SAVE_IsNationalDexEnabled != NULL &&
-            ZUKAN_SAVE_IsCaught != NULL &&
             ARC_TOOL_GetMemberSize != NULL &&
             ARC_TOOL_LoadMember != NULL &&
             GFL_HEAP_Free != NULL &&
@@ -740,26 +751,67 @@ static int is_twist_mountain_fossil_worker_script(uint16_t zoneId, uint16_t scri
     return match;
 }
 
+static int is_mystery_flag_set(void *gd, uint16_t flag_id)
+{
+    void *save;
+    struct PokebwMysteryData md;
+
+    if (gd == NULL || GAME_DATA_GetSaveControl == NULL ||
+        MYSTERY_DATA_Load == NULL || MYSTERY_DATA_IsEventFlag == NULL) {
+        return 0;
+    }
+    save = GAME_DATA_GetSaveControl(gd);
+    if (save == NULL) {
+        return 0;
+    }
+    memset(&md, 0, sizeof(md));
+    MYSTERY_DATA_Load(&md, save, 0, 0);
+    if (md.buffer == NULL) {
+        return 0;
+    }
+    return MYSTERY_DATA_IsEventFlag(&md, flag_id) != 0 ? 1 : 0;
+}
+
+static void set_mystery_flag(void *gd, uint16_t flag_id)
+{
+    void *save;
+    struct PokebwMysteryData md;
+
+    if (gd == NULL || GAME_DATA_GetSaveControl == NULL ||
+        MYSTERY_DATA_Load == NULL || MYSTERY_DATA_SetEventFlag == NULL) {
+        return;
+    }
+    save = GAME_DATA_GetSaveControl(gd);
+    if (save == NULL) {
+        return;
+    }
+    memset(&md, 0, sizeof(md));
+    MYSTERY_DATA_Load(&md, save, 0, 0);
+    if (md.buffer == NULL) {
+        return;
+    }
+    MYSTERY_DATA_SetEventFlag(&md, flag_id);
+}
+
 static int pick_missing_unova_fossil(
     void *gd, uint16_t heapId, uint16_t *outFossilItem, uint16_t *outPartySpecies)
 {
     void *party;
     void *bag;
-    void *zukan;
+    void *boxMgr;
     uint32_t count, i;
     int has_carracosta = 0, has_archeops = 0;
+    int owns_tirtouga_line = 0, owns_archen_line = 0;
     int holds_cover = 0, holds_plume = 0;
 
     if (gd == NULL || GAME_DATA_GetMyParty == NULL || GAME_DATA_GetMyItem == NULL ||
         POKEPARTY_GetCount == NULL || POKEPARTY_GetMember == NULL ||
-        POKE_TOOL_GetPartyValue == NULL || MYITEM_SAVEDATA_GetItemQuantity == NULL ||
-        ZUKAN_SAVE_GetFromGameData == NULL || ZUKAN_SAVE_IsCaught == NULL) {
+        POKE_TOOL_GetPartyValue == NULL || MYITEM_SAVEDATA_GetItemQuantity == NULL) {
         return 0;
     }
     party = GAME_DATA_GetMyParty(gd);
     bag = GAME_DATA_GetMyItem(gd);
-    zukan = ZUKAN_SAVE_GetFromGameData(gd);
-    if (party == NULL || bag == NULL || zukan == NULL) {
+    if (party == NULL || bag == NULL) {
         return 0;
     }
 
@@ -773,27 +825,69 @@ static int pick_missing_unova_fossil(
         }
         sp = POKE_TOOL_GetPartyValue(mon, POKE_PARAM_SPECIES, 0u);
         held = POKE_TOOL_GetPartyValue(mon, POKE_PARAM_HELD_ITEM, 0u);
+        if (sp == SPECIES_TIRTOUGA || sp == SPECIES_CARRACOSTA) owns_tirtouga_line = 1;
+        if (sp == SPECIES_ARCHEN || sp == SPECIES_ARCHEOPS) owns_archen_line = 1;
         if (sp == SPECIES_CARRACOSTA) has_carracosta = 1;
         if (sp == SPECIES_ARCHEOPS) has_archeops = 1;
         if (held == ITEM_COVER_FOSSIL) holds_cover = 1;
         if (held == ITEM_PLUME_FOSSIL) holds_plume = 1;
     }
 
-    /* Player raised Cover Fossil -> Carracosta: offer Plume Fossil if Archen line uncaught & unowned */
-    if (has_carracosta && !holds_plume &&
+    boxMgr = (GAME_DATA_GetBoxManager != NULL) ? GAME_DATA_GetBoxManager(gd) : NULL;
+    if (boxMgr != NULL && BOX_SAVEDATA_GetBoxPokemon != NULL &&
+        POKE_TOOL_GetBoxValue != NULL) {
+        uint32_t usable = (BOX_SAVEDATA_GetUsableBoxCount != NULL)
+                              ? (uint32_t)BOX_SAVEDATA_GetUsableBoxCount(boxMgr)
+                              : EVT_MAX_BOXES;
+        uint32_t b;
+        if (usable == 0u || usable > EVT_MAX_BOXES) {
+            usable = EVT_MAX_BOXES;
+        }
+        for (b = 0u; b < usable; b++) {
+            const uint8_t *boxMons;
+            uint32_t s;
+            if (BOX_SAVEDATA_CountPokemonInBox != NULL &&
+                BOX_SAVEDATA_CountPokemonInBox(boxMgr, b) <= 0) {
+                continue;
+            }
+            boxMons = (const uint8_t *)BOX_SAVEDATA_GetBoxPokemon(boxMgr, b);
+            if (boxMons == NULL) {
+                continue;
+            }
+            for (s = 0u; s < EVT_BOX_MONS_PER_BOX; s++) {
+                void *mon = (void *)(boxMons + s * EVT_BOX_MON_SIZE);
+                uint32_t sp, held;
+                if (POKE_TOOL_GetBoxValue(mon, POKE_PARAM_SPECIES_EXISTS, 0u) == 0u ||
+                    POKE_TOOL_GetBoxValue(mon, POKE_PARAM_IS_EGG, 0u) != 0u) {
+                    continue;
+                }
+                sp = POKE_TOOL_GetBoxValue(mon, POKE_PARAM_SPECIES, 0u);
+                held = POKE_TOOL_GetBoxValue(mon, POKE_PARAM_HELD_ITEM, 0u);
+                if (sp == SPECIES_TIRTOUGA || sp == SPECIES_CARRACOSTA) owns_tirtouga_line = 1;
+                if (sp == SPECIES_ARCHEN || sp == SPECIES_ARCHEOPS) owns_archen_line = 1;
+                if (held == ITEM_COVER_FOSSIL) holds_cover = 1;
+                if (held == ITEM_PLUME_FOSSIL) holds_plume = 1;
+            }
+        }
+    }
+
+    /* Player raised Cover Fossil -> Carracosta: offer Plume Fossil if not already claimed/owned */
+    if (has_carracosta &&
+        !is_mystery_flag_set(gd, EVENT_FLAG_TWIST_PLUME_FOSSIL) &&
+        !holds_plume &&
         MYITEM_SAVEDATA_GetItemQuantity(bag, ITEM_PLUME_FOSSIL, heapId) == 0u &&
-        ZUKAN_SAVE_IsCaught(zukan, SPECIES_ARCHEN) == 0u &&
-        ZUKAN_SAVE_IsCaught(zukan, SPECIES_ARCHEOPS) == 0u) {
+        !owns_archen_line) {
         if (outFossilItem != NULL) *outFossilItem = ITEM_PLUME_FOSSIL;
         if (outPartySpecies != NULL) *outPartySpecies = SPECIES_CARRACOSTA;
         return 1;
     }
 
-    /* Player raised Plume Fossil -> Archeops: offer Cover Fossil if Tirtouga line uncaught & unowned */
-    if (has_archeops && !holds_cover &&
+    /* Player raised Plume Fossil -> Archeops: offer Cover Fossil if not already claimed/owned */
+    if (has_archeops &&
+        !is_mystery_flag_set(gd, EVENT_FLAG_TWIST_COVER_FOSSIL) &&
+        !holds_cover &&
         MYITEM_SAVEDATA_GetItemQuantity(bag, ITEM_COVER_FOSSIL, heapId) == 0u &&
-        ZUKAN_SAVE_IsCaught(zukan, SPECIES_TIRTOUGA) == 0u &&
-        ZUKAN_SAVE_IsCaught(zukan, SPECIES_CARRACOSTA) == 0u) {
+        !owns_tirtouga_line) {
         if (outFossilItem != NULL) *outFossilItem = ITEM_COVER_FOSSIL;
         if (outPartySpecies != NULL) *outPartySpecies = SPECIES_ARCHEOPS;
         return 1;
@@ -931,6 +1025,10 @@ static int fossil_worker_event_main(void *event, int *seq, void *workPtr)
             if (bag != NULL &&
                 MYITEM_SAVEDATA_CanAddItem(bag, w->fossilItem, 1u, w->heapId) != 0u &&
                 MYITEM_SAVEDATA_AddItem(bag, w->fossilItem, 1u, w->heapId) != 0u) {
+                set_mystery_flag(
+                    gd, (w->fossilItem == ITEM_COVER_FOSSIL)
+                            ? EVENT_FLAG_TWIST_COVER_FOSSIL
+                            : EVENT_FLAG_TWIST_PLUME_FOSSIL);
                 pokebw_gear_mark_dirty();
                 GFL_USE_PlaySeDefaultVolume(FOSSIL_SE_DECIDE);
                 snprintf(line, sizeof(line),

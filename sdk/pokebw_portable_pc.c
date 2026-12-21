@@ -22,6 +22,7 @@
 #include "pokebw_follower.h"
 #include "pokebw_gear.h"
 #include "pokebw_hm_shortcut.h"
+#include "pokebw_legendary_events.h"
 #include "pokebw_player_pack.h"
 #include "pokebw_settings_ids.h"
 #include "pokebw_sorter.h"
@@ -319,6 +320,12 @@ void *__wrap_ov021_FIELD_EVENT_CHECK_RunGrid(void *gameSystem, void *fieldMapArg
     pokebw_area_map_on_field_tick(gameSystem, fieldMapArg);
     pokebw_player_pack_on_field_tick(gameSystem, fieldMapArg);
     pokebw_follower_on_a_press(gameSystem, fieldMapArg);
+    {
+        void *lg_ev = pokebw_legendary_check_interact(gameSystem, fieldMapArg);
+        if (lg_ev != NULL) {
+            return lg_ev;
+        }
+    }
     {
         void *wild_ev = pokebw_wild_check_encounter(gameSystem, fieldMapArg);
         if (wild_ev != NULL) {

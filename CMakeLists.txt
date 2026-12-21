@@ -3442,7 +3442,8 @@ if(NOT _eidos_ovls STREQUAL "")
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_sorter.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_daycare_preview.c
             ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_dex_lookup.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_area_map.c)
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_area_map.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdk/pokebw_legendary_events.c)
         target_link_options(eidos_boot PRIVATE
             "-Wl,--wrap=ov010_FLDMMDL_UpdateSysProc"
             "-Wl,--wrap=ov021_FIELDMAP_DeleteMmdlSys"
@@ -3452,6 +3453,7 @@ if(NOT _eidos_ovls STREQUAL "")
             "-Wl,--wrap=ov021_FIELD_PLAYER_StepFormChange"
             "-Wl,--wrap=ov021_FIELD_PLAYER_CheckAnimePaused"
             "-Wl,--wrap=ov021_FIELD_ENCOUNT_CreatePersonality"
+            "-Wl,--wrap=ov021_FIELD_ENCOUNT_SetupTrainerBattle"
             "-Wl,--wrap=POKE_TOOL_CreatePersonalRnd"
             "-Wl,--wrap=ov021_SODATEYA_ApplyMasudaMethod"
             "-Wl,--wrap=MOVE_POKEMON_SAVE_SetCooldown"

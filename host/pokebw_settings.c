@@ -657,13 +657,13 @@ void host_event_request_set_result(int event_id, int status)
                      "Opposite roaming genie unleashed across Unova! Check route gates for storms; catch both to unlock Abundant Shrine Landorus.");
         } else if (event_id == POKEBW_EVT_KELDEO) {
             snprintf(g_evt_status, sizeof(g_evt_status),
-                     "Keldeo Wonder Card added! Pick up from the Deliveryman, then visit Moor of Icirrus with Cobalion/Terrakion/Virizion.");
+                     "Keldeo Wonder Card added! Talk to the Deliveryman, then take Cobalion/Terrakion/Virizion to Moor of Icirrus to battle Keldeo.");
         } else if (event_id == POKEBW_EVT_MELOETTA) {
             snprintf(g_evt_status, sizeof(g_evt_status),
-                     "Meloetta Wonder Card added! Pick up from the Deliveryman, then visit Castelia City Cafe Sonata for Relic Song.");
+                     "Meloetta Wonder Card added! Talk to the Deliveryman, then visit Castelia City Cafe Sonata to battle Meloetta.");
         } else if (event_id == POKEBW_EVT_GENESECT) {
             snprintf(g_evt_status, sizeof(g_evt_status),
-                     "Genesect Wonder Card added! Pick up from the Deliveryman, then visit P2 Laboratory for the Plasma Scientist & Drives.");
+                     "Genesect Wonder Card added! Talk to the Deliveryman, then visit P2 Laboratory to battle Dudley for Genesect + 4 Drives.");
         }
         break;
     case POKEBW_EVT_RES_NEED_POSTGAME:

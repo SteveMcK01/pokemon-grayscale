@@ -6178,37 +6178,61 @@ void draw_settings_gameplay_tab(PokebwSettings *cfg)
         help_marker("Post-Game only. Unleash the opposite version's Lv. 40 storm roamer natively. Catching both unlocks Lv. 70 Landorus at Abundant Shrine.");
 
         bool kel_sent = (st & POKEBW_EVT_ST_KELDEO_SENT) != 0u;
-        const char *kel_lbl = kel_sent ? "Keldeo Wonder Card Sent" : "Send Keldeo Wonder Card (Lv. 15)";
+        bool kel_active = (st & POKEBW_EVT_ST_KELDEO_ACTIVE) != 0u;
+        bool kel_caught = (st & POKEBW_EVT_ST_KELDEO_CAUGHT) != 0u;
+        bool kel_busy = kel_sent || kel_active || kel_caught;
+        const char *kel_lbl = kel_caught
+                                  ? "Keldeo (Caught!)"
+                                  : (kel_active
+                                         ? "Keldeo (Quest Active)"
+                                         : (kel_sent ? "Keldeo Wonder Card Sent"
+                                                     : "Send Keldeo Wonder Card (Lv. 15)"));
         if (pokedex
-                ? eidos_button_ex(kel_lbl, ImVec2(0, 0), 0x6890F0u, false, in_world && postgame && !kel_sent, false, et)
-                : (!in_world || !postgame || kel_sent
+                ? eidos_button_ex(kel_lbl, ImVec2(0, 0), 0x6890F0u, false, in_world && postgame && !kel_busy, false, et)
+                : (!in_world || !postgame || kel_busy
                        ? (ImGui::BeginDisabled(), ImGui::Button(kel_lbl), ImGui::EndDisabled(), false)
                        : ImGui::Button(kel_lbl))) {
             host_event_request_submit(POKEBW_EVT_KELDEO, now_ms);
         }
-        help_marker("Post-Game only. Pick up from Deliveryman, then bring Keldeo + Cobalion/Terrakion/Virizion to Moor of Icirrus for the Secret Sword event.");
+        help_marker("Post-Game only. Talk to any Deliveryman for a clue, then bring Cobalion, Terrakion & Virizion to Moor of Icirrus to battle Lv. 15 Keldeo (auto-triggers Secret Sword & stamps SMR2012 legality).");
 
         bool mel_sent = (st & POKEBW_EVT_ST_MELOETTA_SENT) != 0u;
-        const char *mel_lbl = mel_sent ? "Meloetta Wonder Card Sent" : "Send Meloetta Wonder Card (Lv. 50)";
+        bool mel_active = (st & POKEBW_EVT_ST_MELOETTA_ACTIVE) != 0u;
+        bool mel_caught = (st & POKEBW_EVT_ST_MELOETTA_CAUGHT) != 0u;
+        bool mel_busy = mel_sent || mel_active || mel_caught;
+        const char *mel_lbl = mel_caught
+                                  ? "Meloetta (Caught!)"
+                                  : (mel_active
+                                         ? "Meloetta (Quest Active)"
+                                         : (mel_sent ? "Meloetta Wonder Card Sent"
+                                                     : "Send Meloetta Wonder Card (Lv. 50)"));
         if (pokedex
-                ? eidos_button_ex(mel_lbl, ImVec2(0, 0), 0x78C850u, false, in_world && postgame && !mel_sent, false, et)
-                : (!in_world || !postgame || mel_sent
+                ? eidos_button_ex(mel_lbl, ImVec2(0, 0), 0x78C850u, false, in_world && postgame && !mel_busy, false, et)
+                : (!in_world || !postgame || mel_busy
                        ? (ImGui::BeginDisabled(), ImGui::Button(mel_lbl), ImGui::EndDisabled(), false)
                        : ImGui::Button(mel_lbl))) {
             host_event_request_submit(POKEBW_EVT_MELOETTA, now_ms);
         }
-        help_marker("Post-Game only. Pick up from Deliveryman, then visit Castelia City Cafe Sonata to trigger the Relic Song event.");
+        help_marker("Post-Game only. Talk to any Deliveryman for a clue, then visit Castelia City Cafe Sonata to battle Lv. 50 Meloetta (auto-triggers Relic Song & stamps SPR2013 legality).");
 
         bool gen_sent = (st & POKEBW_EVT_ST_GENESECT_SENT) != 0u;
-        const char *ge_lbl = gen_sent ? "Genesect Wonder Card Sent" : "Send Genesect Wonder Card (Lv. 15)";
+        bool gen_active = (st & POKEBW_EVT_ST_GENESECT_ACTIVE) != 0u;
+        bool gen_caught = (st & POKEBW_EVT_ST_GENESECT_CAUGHT) != 0u;
+        bool gen_busy = gen_sent || gen_active || gen_caught;
+        const char *ge_lbl = gen_caught
+                                 ? "Genesect (Caught!)"
+                                 : (gen_active
+                                        ? "Genesect (Quest Active)"
+                                        : (gen_sent ? "Genesect Wonder Card Sent"
+                                                    : "Send Genesect Wonder Card (Lv. 15)"));
         if (pokedex
-                ? eidos_button_ex(ge_lbl, ImVec2(0, 0), 0xB8B8D0u, false, in_world && postgame && !gen_sent, false, et)
-                : (!in_world || !postgame || gen_sent
+                ? eidos_button_ex(ge_lbl, ImVec2(0, 0), 0xB8B8D0u, false, in_world && postgame && !gen_busy, false, et)
+                : (!in_world || !postgame || gen_busy
                        ? (ImGui::BeginDisabled(), ImGui::Button(ge_lbl), ImGui::EndDisabled(), false)
                        : ImGui::Button(ge_lbl))) {
             host_event_request_submit(POKEBW_EVT_GENESECT, now_ms);
         }
-        help_marker("Post-Game only. Pick up from Deliveryman, then visit P2 Laboratory for the Plasma Scientist battle and 4 Drives.");
+        help_marker("Post-Game only. Talk to any Deliveryman for a clue, then visit P2 Laboratory to battle Plasma Scientist Dudley (with Genesect on his team) and claim the dropped Poke Ball (Lv. 15 Plasma Genesect) + all 4 Drives.");
 
         if (host_event_status()[0] != '\0') {
             ImGui::Spacing();

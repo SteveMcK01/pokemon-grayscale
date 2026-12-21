@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "pokebw_follower.h"
+#include "pokebw_legendary_events.h"
 #include "pokebw_ow_sprites.h"
 #include "pokebw_save_guard.h"
 #include "pokebw_settings_ids.h"
@@ -1026,6 +1027,7 @@ void __wrap_ov010_FLDMMDL_UpdateSysProc(void *sys)
                         follower_despawn(sys, 0);
                     }
                     pokebw_wild_force_reload(sys);
+                    pokebw_legendary_force_reload(sys);
                     (void)pokebw_ow_sprites_reload(sys);
                 }
             }
@@ -1033,6 +1035,7 @@ void __wrap_ov010_FLDMMDL_UpdateSysProc(void *sys)
     }
     pokebw_follower_tick(sys);
     pokebw_wild_tick(sys);
+    pokebw_legendary_tick(sys);
     __real_ov010_FLDMMDL_UpdateSysProc(sys);
 }
 
@@ -1047,13 +1050,16 @@ int __wrap_ov021_FIELDMAP_DeleteMmdlSys(void *fieldMap)
                 follower_reset_state(1);
             }
             pokebw_wild_on_delete_sys(sys);
+            pokebw_legendary_on_delete_sys(sys);
         } else {
             follower_reset_state(1);
             pokebw_wild_on_delete_sys(NULL);
+            pokebw_legendary_on_delete_sys(NULL);
         }
     } else {
         follower_reset_state(1);
         pokebw_wild_on_delete_sys(NULL);
+        pokebw_legendary_on_delete_sys(NULL);
     }
     return __real_ov021_FIELDMAP_DeleteMmdlSys(fieldMap);
 }

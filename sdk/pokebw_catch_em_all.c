@@ -11,9 +11,10 @@
  *     the Twist Mountain worker in sdk/pokebw_events.c.
  *   - After beating the Elite Four (postgame unlocked), unlocks Unova starters
  *     in Eastern Unova biomes (Snivy: Route 12 & Abundant Shrine; Tepig:
- *     Route 15 & Challenger's Cave; Oshawott: Route 13 & Undella Bay) and
- *     spawns the opposite cover legendary (Reshiram in White / Zekrom in
- *     Black) at Dragonspiral Tower.
+ *     Route 15 & Challenger's Cave; Oshawott: Route 13 & Undella Bay).
+ *     The opposite cover legendary (Reshiram in White / Zekrom in Black)
+ *     spawns as a static encounter at Dragonspiral Tower 7F summit via
+ *     sdk/pokebw_legendary_events.c.
  *
  * Only modifies already-populated encounter slots (preserving level ranges
  * and leaving empty encounter tables untouched).
@@ -168,24 +169,6 @@ static void pokebw_apply_catch_em_all(struct PokebwEncountData *row, uint32_t zo
         if (postgame) {
             set_slot(&row->water[0][2], 501); /* Oshawott (Surfing) */
             set_slot(&row->water[1][2], 501); /* Oshawott (Rippling Water) */
-        }
-        break;
-
-    case 205: /* Dragonspiral Tower (exterior) */
-        if (postgame) {
-            uint16_t opp_dragon = pokebw_events_is_white() ? 643u : 644u; /* Reshiram in White / Zekrom in Black */
-            set_slot(&row->ground[2][8], opp_dragon);  /* Opposite Box Dragon (Phenomena 4%) */
-            set_slot(&row->ground[2][9], opp_dragon);  /* Opposite Box Dragon (Phenomena 4%) */
-            set_slot(&row->ground[1][10], opp_dragon); /* Opposite Box Dragon (Dark Grass 1%) */
-        }
-        break;
-
-    case 206: /* Dragonspiral Tower (interior) */
-    case 207:
-    case 208:
-        if (postgame) {
-            uint16_t opp_dragon = pokebw_events_is_white() ? 643u : 644u; /* Reshiram in White / Zekrom in Black */
-            set_slot(&row->ground[0][10], opp_dragon); /* Opposite Box Dragon (Tower Floor 1%) */
         }
         break;
 

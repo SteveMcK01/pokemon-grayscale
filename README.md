@@ -200,9 +200,9 @@ Manage Wonder Cards and roaming triggers in **Settings → Gameplay → Unova Ev
 | **Zorua (`#570`)** | Gotta Catch 'Em All! ON | Automatically unlocked in-game: visit the **Game Freak / Studio building in Castelia City** and talk to the boy to trigger the real cutscene and receive **Lv. 10 Zorua** in a Poké Ball of your choice. |
 | **Zoroark (`#571`)** | Gotta Catch 'Em All! ON | Automatically unlocked in-game: walk toward the camper van in **Lostlorn Forest** to trigger the real illusion cutscene and battle/catch static **Lv. 25 Zoroark**. |
 | **Tornadus (`#641`) / Thundurus (`#642`) → Landorus (`#645`)** | Post–Elite Four | Click **Unleash Tornadus** *(White)* or **Unleash Thundurus** *(Black)* to spawn the opposite version's **Lv. 40 storm roamer** across Unova via native route weather. Having both lets you trigger **Lv. 70 Landorus** at **Abundant Shrine**. |
-| **Keldeo (`#647`)** | Post–Elite Four | Click **Send Keldeo Wonder Card (Lv. 15)** → claim **Lv. 15 Keldeo** (Fateful Encounter) from the Pokémon Center Deliveryman → bring it with Cobalion, Terrakion, and Virizion to **Moor of Icirrus** for the **Secret Sword** event. |
-| **Meloetta (`#648`)** | Post–Elite Four | Click **Send Meloetta Wonder Card (Lv. 50)** → claim **Lv. 50 Meloetta** (Fateful Encounter) from the Deliveryman → visit **Café Sonata (Castelia City)** for the **Relic Song** event. |
-| **Genesect (`#649`)** | Post–Elite Four | Click **Send Genesect Wonder Card (Lv. 15)** → claim **Lv. 15 Genesect** (Fateful Encounter) from the Deliveryman → visit **P2 Laboratory** for the Plasma Scientist battle and all 4 **Drives**. |
+| **Keldeo (`#647`)** | Post–Elite Four | Click **Send Keldeo Wonder Card (Lv. 15)** → talk to the Pokémon Center Deliveryman for the quest clue → bring **Cobalion**, **Terrakion**, and **Virizion** to **Moor of Icirrus** to battle & catch static **Lv. 15 Keldeo** (remains until caught, stamps official `SMR2012` Deliveryman metadata while keeping your Poké Ball, and auto-triggers **Secret Sword**). |
+| **Meloetta (`#648`)** | Post–Elite Four | Click **Send Meloetta Wonder Card (Lv. 50)** → talk to the Deliveryman for the quest clue → visit **Café Sonata (Castelia City)** to battle & catch static **Lv. 50 Meloetta** (remains until caught, stamps official `SPR2013` Deliveryman metadata while keeping your Poké Ball, and auto-triggers **Relic Song**). |
+| **Genesect (`#649`)** | Post–Elite Four | Click **Send Genesect Wonder Card (Lv. 15)** → talk to the Deliveryman for the quest clue → visit **P2 Laboratory** to battle **Plasma Scientist Dudley** *(with Lv. 50 Genesect added to his team)*, then pick up his dropped Poké Ball (**Lv. 15 Plasma Genesect**) and all 4 **Drives**. |
 
 ---
 
@@ -215,8 +215,8 @@ Manage Wonder Cards and roaming triggers in **Settings → Gameplay → Unova Ev
 | **Snivy** | Black & White | **Route 12**; **Abundant Shrine** | Tall Grass · Dark Grass | `5%` (Grass) · `5%` (Dark Grass) |
 | **Tepig** | Black & White | **Route 15**; **Challenger's Cave** | Tall Grass / Cave Floor · Dark Grass / Dust Cloud | `5%` (Grass/Floor) · `5%` (Dark Grass/Dust Cloud) |
 | **Oshawott** | Black & White | **Route 13**; **Undella Bay** | Tall Grass / Dark Grass · Surfing / Rippling Water | `5%` (Grass/Dark) · `5%` (Surf/Rippling) |
-| **Reshiram** | Pokémon White | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
-| **Zekrom** | Pokémon Black | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
+| **Reshiram** | Pokémon White | **Dragonspiral Tower (7F Summit)** | Static Overworld Encounter | `Lv. 50` *(Remains until caught; stamps `SPR2012` legality while keeping your Poké Ball)* |
+| **Zekrom** | Pokémon Black | **Dragonspiral Tower (7F Summit)** | Static Overworld Encounter | `Lv. 50` *(Remains until caught; stamps `SPR2012` legality while keeping your Poké Ball)* |
 | **Tirtouga / Archen** | Black & White | **Twist Mountain** *(Basement Worker)* | NPC Gift *(Cover / Plume Fossil)* | Talk post-National Dex with **Archeops** or **Carracosta** in party |
 
 ---
@@ -265,9 +265,7 @@ Every wild area modified by [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_al
 | **Route 13** | **Oshawott** | Dark Grass | `5%` | Post–Elite Four |
 | **Undella Bay** | **Oshawott** | Surfing | `5%` | Post–Elite Four |
 | **Undella Bay** | **Oshawott** | Rippling Water | `5%` | Post–Elite Four |
-| **Dragonspiral Tower** *(Exterior)* | **Reshiram / Zekrom** | Phenomena *(Rustling Grass)* | `4%+4%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
-| **Dragonspiral Tower** *(Exterior)* | **Reshiram / Zekrom** | Dark Grass | `1%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
-| **Dragonspiral Tower** *(Interior)* | **Reshiram / Zekrom** | Tower Floor | `1%` | Post–Elite Four *(Reshiram in White / Zekrom in Black)* |
+| **Dragonspiral Tower** *(7F Summit)* | **Reshiram / Zekrom** | Static Overworld Encounter | `100%` *(Lv. 50)* | Post–Elite Four *(Reshiram in White / Zekrom in Black; remains until caught)* |
 
 ---
 

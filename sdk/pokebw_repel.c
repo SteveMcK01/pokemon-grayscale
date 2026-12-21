@@ -23,6 +23,7 @@
 #include <stdio.h>
 
 #include "pokebw_events.h"
+#include "pokebw_legendary_events.h"
 #include "pokebw_settings_ids.h"
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -385,6 +386,13 @@ void *__wrap_ov010_SCRIPT_SYS_CreateScriptEventSimple(
             fieldSys, scriptId, target, reserved);
         if (fossil_ev != NULL) {
             return fossil_ev;
+        }
+        {
+            void *lg_ev = pokebw_legendary_try_deliveryman(
+                fieldSys, scriptId, target, reserved);
+            if (lg_ev != NULL) {
+                return lg_ev;
+            }
         }
     }
 

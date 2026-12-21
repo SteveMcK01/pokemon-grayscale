@@ -12,6 +12,7 @@
 
 #include "pokebw_events.h"
 #include "pokebw_gear.h"
+#include "pokebw_legendary_events.h"
 #include "pokebw_settings_ids.h"
 
 #if defined(__wasm__)
@@ -171,6 +172,7 @@ extern int __real_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
     void *party, int species, int move, int kind, uint16_t *outIndex);
 
 static int g_cached_postgame = 0;
+static int g_genesect_scientist_ready = 0;
 
 static unsigned poll_event_request(void)
 {
@@ -411,7 +413,16 @@ uint32_t pokebw_events_get_status_mask(void *gameSystem)
             mask |= POKEBW_EVT_ST_OPP_GENIE_CAUGHT;
         }
     }
+    g_genesect_scientist_ready = pokebw_legendary_should_trigger_genesect_scientist(gd);
+    mask |= pokebw_legendary_get_status_bits(gd);
     return mask;
+}
+
+void pokebw_events_build_genesect_card(uint8_t card[CARD_BYTES])
+{
+    static const uint16_t k_moves[4] = { 546u, 393u, 76u, 324u }; /* Techno Blast, Magnet Bomb, SolarBeam, Signal Beam */
+    build_pokemon_card(card, 649u, 15u, 0x00002758u, "Plasma", k_moves,
+                       0u, 0x0002u, 40006u, "Plasma Genesect!", CARD_ID_GENESECT);
 }
 
 static int handle_event_request(void *gd, int evt_id)
@@ -483,12 +494,10 @@ static int handle_event_request(void *gd, int evt_id)
     }
 
     case POKEBW_EVT_GENESECT: {
-        static const uint16_t k_moves[4] = { 546u, 393u, 76u, 324u }; /* Techno Blast, Magnet Bomb, SolarBeam, Signal Beam */
         if (!postgame) {
             return POKEBW_EVT_RES_NEED_POSTGAME;
         }
-        build_pokemon_card(card, 649u, 15u, 0x00002758u, "Plasma", k_moves,
-                           0u, 0x0002u, 40006u, "Plasma Genesect!", CARD_ID_GENESECT);
+        pokebw_events_build_genesect_card(card);
         return inject_wondercard(save, CARD_ID_GENESECT, card);
     }
 
@@ -511,6 +520,7 @@ void pokebw_events_on_field_tick(void *gameSystem, void *fieldMapArg)
         return;
     }
     compute_postgame(gd);
+    g_genesect_scientist_ready = pokebw_legendary_should_trigger_genesect_scientist(gd);
 
     req = poll_event_request();
     if (req != (unsigned)POKEBW_EVT_NONE) {
@@ -536,6 +546,13 @@ int __wrap_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
 {
     int found = __real_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
         party, species, move, kind, outIndex);
+
+    if (found == 0 && species == 649 && kind == 6 && g_genesect_scientist_ready) {
+        if (outIndex != NULL) {
+            *outIndex = 0u;
+        }
+        return 1;
+    }
 
     if (found == 0 && bw_pokebw_setting(POKEBW_SET_CATCH_EM_ALL)) {
         if ((species == 251 && kind == 0) || (species == 244 && kind == 2)) {

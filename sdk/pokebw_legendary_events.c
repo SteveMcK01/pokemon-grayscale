@@ -260,6 +260,7 @@ extern void     MYSTERY_DATA_SetEventFlag(struct LgMysteryData *data, uint32_t f
 
 extern uint32_t ZONEDATA_IsNormalFieldZone(uint32_t id) POKEBW_LG_WEAK;
 extern uint32_t ZONEDATA_IsUnionRoom(uint32_t id) POKEBW_LG_WEAK;
+extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_LG_WEAK;
 extern uint32_t ZONEDATA_GetEventDataId(uint32_t id) POKEBW_LG_WEAK;
 extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) POKEBW_LG_WEAK;
 extern void    *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_LG_WEAK;
@@ -1132,7 +1133,9 @@ static void lg_spawn_entity(
     if (!pick_spawn_near(sys, mapper, anchor_x, anchor_z, ppos.y, pgx, pgz,
                          include_anchor, &gx, &gz, &ty)) {
         if (!pick_spawn_near(sys, mapper, pgx, (int16_t)(pgz - 2), ppos.y, pgx, pgz,
-                             1, &gx, &gz, &ty)) {
+                             1, &gx, &gz, &ty) &&
+            !pick_spawn_near(sys, mapper, pgx, pgz, ppos.y, pgx, pgz,
+                             0, &gx, &gz, &ty)) {
             return;
         }
     }
@@ -1265,6 +1268,21 @@ void pokebw_legendary_tick(void *mmdlSys)
         anchor_x = 4;
         anchor_z = 2;
         include_anchor = 1;
+        if (GAME_DATA_GetEventData != NULL &&
+            ov010_EVENTDATA_SYSTEM_GetNpcHeaders != NULL &&
+            ov010_EVENTDATA_SYSTEM_GetNpcCount != NULL) {
+            void *evdata = GAME_DATA_GetEventData(gd);
+            const struct LgMmdlHeader *hdrs =
+                (evdata != NULL)
+                    ? (const struct LgMmdlHeader *)ov010_EVENTDATA_SYSTEM_GetNpcHeaders(evdata)
+                    : NULL;
+            uint16_t cnt = (evdata != NULL) ? ov010_EVENTDATA_SYSTEM_GetNpcCount(evdata) : 0u;
+            if (hdrs != NULL && cnt > 0u) {
+                anchor_x = (int16_t)hdrs[0].pos[0];
+                anchor_z = (int16_t)hdrs[0].pos[1];
+                include_anchor = 0;
+            }
+        }
     } else if (zone_id == LG_ZONE_MOOR_OF_ICIRRUS &&
                lg_quest_active(gd, LG_CARD_ID_KELDEO, LG_FLAG_KELDEO_QUEST, LG_FLAG_KELDEO_CAUGHT) &&
                party_has_swords_trio(gd)) {
@@ -1544,6 +1562,9 @@ static void *find_owned_non_egg_species(
     void *party;
     void *boxMgr;
     uint32_t cnt, i, usable, b, s;
+    uint32_t summit_place = (ZONEDATA_GetPlaceNameId != NULL)
+                                ? ZONEDATA_GetPlaceNameId(LG_ZONE_DRAGONSPIRAL_SUMMIT)
+                                : LG_ZONE_DRAGONSPIRAL_SUMMIT;
 
     if (out_is_party != NULL) {
         *out_is_party = 0;
@@ -1564,10 +1585,12 @@ static void *find_owned_non_egg_species(
                     POKE_TOOL_GetPartyValue(mon, LG_PARAM_SPECIES, 0u) != species) {
                     continue;
                 }
-                if (require_summit_met_loc &&
-                    (POKE_TOOL_GetPartyValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
-                     POKE_TOOL_GetPartyValue(mon, LG_PARAM_MET_LOC, 0u) != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
-                    continue;
+                if (require_summit_met_loc) {
+                    uint32_t ml = POKE_TOOL_GetPartyValue(mon, LG_PARAM_MET_LOC, 0u);
+                    if (POKE_TOOL_GetPartyValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
+                        (ml != summit_place && ml != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
+                        continue;
+                    }
                 }
                 if (out_is_party != NULL) *out_is_party = 1;
                 return mon;
@@ -1591,10 +1614,12 @@ static void *find_owned_non_egg_species(
                     POKE_TOOL_GetBoxValue(mon, LG_PARAM_SPECIES, 0u) != species) {
                     continue;
                 }
-                if (require_summit_met_loc &&
-                    (POKE_TOOL_GetBoxValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
-                     POKE_TOOL_GetBoxValue(mon, LG_PARAM_MET_LOC, 0u) != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
-                    continue;
+                if (require_summit_met_loc) {
+                    uint32_t ml = POKE_TOOL_GetBoxValue(mon, LG_PARAM_MET_LOC, 0u);
+                    if (POKE_TOOL_GetBoxValue(mon, LG_PARAM_FATEFUL, 0u) != 0u ||
+                        (ml != summit_place && ml != LG_ZONE_DRAGONSPIRAL_SUMMIT)) {
+                        continue;
+                    }
                 }
                 return mon;
             }

@@ -601,7 +601,8 @@ int __wrap_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
     }
 
     if (found == 0 && bw_pokebw_setting(POKEBW_SET_CATCH_EM_ALL)) {
-        if ((species == 251 && kind == 0) || (species == 244 && kind == 2)) {
+        if ((species == 251 && kind == 0) ||
+            (species >= 243 && species <= 245 && kind == 2)) {
             if (outIndex != NULL) {
                 *outIndex = 0u;
             }

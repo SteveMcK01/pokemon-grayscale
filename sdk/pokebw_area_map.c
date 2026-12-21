@@ -177,7 +177,7 @@ extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_MAP_WEAK;
 extern uint32_t ZONEDATA_IsRailMap(uint32_t id) POKEBW_MAP_WEAK;
 extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) POKEBW_MAP_WEAK;
 extern void    *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_MAP_WEAK;
-extern void     GFL_HEAP_Free(void *ptr) POKEBW_MAP_WEAK;
+extern uint32_t GFL_HEAP_Free(void *ptr) POKEBW_MAP_WEAK;
 
 struct PokebwMapRtcTime {
     uint32_t hour;
@@ -890,7 +890,7 @@ struct ScriptCache {
 static void script_cache_free(struct ScriptCache *sc)
 {
     if (sc->buf != NULL && GFL_HEAP_Free != NULL) {
-        GFL_HEAP_Free(sc->buf);
+        (void)GFL_HEAP_Free(sc->buf);
     }
     sc->buf = NULL;
     sc->size = 0u;

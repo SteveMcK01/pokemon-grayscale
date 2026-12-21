@@ -107,7 +107,7 @@ extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) P
 extern uint32_t ARC_TOOL_GetHandleMemberSize(void *arc, uint32_t memberIdx) POKEBW_DEX_WEAK;
 extern void ARC_TOOL_ReadHandleMemberRange(void *arc, uint32_t memberIdx, uint32_t offset, uint32_t size, void *dst) POKEBW_DEX_WEAK;
 extern void *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_DEX_WEAK;
-extern void GFL_HEAP_Free(void *ptr) POKEBW_DEX_WEAK;
+extern uint32_t GFL_HEAP_Free(void *ptr) POKEBW_DEX_WEAK;
 
 extern uint32_t ZONEDATA_GetEncountId(uint32_t id) POKEBW_DEX_WEAK;
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_DEX_WEAK;
@@ -479,10 +479,10 @@ static void collect_learnsets(uint16_t species, uint8_t form)
                             fill_move_entry(&g_dex_detail.egg_moves[g_dex_detail.egg_count++], egg[i], 0u);
                         }
                     }
-                    GFL_HEAP_Free(egg);
+                    (void)GFL_HEAP_Free(egg);
                     break;
                 }
-                GFL_HEAP_Free(egg);
+                (void)GFL_HEAP_Free(egg);
             }
             if (depth == 0 && g_dex_detail.pre_evo_count > 0u) {
                 query_sp = g_dex_detail.pre_evos[0].target_species;

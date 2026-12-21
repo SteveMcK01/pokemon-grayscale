@@ -114,7 +114,7 @@ extern uint32_t MYITEM_SAVEDATA_AddItem(void *bag, uint16_t itemId, uint16_t qua
 extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_EVT_WEAK;
 extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) POKEBW_EVT_WEAK;
 extern void    *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_EVT_WEAK;
-extern void     GFL_HEAP_Free(void *ptr) POKEBW_EVT_WEAK;
+extern uint32_t GFL_HEAP_Free(void *ptr) POKEBW_EVT_WEAK;
 
 extern void    *GAME_EVENT_Create(void *gameSystem, void *parent,
                                    int (*func)(void *event, int *seq, void *work),
@@ -903,7 +903,7 @@ static int is_twist_mountain_fossil_worker_script(uint16_t zoneId, uint16_t scri
                  (res.gameclear != 0 && res.fossilMask != 0u)) ? 1 : 0;
     }
 
-    GFL_HEAP_Free(buf);
+    (void)GFL_HEAP_Free(buf);
 
     if (s_last_zone != zoneId || s_last_script != scriptId) {
         fprintf(stderr,

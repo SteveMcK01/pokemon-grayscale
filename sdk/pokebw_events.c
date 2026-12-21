@@ -65,7 +65,8 @@
 #define FLAG_GAME_CLEAR           0x0962u /* 2402 = SYS_FLAG_GAME_CLEAR */
 #define FOSSIL_SE_DECIDE          0x0547u
 
-#define CARD_ID_LIBERTY           1001u
+#define CARD_ID_LIBERTY           0x07FEu /* MYSTERY_GIFT_LIBERTY_PASS_EVENT (2046) */
+#define CARD_ID_LIBERTY_LEGACY    1001u   /* Legacy card ID from earlier builds */
 #define CARD_ID_KELDEO            1002u
 #define CARD_ID_MELOETTA          1003u
 #define CARD_ID_GENESECT          1004u
@@ -163,6 +164,11 @@ extern void MYSTERY_DATA_SetEventFlag(struct PokebwMysteryData *data, uint32_t f
 extern void *MOVE_POKEMON_SAVE_GetBlock(void *saveControl) POKEBW_EVT_WEAK;
 extern uint8_t MOVE_POKEMON_SAVE_GetEntryState(void *pSave, uint32_t slot) POKEBW_EVT_WEAK;
 extern void ov010_MOVE_POKEMON_SpawnEntry(void *gameData, uint8_t slot) POKEBW_EVT_WEAK;
+
+extern void *GAME_DATA_GetMiscSave(void *gd) POKEBW_EVT_WEAK;
+extern void *GAME_DATA_GetMyStatus(void *gd) POKEBW_EVT_WEAK;
+extern void  ov010_FIELD_G3D_MAP_StoreBeaconTrainerKey(void *beaconSave, int slot, void *trainerRec) POKEBW_EVT_WEAK;
+extern int   ov010_FIELD_G3D_MAP_CheckBeaconTrainerKey(void *beaconSave, int slot, void *trainerRec) POKEBW_EVT_WEAK;
 
 extern void GF_STANDARD_GetCachedDate(struct PokebwRtcDate *date) POKEBW_EVT_WEAK;
 
@@ -392,7 +398,10 @@ uint32_t pokebw_events_get_status_mask(void *gameSystem)
         memset(&md, 0, sizeof(md));
         MYSTERY_DATA_Load(&md, save, 0, 0);
         if (md.buffer != NULL) {
-            if (MYSTERY_DATA_IsEventFlag(&md, CARD_ID_LIBERTY) != 0)  mask |= POKEBW_EVT_ST_LIBERTY_SENT;
+            if (MYSTERY_DATA_IsEventFlag(&md, CARD_ID_LIBERTY) != 0 ||
+                MYSTERY_DATA_IsEventFlag(&md, CARD_ID_LIBERTY_LEGACY) != 0) {
+                mask |= POKEBW_EVT_ST_LIBERTY_SENT;
+            }
             if (MYSTERY_DATA_IsEventFlag(&md, CARD_ID_KELDEO) != 0)   mask |= POKEBW_EVT_ST_KELDEO_SENT;
             if (MYSTERY_DATA_IsEventFlag(&md, CARD_ID_MELOETTA) != 0) mask |= POKEBW_EVT_ST_MELOETTA_SENT;
             if (MYSTERY_DATA_IsEventFlag(&md, CARD_ID_GENESECT) != 0) mask |= POKEBW_EVT_ST_GENESECT_SENT;
@@ -438,9 +447,18 @@ static int handle_event_request(void *gd, int evt_id)
     postgame = compute_postgame(gd);
 
     switch (evt_id) {
-    case POKEBW_EVT_LIBERTY_PASS:
+    case POKEBW_EVT_LIBERTY_PASS: {
+        struct PokebwMysteryData md;
+        if (MYSTERY_DATA_Load != NULL && MYSTERY_DATA_IsEventFlag != NULL) {
+            memset(&md, 0, sizeof(md));
+            MYSTERY_DATA_Load(&md, save, 0, 0);
+            if (md.buffer != NULL && MYSTERY_DATA_IsEventFlag(&md, CARD_ID_LIBERTY_LEGACY) != 0) {
+                return POKEBW_EVT_RES_ALREADY_DONE;
+            }
+        }
         build_item_card(card, ITEM_LIBERTY_PASS, "Liberty Pass", CARD_ID_LIBERTY);
         return inject_wondercard(save, CARD_ID_LIBERTY, card);
+    }
 
     case POKEBW_EVT_OPP_GENIE: {
         uint32_t opp_slot;
@@ -506,6 +524,33 @@ static int handle_event_request(void *gd, int evt_id)
     }
 }
 
+static void ensure_liberty_pass_key(void *gd)
+{
+    void *bag;
+    void *miscSave;
+    void *myStatus;
+
+    if (gd == NULL || GAME_DATA_GetMyItem == NULL || MYITEM_SAVEDATA_GetItemQuantity == NULL ||
+        GAME_DATA_GetMiscSave == NULL || GAME_DATA_GetMyStatus == NULL ||
+        ov010_FIELD_G3D_MAP_CheckBeaconTrainerKey == NULL ||
+        ov010_FIELD_G3D_MAP_StoreBeaconTrainerKey == NULL) {
+        return;
+    }
+    bag = GAME_DATA_GetMyItem(gd);
+    if (bag == NULL || MYITEM_SAVEDATA_GetItemQuantity(bag, ITEM_LIBERTY_PASS, 4u) == 0u) {
+        return;
+    }
+    miscSave = GAME_DATA_GetMiscSave(gd);
+    myStatus = GAME_DATA_GetMyStatus(gd);
+    if (miscSave == NULL || myStatus == NULL) {
+        return;
+    }
+    if (ov010_FIELD_G3D_MAP_CheckBeaconTrainerKey(miscSave, 1, myStatus) == 0) {
+        ov010_FIELD_G3D_MAP_StoreBeaconTrainerKey(miscSave, 1, myStatus);
+        fprintf(stderr, "eidos: events: repaired Liberty Pass BeaconTrainerKey slot 1\n");
+    }
+}
+
 void pokebw_events_on_field_tick(void *gameSystem, void *fieldMapArg)
 {
     void *gd;
@@ -520,6 +565,7 @@ void pokebw_events_on_field_tick(void *gameSystem, void *fieldMapArg)
         return;
     }
     compute_postgame(gd);
+    ensure_liberty_pass_key(gd);
     g_genesect_scientist_ready = pokebw_legendary_should_trigger_genesect_scientist(gd);
 
     req = poll_event_request();

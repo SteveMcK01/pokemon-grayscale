@@ -46,6 +46,8 @@ void pokebw_events_on_field_tick(void *gameSystem, void *fieldMapArg);
 uint32_t pokebw_events_get_status_mask(void *gameSystem);
 int pokebw_events_is_postgame(void);
 int pokebw_events_is_white(void);
+void *pokebw_events_try_fossil_worker(
+    void *fieldSys, uint16_t scriptId, void *target, int reserved);
 
 #ifdef __cplusplus
 }

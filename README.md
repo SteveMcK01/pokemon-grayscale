@@ -133,7 +133,7 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
   - **"Use Another Repel?" Prompt:** Automatically offers your remaining Repel stock right when an active Repel wears off.
   - **No Random Encounters** toggle, **Always-Bite Fishing** toggle, **Season Override** (`Auto` / `Spring` / `Summer` / `Autumn` / `Winter`), and **Clock Override** (lock time of day).
 - **Gotta Catch 'Em All! (Gen 5 Only) & Native Unova Events (`sdk/pokebw_catch_em_all.c`, `sdk/pokebw_events.c`):**
-  - Strictly scoped to Gen 5 Unova Pokémon (`#494–#649`), merging Black/White version exclusives & Relic Castle fossils (`Tirtouga` & `Archen`), unlocking Eastern Unova starters & opposite Dragonspiral cover dragon after the Elite Four, and restoring authentic in-game/Deliveryman events for **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect**.
+  - Strictly scoped to Gen 5 Unova Pokémon (`#494–#649`), merging Black/White version exclusives, offering the missing Unova fossil (`Cover`/`Plume`) via the **Twist Mountain Worker** post-National-Dex (when you bring `Carracosta` or `Archeops`), unlocking Eastern Unova starters & opposite Dragonspiral cover dragon after the Elite Four, and restoring authentic in-game/Deliveryman events for **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect**.
 
 ### Gen 5 Battle HUD Enhancements
 
@@ -173,8 +173,8 @@ Tap the **`DEX`** bottom pill to open the Pokédex Companion (`host/imgui_overla
 
 Implemented in [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_all.c) and [`sdk/pokebw_events.c`](sdk/pokebw_events.c), this mode is **strictly Gen 5 (`#494–#649`) only** so players transferring Gens 1–4 Pokémon from earlier games keep Unova authentic:
 
-1. **Merges Pokémon Black & White version exclusives** (Cottonee ↔ Petilil, Gothita/Gothorita ↔ Solosis/Duosion, Vullaby/Mandibuzz ↔ Rufflet/Braviary, Sawk ↔ Throh) plus both **Relic Castle fossils** (`Tirtouga` & `Archen`) across natural Unova areas *(Elemental Monkeys stay in vanilla rustling grass)*.
-2. **Post–Elite Four Eastern Unova Starters & Opposite Box Dragon:** Once you defeat the Elite Four + N & Ghetsis (unlocking the National Dex), **Snivy**, **Tepig**, and **Oshawott** unlock across Eastern Unova biomes and the opposite cover dragon (**Reshiram** in White / **Zekrom** in Black) awakens at **Dragonspiral Tower**.
+1. **Merges Pokémon Black & White version exclusives** (Cottonee ↔ Petilil, Gothita/Gothorita ↔ Solosis/Duosion, Vullaby/Mandibuzz ↔ Rufflet/Braviary, Sawk ↔ Throh) across natural Unova areas *(Elemental Monkeys stay in vanilla rustling grass)*.
+2. **Post–Elite Four Eastern Unova Starters, Opposite Box Dragon & Counterpart Fossil:** Once you defeat the Elite Four + N & Ghetsis (unlocking the National Dex), **Snivy**, **Tepig**, and **Oshawott** unlock across Eastern Unova biomes, the opposite cover dragon (**Reshiram** in White / **Zekrom** in Black) awakens at **Dragonspiral Tower**, and talking to the **Twist Mountain Fossil Worker** with **Carracosta** or **Archeops** in your party grants the counterpart fossil (**Plume Fossil** / **Cover Fossil**).
 3. **Authentic Native Events & Deliveryman Wonder Cards:** Rather than placing legendaries in random grass, **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect** use their real Gen 5 in-game scripts and Pokémon Center Deliveryman Wonder Cards.
 4. **Preserves native level curves:** Only already-populated encounter slots are replaced (`species != 0 && minLevel != 0`), leaving empty encounter tables untouched.
 
@@ -217,6 +217,7 @@ Manage Wonder Cards and roaming triggers in **Settings → Gameplay → Unova Ev
 | **Oshawott** | Black & White | **Route 13**; **Undella Bay** | Tall Grass / Dark Grass · Surfing / Rippling Water | `5%` (Grass/Dark) · `5%` (Surf/Rippling) |
 | **Reshiram** | Pokémon White | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
 | **Zekrom** | Pokémon Black | **Dragonspiral Tower** *(Exterior & Interior)* | Phenomena · Dark Grass · Tower Floor | `4%+4%` (Phenomena) · `1%` (Dark Grass/Floor) |
+| **Tirtouga / Archen** | Black & White | **Twist Mountain** *(Basement Worker)* | NPC Gift *(Cover / Plume Fossil)* | Talk post-National Dex with **Archeops** or **Carracosta** in party |
 
 ---
 
@@ -230,8 +231,6 @@ Every wild area modified by [`sdk/pokebw_catch_em_all.c`](sdk/pokebw_catch_em_al
 | **Pinwheel Forest** *(Outside & Inside)* | **Petilil** | Tall Grass | `10%` | Anytime (White Exclusive) |
 | **Pinwheel Forest** *(Outside & Inside)* | **Sawk** | Tall Grass | `5%` | Anytime (Black Common) |
 | **Pinwheel Forest** *(Outside & Inside)* | **Throh** | Tall Grass | `5%` | Anytime (White Common) |
-| **Relic Castle** | **Tirtouga** | Floor | `5%` | Anytime (Unova Cover Fossil) |
-| **Relic Castle** | **Archen** | Floor | `5%` | Anytime (Unova Plume Fossil) |
 | **Route 5 & Route 16** | **Gothita** | Tall Grass | `10%` | Anytime (Black Exclusive) |
 | **Route 5 & Route 16** | **Solosis** | Tall Grass | `10%` | Anytime (White Exclusive) |
 | **Lostlorn Forest** | **Gothita** | Tall Grass | `10%` | Anytime (Black Exclusive) |

@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "pokebw_events.h"
@@ -23,14 +24,29 @@
 #define POKEBW_EVT_WEAK
 #endif
 
-#define CARD_BYTES        0xCCu
-#define ITEM_LIBERTY_PASS 574u
-#define ITEM_PP_MAX       53u
+#define CARD_BYTES           0xCCu
+#define ITEM_LIBERTY_PASS    574u
+#define ITEM_PP_MAX          53u
+#define ITEM_COVER_FOSSIL    572u
+#define ITEM_PLUME_FOSSIL    573u
 
-#define CARD_ID_LIBERTY   1001u
-#define CARD_ID_KELDEO    1002u
-#define CARD_ID_MELOETTA  1003u
-#define CARD_ID_GENESECT  1004u
+#define SPECIES_TIRTOUGA     564u
+#define SPECIES_CARRACOSTA   565u
+#define SPECIES_ARCHEN       566u
+#define SPECIES_ARCHEOPS     567u
+
+#define POKE_PARAM_SPECIES   0x05u
+#define POKE_PARAM_HELD_ITEM 0x06u
+#define POKE_PARAM_IS_EGG    0x4Cu
+
+#define BW_SCRIPT_ARC        0x39u
+#define OP_GET_NATDEX        0x01D1u /* SCRCMD_WORK_CmdGetZukanNationalFlag */
+#define FOSSIL_SE_DECIDE     0x0547u
+
+#define CARD_ID_LIBERTY      1001u
+#define CARD_ID_KELDEO       1002u
+#define CARD_ID_MELOETTA     1003u
+#define CARD_ID_GENESECT     1004u
 
 /* ABI-matched view of arm9/mystery_data.c struct MysteryData (12 bytes on ILP32). */
 struct PokebwMysteryData {
@@ -51,10 +67,63 @@ struct PokebwRtcDate {
 extern int g_pm_version POKEBW_EVT_WEAK;
 
 extern void *GAMESYSTEM_GetGameData(const void *gameSystem) POKEBW_EVT_WEAK;
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) POKEBW_EVT_WEAK;
 extern void *GAME_DATA_GetSaveControl(void *gameData) POKEBW_EVT_WEAK;
+extern void *GAME_DATA_GetMyParty(const void *gd) POKEBW_EVT_WEAK;
+extern void *GAME_DATA_GetMyItem(const void *gd) POKEBW_EVT_WEAK;
 extern void *ZUKAN_SAVE_GetFromGameData(void *gameData) POKEBW_EVT_WEAK;
 extern uint32_t ZUKAN_SAVE_IsNationalDexEnabled(void *zukan) POKEBW_EVT_WEAK;
 extern uint32_t ZUKAN_SAVE_IsCaught(void *zukan, uint16_t species) POKEBW_EVT_WEAK;
+
+extern uint32_t POKEPARTY_GetCount(const void *party) POKEBW_EVT_WEAK;
+extern void    *POKEPARTY_GetMember(void *party, uint32_t pos) POKEBW_EVT_WEAK;
+extern uint32_t POKE_TOOL_GetPartyValue(void *pp, uint32_t paramId, uintptr_t arg) POKEBW_EVT_WEAK;
+
+extern uint32_t MYITEM_SAVEDATA_GetItemQuantity(void *bag, uint16_t itemId, uint16_t heapId) POKEBW_EVT_WEAK;
+extern uint32_t MYITEM_SAVEDATA_CanAddItem(void *bag, uint16_t itemId, uint16_t quantity, uint16_t heapId) POKEBW_EVT_WEAK;
+extern uint32_t MYITEM_SAVEDATA_AddItem(void *bag, uint16_t itemId, uint16_t quantity, uint16_t heapId) POKEBW_EVT_WEAK;
+
+extern uint32_t ZONEDATA_GetPlaceNameId(uint32_t id) POKEBW_EVT_WEAK;
+extern uint32_t ARC_TOOL_GetMemberSize(uint32_t archiveID, uint32_t memberIdx) POKEBW_EVT_WEAK;
+extern void    *ARC_TOOL_LoadMember(uint32_t archiveID, uint32_t memberIdx, uint16_t heapID) POKEBW_EVT_WEAK;
+extern void     GFL_HEAP_Free(void *ptr) POKEBW_EVT_WEAK;
+
+extern void    *GAME_EVENT_Create(void *gameSystem, void *parent,
+                                   int (*func)(void *event, int *seq, void *work),
+                                   uint32_t workSize) POKEBW_EVT_WEAK;
+extern void    *GAME_EVENT_GetWork(void *event) POKEBW_EVT_WEAK;
+extern void    *STRBUF_Create(uint32_t capacity, uint32_t heapId) POKEBW_EVT_WEAK;
+extern void     STRBUF_Delete(void *strbuf) POKEBW_EVT_WEAK;
+extern void     STRBUF_Clear(void *strbuf) POKEBW_EVT_WEAK;
+extern void     STRBUF_AppendChar(void *strbuf, uint16_t ch) POKEBW_EVT_WEAK;
+extern uint32_t KEY_GetTrg(void) POKEBW_EVT_WEAK;
+extern int      TOUCHPANEL_GetTrg(void) POKEBW_EVT_WEAK;
+extern void     GFL_USE_PlaySeDefaultVolume(unsigned int se) POKEBW_EVT_WEAK;
+
+extern int      ov010_SCRIPT_SYS_IsZoneScriptId(uint16_t scriptId) POKEBW_EVT_WEAK;
+extern uint16_t ov010_SCRIPT_SYS_GetScriptFileId(
+    uint32_t zoneId, uint32_t scriptId,
+    uint16_t *outFileId, uint16_t *outTextBank, uint16_t *outTextMsgId) POKEBW_EVT_WEAK;
+extern void     ov010_FLDMMDL_SysPauseMove(void *mmdlSys) POKEBW_EVT_WEAK;
+extern void     ov010_FLDMMDL_SysResumeMove(void *mmdlSys) POKEBW_EVT_WEAK;
+extern uint16_t ov010_FLDMMDL_GetDirDisp(void *mmdl) POKEBW_EVT_WEAK;
+extern void     ov010_FLDMMDL_SetDirDispCheckPause(void *mmdl, int dir) POKEBW_EVT_WEAK;
+
+extern uint16_t ov021_FIELDMAP_GetZoneId(void *fieldMap) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELDMAP_GetMsgBg(void *fieldMap) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELDMAP_GetMmdlSys(void *fieldMap) POKEBW_EVT_WEAK;
+extern uint16_t ov021_FIELDMAP_GetHeapId(void *fieldMap) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELDMAP_GetFieldPlayer(void *fieldMap) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELD_PLAYER_GetMmdl(void *player) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELD_MSGBG_CreateBottomSysWin(void *msgBg, void *msgData) POKEBW_EVT_WEAK;
+extern int      ov021_FIELD_MSGBG_DeleteSysWin(void *sysWin) POKEBW_EVT_WEAK;
+extern void     ov021_FIELD_MSGBG_ClearSysWin(void *sysWin) POKEBW_EVT_WEAK;
+extern void     ov021_FIELD_MSGBG_SysWinPrintStr(void *sysWin, uint32_t x, uint16_t y, void *str) POKEBW_EVT_WEAK;
+extern uint32_t ov021_FIELD_MSGBG_SysWinMain(void *sysWin) POKEBW_EVT_WEAK;
+extern void     ov021_FIELD_MSGBG_SysWinDrawCursor(void *sysWin) POKEBW_EVT_WEAK;
+extern void    *ov021_FIELD_MSGBG_CreateYesNoMenu(void *msgBg, uint32_t cursorPos) POKEBW_EVT_WEAK;
+extern int      ov021_FIELD_MSGBG_YesNoMenuMain(void *menu) POKEBW_EVT_WEAK;
+extern int      ov021_FIELD_MSGBG_DeleteMenuFunc(void *menu) POKEBW_EVT_WEAK;
 
 extern void MYSTERY_DATA_Load(struct PokebwMysteryData *data, void *save, int mode, int heapId) POKEBW_EVT_WEAK;
 extern int  MYSTERY_DATA_AddCard(struct PokebwMysteryData *data, const void *card) POKEBW_EVT_WEAK;
@@ -90,6 +159,17 @@ static void push_event_result(int event_id, int status)
     (void)event_id;
     (void)status;
 #endif
+}
+
+static uint16_t rd16_le(const uint8_t *p)
+{
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd32_le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void wr16_le(uint8_t *p, uint32_t off, uint16_t v)
@@ -436,4 +516,541 @@ int __wrap_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
         }
     }
     return found;
+}
+
+/* ------------------------------------------------------------------ */
+/* Post-National-Dex Twist Mountain Worker Unova Fossil Exchange       */
+/* ------------------------------------------------------------------ */
+
+struct PokebwFossilWorkerWork {
+    void    *gameSystem;
+    void    *fieldMap;
+    void    *targetMmdl;
+    void    *msgBg;
+    void    *sysWin;
+    void    *yesNoMenu;
+    void    *msgBuf;
+    uint16_t heapId;
+    uint16_t fossilItem;
+    uint16_t partySpecies;
+    int      wait;
+    int      paused;
+};
+
+static int fossil_ui_api_ready(void)
+{
+    return (GAMESYSTEM_GetGameData != NULL &&
+            GAMESYSTEM_GetFieldMap != NULL &&
+            GAME_DATA_GetMyParty != NULL &&
+            GAME_DATA_GetMyItem != NULL &&
+            POKEPARTY_GetCount != NULL &&
+            POKEPARTY_GetMember != NULL &&
+            POKE_TOOL_GetPartyValue != NULL &&
+            MYITEM_SAVEDATA_GetItemQuantity != NULL &&
+            MYITEM_SAVEDATA_CanAddItem != NULL &&
+            MYITEM_SAVEDATA_AddItem != NULL &&
+            ZUKAN_SAVE_GetFromGameData != NULL &&
+            ZUKAN_SAVE_IsNationalDexEnabled != NULL &&
+            ZUKAN_SAVE_IsCaught != NULL &&
+            ARC_TOOL_GetMemberSize != NULL &&
+            ARC_TOOL_LoadMember != NULL &&
+            GFL_HEAP_Free != NULL &&
+            GAME_EVENT_Create != NULL &&
+            GAME_EVENT_GetWork != NULL &&
+            STRBUF_Create != NULL &&
+            STRBUF_Delete != NULL &&
+            STRBUF_Clear != NULL &&
+            STRBUF_AppendChar != NULL &&
+            KEY_GetTrg != NULL &&
+            GFL_USE_PlaySeDefaultVolume != NULL &&
+            ov010_SCRIPT_SYS_IsZoneScriptId != NULL &&
+            ov010_SCRIPT_SYS_GetScriptFileId != NULL &&
+            ov010_FLDMMDL_SysPauseMove != NULL &&
+            ov010_FLDMMDL_SysResumeMove != NULL &&
+            ov021_FIELDMAP_GetZoneId != NULL &&
+            ov021_FIELDMAP_GetMsgBg != NULL &&
+            ov021_FIELDMAP_GetMmdlSys != NULL &&
+            ov021_FIELDMAP_GetHeapId != NULL &&
+            ov021_FIELD_MSGBG_CreateBottomSysWin != NULL &&
+            ov021_FIELD_MSGBG_DeleteSysWin != NULL &&
+            ov021_FIELD_MSGBG_ClearSysWin != NULL &&
+            ov021_FIELD_MSGBG_SysWinPrintStr != NULL &&
+            ov021_FIELD_MSGBG_SysWinMain != NULL &&
+            ov021_FIELD_MSGBG_SysWinDrawCursor != NULL &&
+            ov021_FIELD_MSGBG_CreateYesNoMenu != NULL &&
+            ov021_FIELD_MSGBG_YesNoMenuMain != NULL &&
+            ov021_FIELD_MSGBG_DeleteMenuFunc != NULL);
+}
+
+static int is_twist_mountain_zone(uint16_t zoneId)
+{
+    if (zoneId < 198u || zoneId > 204u) {
+        return 0;
+    }
+    if (ZONEDATA_GetPlaceNameId != NULL) {
+        uint32_t twist_place = ZONEDATA_GetPlaceNameId(203u);
+        if (twist_place != 0u && ZONEDATA_GetPlaceNameId(zoneId) != twist_place) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void scan_script_region_for_fossil_worker(
+    const uint8_t *buf, uint32_t size, uint32_t start, uint32_t end,
+    int *out_natdex, uint8_t *out_fossil_mask)
+{
+    uint32_t off;
+
+    if (buf == NULL || start >= end || start >= size) {
+        return;
+    }
+    if (end > size) {
+        end = size;
+    }
+    for (off = start; off + 2u <= end; off += 2u) {
+        uint16_t w = rd16_le(buf + off);
+        if (w == OP_GET_NATDEX && off + 4u <= end) {
+            uint16_t arg = rd16_le(buf + off + 2u);
+            if (arg >= 0x4000u && arg <= 0x801Fu) {
+                *out_natdex = 1;
+            }
+        }
+        if (w >= 99u && w <= 105u) {
+            *out_fossil_mask |= (uint8_t)(1u << (w - 99u));
+        }
+    }
+}
+
+static int count_bits_u8(uint8_t m)
+{
+    int n = 0;
+    while (m != 0u) {
+        n += (int)(m & 1u);
+        m >>= 1;
+    }
+    return n;
+}
+
+static int is_twist_mountain_fossil_worker_script(uint16_t zoneId, uint16_t scriptId)
+{
+    static uint16_t s_last_zone = 0xFFFFu;
+    static uint16_t s_last_script = 0xFFFFu;
+    static int s_last_res = 0;
+
+    uint16_t fileId = 0u, txtBank = 0u, txtMsg = 0u;
+    uint16_t entryIdx;
+    uint32_t sz, hdrOff, rel, entryStart, entryEnd, hdrLimit;
+    uint8_t *buf;
+    int natdex = 0, match = 0;
+    uint8_t fossilMask = 0u;
+    uint32_t scanEnd, p;
+    int subVisits = 0;
+
+    if (scriptId < 1u || scriptId >= 3000u || ov010_SCRIPT_SYS_IsZoneScriptId == NULL ||
+        ov010_SCRIPT_SYS_IsZoneScriptId(scriptId) == 0 ||
+        ov010_SCRIPT_SYS_GetScriptFileId == NULL ||
+        ARC_TOOL_GetMemberSize == NULL || ARC_TOOL_LoadMember == NULL ||
+        GFL_HEAP_Free == NULL) {
+        return 0;
+    }
+    if (s_last_zone == zoneId && s_last_script == scriptId) {
+        return s_last_res;
+    }
+
+    entryIdx = ov010_SCRIPT_SYS_GetScriptFileId(
+        (uint32_t)zoneId, (uint32_t)scriptId, &fileId, &txtBank, &txtMsg);
+    (void)txtBank;
+    (void)txtMsg;
+
+    sz = ARC_TOOL_GetMemberSize(BW_SCRIPT_ARC, (uint32_t)fileId);
+    if (sz < 8u || sz > 262144u) {
+        return 0;
+    }
+    hdrOff = (uint32_t)entryIdx * 4u;
+    if (hdrOff + 4u > sz) {
+        return 0;
+    }
+
+    buf = (uint8_t *)ARC_TOOL_LoadMember(BW_SCRIPT_ARC, (uint32_t)fileId, 4u);
+    if (buf == NULL) {
+        return 0;
+    }
+
+    rel = rd32_le(buf + hdrOff);
+    entryStart = hdrOff + 4u + rel;
+    if (entryStart + 2u <= sz && rel < sz) {
+        entryEnd = sz;
+        hdrLimit = entryStart;
+        if (hdrLimit > 512u) {
+            hdrLimit = 512u;
+        }
+        for (p = 0u; p + 4u <= hdrLimit; p += 4u) {
+            uint16_t tag = rd16_le(buf + p);
+            uint32_t candRel, candStart;
+            if (tag == 0xFD13u) {
+                break;
+            }
+            candRel = rd32_le(buf + p);
+            if (candRel >= sz) {
+                break;
+            }
+            candStart = p + 4u + candRel;
+            if (candStart > entryStart && candStart < entryEnd) {
+                entryEnd = candStart;
+            }
+        }
+        scanEnd = entryEnd;
+        if (scanEnd > entryStart + 2048u) {
+            scanEnd = entryStart + 2048u;
+        }
+        scan_script_region_for_fossil_worker(
+            buf, sz, entryStart, scanEnd, &natdex, &fossilMask);
+
+        /* Follow direct Call (0x0004) / Jump (0x001E) targets in case worker calls a helper */
+        for (p = entryStart; p + 6u <= scanEnd && subVisits < 8; p += 2u) {
+            uint16_t op = rd16_le(buf + p);
+            if ((op == 0x0004u || op == 0x001Eu) && p + 6u <= sz) {
+                int32_t jmpRel = (int32_t)rd32_le(buf + p + 2u);
+                int64_t targetOff = (int64_t)p + 6 + (int64_t)jmpRel;
+                if (targetOff >= 0 && (uint64_t)targetOff + 4u <= (uint64_t)sz) {
+                    uint32_t ts = (uint32_t)targetOff;
+                    uint32_t te = ts + 512u;
+                    if (te > sz) te = sz;
+                    scan_script_region_for_fossil_worker(
+                        buf, sz, ts, te, &natdex, &fossilMask);
+                    subVisits++;
+                }
+            }
+        }
+        match = (natdex != 0 || count_bits_u8(fossilMask) >= 3) ? 1 : 0;
+    }
+
+    GFL_HEAP_Free(buf);
+
+    if (s_last_zone != zoneId || s_last_script != scriptId) {
+        fprintf(stderr,
+                "eidos: events: Twist Mt zone=%u script=%u file=%u entry=%u natdex=%d fmask=0x%02X -> %s\n",
+                (unsigned)zoneId, (unsigned)scriptId, (unsigned)fileId, (unsigned)entryIdx,
+                natdex, (unsigned)fossilMask, match ? "FOSSIL_WORKER" : "normal");
+    }
+    s_last_zone = zoneId;
+    s_last_script = scriptId;
+    s_last_res = match;
+    return match;
+}
+
+static int pick_missing_unova_fossil(
+    void *gd, uint16_t heapId, uint16_t *outFossilItem, uint16_t *outPartySpecies)
+{
+    void *party;
+    void *bag;
+    void *zukan;
+    uint32_t count, i;
+    int has_carracosta = 0, has_archeops = 0;
+    int holds_cover = 0, holds_plume = 0;
+
+    if (gd == NULL || GAME_DATA_GetMyParty == NULL || GAME_DATA_GetMyItem == NULL ||
+        POKEPARTY_GetCount == NULL || POKEPARTY_GetMember == NULL ||
+        POKE_TOOL_GetPartyValue == NULL || MYITEM_SAVEDATA_GetItemQuantity == NULL ||
+        ZUKAN_SAVE_GetFromGameData == NULL || ZUKAN_SAVE_IsCaught == NULL) {
+        return 0;
+    }
+    party = GAME_DATA_GetMyParty(gd);
+    bag = GAME_DATA_GetMyItem(gd);
+    zukan = ZUKAN_SAVE_GetFromGameData(gd);
+    if (party == NULL || bag == NULL || zukan == NULL) {
+        return 0;
+    }
+
+    count = POKEPARTY_GetCount(party);
+    if (count > 6u) count = 6u;
+    for (i = 0u; i < count; i++) {
+        void *mon = POKEPARTY_GetMember(party, i);
+        uint32_t sp, held;
+        if (mon == NULL || POKE_TOOL_GetPartyValue(mon, POKE_PARAM_IS_EGG, 0u) != 0u) {
+            continue;
+        }
+        sp = POKE_TOOL_GetPartyValue(mon, POKE_PARAM_SPECIES, 0u);
+        held = POKE_TOOL_GetPartyValue(mon, POKE_PARAM_HELD_ITEM, 0u);
+        if (sp == SPECIES_CARRACOSTA) has_carracosta = 1;
+        if (sp == SPECIES_ARCHEOPS) has_archeops = 1;
+        if (held == ITEM_COVER_FOSSIL) holds_cover = 1;
+        if (held == ITEM_PLUME_FOSSIL) holds_plume = 1;
+    }
+
+    /* Player raised Cover Fossil -> Carracosta: offer Plume Fossil if Archen line uncaught & unowned */
+    if (has_carracosta && !holds_plume &&
+        MYITEM_SAVEDATA_GetItemQuantity(bag, ITEM_PLUME_FOSSIL, heapId) == 0u &&
+        ZUKAN_SAVE_IsCaught(zukan, SPECIES_ARCHEN) == 0u &&
+        ZUKAN_SAVE_IsCaught(zukan, SPECIES_ARCHEOPS) == 0u) {
+        if (outFossilItem != NULL) *outFossilItem = ITEM_PLUME_FOSSIL;
+        if (outPartySpecies != NULL) *outPartySpecies = SPECIES_CARRACOSTA;
+        return 1;
+    }
+
+    /* Player raised Plume Fossil -> Archeops: offer Cover Fossil if Tirtouga line uncaught & unowned */
+    if (has_archeops && !holds_cover &&
+        MYITEM_SAVEDATA_GetItemQuantity(bag, ITEM_COVER_FOSSIL, heapId) == 0u &&
+        ZUKAN_SAVE_IsCaught(zukan, SPECIES_TIRTOUGA) == 0u &&
+        ZUKAN_SAVE_IsCaught(zukan, SPECIES_CARRACOSTA) == 0u) {
+        if (outFossilItem != NULL) *outFossilItem = ITEM_COVER_FOSSIL;
+        if (outPartySpecies != NULL) *outPartySpecies = SPECIES_ARCHEOPS;
+        return 1;
+    }
+
+    return 0;
+}
+
+static const char *fossil_item_name(uint16_t itemId)
+{
+    return (itemId == ITEM_COVER_FOSSIL) ? "Cover Fossil" : "Plume Fossil";
+}
+
+static const char *fossil_party_name(uint16_t species)
+{
+    return (species == SPECIES_ARCHEOPS) ? "Archeops" : "Carracosta";
+}
+
+static void evt_strbuf_set_ascii(void *strbuf, const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    if (strbuf == NULL || STRBUF_Clear == NULL || STRBUF_AppendChar == NULL) {
+        return;
+    }
+    STRBUF_Clear(strbuf);
+    if (p == NULL) return;
+    while (*p != '\0') {
+        STRBUF_AppendChar(strbuf, (*p == '\n') ? 0xFFFEu : (uint16_t)(*p));
+        p++;
+    }
+}
+
+static int fossil_worker_event_main(void *event, int *seq, void *workPtr)
+{
+    struct PokebwFossilWorkerWork *w = (struct PokebwFossilWorkerWork *)workPtr;
+    (void)event;
+
+    if (w == NULL) {
+        return 1;
+    }
+
+    switch (*seq) {
+    case 0: {
+        void *mmdlSys = ov021_FIELDMAP_GetMmdlSys(w->fieldMap);
+        char line[128];
+
+        if (mmdlSys != NULL) {
+            ov010_FLDMMDL_SysPauseMove(mmdlSys);
+            w->paused = 1;
+        }
+        if (w->targetMmdl != NULL && ov021_FIELDMAP_GetFieldPlayer != NULL &&
+            ov021_FIELD_PLAYER_GetMmdl != NULL && ov010_FLDMMDL_GetDirDisp != NULL &&
+            ov010_FLDMMDL_SetDirDispCheckPause != NULL) {
+            void *player = ov021_FIELDMAP_GetFieldPlayer(w->fieldMap);
+            void *pmmdl = (player != NULL) ? ov021_FIELD_PLAYER_GetMmdl(player) : NULL;
+            if (pmmdl != NULL) {
+                uint16_t pdir = ov010_FLDMMDL_GetDirDisp(pmmdl);
+                ov010_FLDMMDL_SetDirDispCheckPause(w->targetMmdl, (int)(pdir ^ 1u));
+            }
+        }
+        GFL_USE_PlaySeDefaultVolume(FOSSIL_SE_DECIDE);
+
+        w->msgBg = ov021_FIELDMAP_GetMsgBg(w->fieldMap);
+        if (w->msgBg == NULL) {
+            *seq = 8;
+            break;
+        }
+        w->msgBuf = STRBUF_Create(0x100u, w->heapId);
+        w->sysWin = ov021_FIELD_MSGBG_CreateBottomSysWin(w->msgBg, NULL);
+        if (w->msgBuf == NULL || w->sysWin == NULL) {
+            *seq = 8;
+            break;
+        }
+        snprintf(line, sizeof(line),
+                 "Whoa! That's a %s!\nYou really raised that Fossil!",
+                 fossil_party_name(w->partySpecies));
+        evt_strbuf_set_ascii(w->msgBuf, line);
+        ov021_FIELD_MSGBG_SysWinPrintStr(w->sysWin, 0u, 0u, w->msgBuf);
+        *seq = 1;
+        break;
+    }
+    case 1:
+        if (ov021_FIELD_MSGBG_SysWinMain(w->sysWin) == 1u) {
+            w->wait = 8;
+            *seq = 2;
+        }
+        break;
+    case 2: {
+        int touch = (TOUCHPANEL_GetTrg != NULL && TOUCHPANEL_GetTrg() != 0);
+        ov021_FIELD_MSGBG_SysWinDrawCursor(w->sysWin);
+        if (w->wait > 0) {
+            w->wait--;
+        } else if ((KEY_GetTrg() & 0x0003u) != 0u || touch) {
+            char line[128];
+            GFL_USE_PlaySeDefaultVolume(FOSSIL_SE_DECIDE);
+            ov021_FIELD_MSGBG_ClearSysWin(w->sysWin);
+            snprintf(line, sizeof(line),
+                     "I dug up a rare %s!\nWould you like to have it?",
+                     fossil_item_name(w->fossilItem));
+            evt_strbuf_set_ascii(w->msgBuf, line);
+            ov021_FIELD_MSGBG_SysWinPrintStr(w->sysWin, 0u, 0u, w->msgBuf);
+            *seq = 3;
+        }
+        break;
+    }
+    case 3:
+        if (ov021_FIELD_MSGBG_SysWinMain(w->sysWin) == 1u) {
+            w->wait = 6;
+            *seq = 4;
+        }
+        break;
+    case 4:
+        if (w->wait > 0) {
+            w->wait--;
+            break;
+        }
+        w->yesNoMenu = ov021_FIELD_MSGBG_CreateYesNoMenu(w->msgBg, 0u);
+        if (w->yesNoMenu == NULL) {
+            *seq = 8;
+            break;
+        }
+        *seq = 5;
+        break;
+    case 5: {
+        int ans = ov021_FIELD_MSGBG_YesNoMenuMain(w->yesNoMenu);
+        if (ans == 0) {
+            void *gd = GAMESYSTEM_GetGameData(w->gameSystem);
+            void *bag = (gd != NULL) ? GAME_DATA_GetMyItem(gd) : NULL;
+            char line[128];
+
+            ov021_FIELD_MSGBG_DeleteMenuFunc(w->yesNoMenu);
+            w->yesNoMenu = NULL;
+            ov021_FIELD_MSGBG_ClearSysWin(w->sysWin);
+
+            if (bag != NULL &&
+                MYITEM_SAVEDATA_CanAddItem(bag, w->fossilItem, 1u, w->heapId) != 0u &&
+                MYITEM_SAVEDATA_AddItem(bag, w->fossilItem, 1u, w->heapId) != 0u) {
+                pokebw_gear_mark_dirty();
+                GFL_USE_PlaySeDefaultVolume(FOSSIL_SE_DECIDE);
+                snprintf(line, sizeof(line),
+                         "You received the %s!\nTake it to the Nacrene Museum!",
+                         fossil_item_name(w->fossilItem));
+            } else {
+                snprintf(line, sizeof(line),
+                         "Oh, your Bag is full!\nCome back once you make room.");
+            }
+            evt_strbuf_set_ascii(w->msgBuf, line);
+            ov021_FIELD_MSGBG_SysWinPrintStr(w->sysWin, 0u, 0u, w->msgBuf);
+            *seq = 6;
+        } else if (ans != 2) {
+            char line[128];
+            ov021_FIELD_MSGBG_DeleteMenuFunc(w->yesNoMenu);
+            w->yesNoMenu = NULL;
+            ov021_FIELD_MSGBG_ClearSysWin(w->sysWin);
+            snprintf(line, sizeof(line),
+                     "No problem! Talk to me anytime\nif you change your mind.");
+            evt_strbuf_set_ascii(w->msgBuf, line);
+            ov021_FIELD_MSGBG_SysWinPrintStr(w->sysWin, 0u, 0u, w->msgBuf);
+            *seq = 6;
+        }
+        break;
+    }
+    case 6:
+        if (ov021_FIELD_MSGBG_SysWinMain(w->sysWin) == 1u) {
+            w->wait = 10;
+            *seq = 7;
+        }
+        break;
+    case 7: {
+        int touch = (TOUCHPANEL_GetTrg != NULL && TOUCHPANEL_GetTrg() != 0);
+        ov021_FIELD_MSGBG_SysWinDrawCursor(w->sysWin);
+        if (w->wait > 0) {
+            w->wait--;
+        } else if ((KEY_GetTrg() & 0x0003u) != 0u || touch) {
+            GFL_USE_PlaySeDefaultVolume(FOSSIL_SE_DECIDE);
+            *seq = 8;
+        }
+        break;
+    }
+    case 8:
+    default: {
+        if (w->yesNoMenu != NULL) {
+            ov021_FIELD_MSGBG_DeleteMenuFunc(w->yesNoMenu);
+            w->yesNoMenu = NULL;
+        }
+        if (w->sysWin != NULL) {
+            ov021_FIELD_MSGBG_DeleteSysWin(w->sysWin);
+            w->sysWin = NULL;
+        }
+        if (w->msgBuf != NULL) {
+            STRBUF_Delete(w->msgBuf);
+            w->msgBuf = NULL;
+        }
+        if (w->paused && w->fieldMap != NULL) {
+            void *mmdlSys = ov021_FIELDMAP_GetMmdlSys(w->fieldMap);
+            if (mmdlSys != NULL) {
+                ov010_FLDMMDL_SysResumeMove(mmdlSys);
+            }
+            w->paused = 0;
+        }
+        return 1;
+    }
+    }
+    return 0;
+}
+
+void *pokebw_events_try_fossil_worker(
+    void *fieldSys, uint16_t scriptId, void *target, int reserved)
+{
+    void *gd;
+    void *fm;
+    uint16_t zoneId, heapId, fossilItem = 0u, partySpecies = 0u;
+    void *ev;
+
+    (void)reserved;
+    if (fieldSys == NULL || target == NULL ||
+        bw_pokebw_setting(POKEBW_SET_CATCH_EM_ALL) == 0 ||
+        !fossil_ui_api_ready()) {
+        return NULL;
+    }
+
+    gd = GAMESYSTEM_GetGameData(fieldSys);
+    fm = GAMESYSTEM_GetFieldMap(fieldSys);
+    if (gd == NULL || fm == NULL) {
+        return NULL;
+    }
+
+    /* National Dex must be unlocked before the worker offers the Unova counterpart fossil */
+    if (compute_postgame(gd) == 0) {
+        return NULL;
+    }
+
+    zoneId = ov021_FIELDMAP_GetZoneId(fm);
+    if (!is_twist_mountain_zone(zoneId) ||
+        !is_twist_mountain_fossil_worker_script(zoneId, scriptId)) {
+        return NULL;
+    }
+
+    heapId = ov021_FIELDMAP_GetHeapId(fm);
+    if (!pick_missing_unova_fossil(gd, heapId, &fossilItem, &partySpecies)) {
+        return NULL;
+    }
+
+    ev = GAME_EVENT_Create(
+        fieldSys, NULL, fossil_worker_event_main,
+        (uint32_t)sizeof(struct PokebwFossilWorkerWork));
+    if (ev != NULL) {
+        struct PokebwFossilWorkerWork *w =
+            (struct PokebwFossilWorkerWork *)GAME_EVENT_GetWork(ev);
+        if (w != NULL) {
+            w->gameSystem = fieldSys;
+            w->fieldMap = fm;
+            w->targetMmdl = target;
+            w->heapId = heapId;
+            w->fossilItem = fossilItem;
+            w->partySpecies = partySpecies;
+        }
+    }
+    return ev;
 }

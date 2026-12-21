@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "pokebw_events.h"
 #include "pokebw_settings_ids.h"
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -378,6 +379,14 @@ void *__wrap_ov010_SCRIPT_SYS_CreateScriptEventSimple(
 {
     int expired = g_repel_just_expired;
     g_repel_just_expired = 0;
+
+    if (target != NULL) {
+        void *fossil_ev = pokebw_events_try_fossil_worker(
+            fieldSys, scriptId, target, reserved);
+        if (fossil_ev != NULL) {
+            return fossil_ev;
+        }
+    }
 
     if (expired && scriptId == REPEL_EXPIRE_SCRIPT_ID && target == NULL &&
         bw_pokebw_setting(POKEBW_SET_REPEL_PROMPT) != 0 &&

@@ -5,9 +5,10 @@
  * POKEBW_SET_CATCH_EM_ALL is enabled:
  *   - Strictly affects Gen 5 / Unova species (#494-#649) without injecting
  *     Gens 1-4 National Dex Pokémon.
- *   - Merges Pokémon Black & White version exclusives and Relic Castle fossils
- *     (Tirtouga & Archen) across natural Unova habitats; Elemental Monkeys
- *     stay in vanilla rustling grass.
+ *   - Merges Pokémon Black & White version exclusives across natural Unova
+ *     habitats; Elemental Monkeys stay in vanilla rustling grass, and the
+ *     counterpart Unova fossil (Cover/Plume) is gifted post-National Dex by
+ *     the Twist Mountain worker in sdk/pokebw_events.c.
  *   - After beating the Elite Four (postgame unlocked), unlocks Unova starters
  *     in Eastern Unova biomes (Snivy: Route 12 & Abundant Shrine; Tepig:
  *     Route 15 & Challenger's Cave; Oshawott: Route 13 & Undella Bay) and
@@ -79,14 +80,6 @@ static void pokebw_apply_catch_em_all(struct PokebwEncountData *row, uint32_t zo
         set_slot(&row->ground[0][5], 548);  /* Petilil (White exclusive) */
         set_slot(&row->ground[0][6], 539);  /* Sawk (Black common) */
         set_slot(&row->ground[0][7], 538);  /* Throh (White common) */
-        break;
-
-    case 160: /* Relic Castle */
-    case 161:
-    case 162:
-    case 163:
-        set_slot(&row->ground[0][6], 564);  /* Tirtouga (Cover Fossil) */
-        set_slot(&row->ground[0][7], 566);  /* Archen (Plume Fossil) */
         break;
 
     case 329: /* Route 5 */

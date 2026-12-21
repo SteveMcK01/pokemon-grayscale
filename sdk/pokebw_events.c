@@ -45,7 +45,23 @@
 #define EVT_MAX_BOXES             24u
 
 #define BW_SCRIPT_ARC             0x39u
+#define BW_SCRIPT_WIDTH_NONE      0xFFu
+#define OP_END                    0x0002u
+#define OP_CALL                   0x0004u
+#define OP_RET                    0x0005u
+#define OP_CMD_END                0x001Du
+#define OP_JUMP                   0x001Eu
+#define OP_IF_JUMP                0x001Fu
+#define OP_IF_CALL                0x0020u
+#define OP_CHECK_FLAG             0x0025u
+#define OP_ADD_WORK               0x0026u
+#define OP_LOAD_WORK_CONST        0x0028u
+#define OP_LOAD_WORK_VAL          0x002Au
+#define OP_ADD_ITEM               0x00B5u
+#define OP_CAN_ADD_ITEM           0x00B7u
+#define OP_GET_RANDOM             0x00CBu
 #define OP_GET_NATDEX             0x01D1u /* SCRCMD_WORK_CmdGetZukanNationalFlag */
+#define FLAG_GAME_CLEAR           0x0962u /* 2402 = SYS_FLAG_GAME_CLEAR */
 #define FOSSIL_SE_DECIDE          0x0547u
 
 #define CARD_ID_LIBERTY           1001u
@@ -148,6 +164,8 @@ extern uint8_t MOVE_POKEMON_SAVE_GetEntryState(void *pSave, uint32_t slot) POKEB
 extern void ov010_MOVE_POKEMON_SpawnEntry(void *gameData, uint8_t slot) POKEBW_EVT_WEAK;
 
 extern void GF_STANDARD_GetCachedDate(struct PokebwRtcDate *date) POKEBW_EVT_WEAK;
+
+extern uint32_t bw_mod_script_operand_width(uint32_t vm, uint32_t opcode) POKEBW_EVT_WEAK;
 
 extern int __real_ov010_SCRCMD_EVENT_MON_FindEventMonInParty(
     void *party, int species, int move, int kind, uint16_t *outIndex);
@@ -595,42 +613,160 @@ static int fossil_ui_api_ready(void)
 
 static int is_twist_mountain_zone(uint16_t zoneId)
 {
-    if (zoneId < 198u || zoneId > 204u) {
-        return 0;
-    }
     if (ZONEDATA_GetPlaceNameId != NULL) {
         uint32_t twist_place = ZONEDATA_GetPlaceNameId(203u);
-        if (twist_place != 0u && ZONEDATA_GetPlaceNameId(zoneId) != twist_place) {
-            return 0;
+        if (twist_place != 0u) {
+            return (ZONEDATA_GetPlaceNameId(zoneId) == twist_place) ? 1 : 0;
         }
     }
-    return 1;
+    return (zoneId >= 198u && zoneId <= 204u) ? 1 : 0;
 }
 
-static void scan_script_region_for_fossil_worker(
-    const uint8_t *buf, uint32_t size, uint32_t start, uint32_t end,
-    int *out_natdex, uint8_t *out_fossil_mask)
-{
-    uint32_t off;
+struct PokebwFossilScanResult {
+    int     natdex;
+    int     gameclear;
+    int     rand7;
+    int     additem;
+    int     insns;
+    uint8_t fossilMask;
+};
 
-    if (buf == NULL || start >= end || start >= size) {
+static uint32_t fossil_script_op_width(uint16_t op)
+{
+    if (bw_mod_script_operand_width != NULL) {
+        return bw_mod_script_operand_width(0u, (uint32_t)op);
+    }
+    switch (op) {
+    case 0x0000u: case 0x0001u: case 0x0002u: case 0x0005u:
+    case 0x000Bu: case 0x000Cu: case 0x000Du: case 0x000Eu: case 0x000Fu:
+    case 0x0014u: case 0x0016u: case 0x0017u: case 0x0018u: case 0x001Du:
+    case 0x002Eu: case 0x002Fu: case 0x0030u: case 0x0031u: case 0x0032u:
+    case 0x0036u:
+        return 0u;
+    case 0x0003u: case 0x0006u: case 0x0007u: case 0x0008u: case 0x0009u:
+    case 0x000Au: case 0x0010u: case 0x0011u: case 0x0021u:
+    case 0x0022u: case 0x0023u: case 0x0024u: case 0x0033u: case 0x0037u:
+    case 0x01D1u:
+        return 2u;
+    case 0x0004u: case 0x0012u: case 0x0013u: case 0x0015u: case 0x0019u:
+    case 0x001Au: case 0x001Eu:
+    case 0x0025u: case 0x0026u: case 0x0027u: case 0x0028u: case 0x0029u:
+    case 0x002Au: case 0x002Bu: case 0x002Cu: case 0x002Du:
+    case 0x0034u: case 0x0035u:
+    case 0x00B9u: case 0x00BAu: case 0x00CBu:
+        return 4u;
+    case 0x001Fu: case 0x0020u:
+        return 5u;
+    case 0x001Bu:
+    case 0x00B5u: case 0x00B6u: case 0x00B7u: case 0x00B8u:
+        return 6u;
+    case 0x001Cu:
+        return 10u;
+    default:
+        return BW_SCRIPT_WIDTH_NONE;
+    }
+}
+
+static void scan_bytes_fallback(
+    const uint8_t *buf, uint32_t sz, uint32_t start, uint32_t max_bytes,
+    struct PokebwFossilScanResult *r)
+{
+    uint32_t off, end;
+
+    if (buf == NULL || r == NULL || start >= sz) {
         return;
     }
-    if (end > size) {
-        end = size;
+    end = start + max_bytes;
+    if (end > sz || end < start) {
+        end = sz;
     }
-    for (off = start; off + 2u <= end; off += 2u) {
+    /* Byte-aligned scan: Gen 5 scripts have odd-width instructions (e.g. 7-byte IfJump) */
+    for (off = start; off + 2u <= end; off += 1u) {
         uint16_t w = rd16_le(buf + off);
         if (w == OP_GET_NATDEX && off + 4u <= end) {
-            uint16_t arg = rd16_le(buf + off + 2u);
-            if (arg >= 0x4000u && arg <= 0x801Fu) {
-                *out_natdex = 1;
+            uint16_t var = rd16_le(buf + off + 2u);
+            if (var >= 0x4000u && var <= 0x801Fu) {
+                r->natdex = 1;
             }
-        }
-        if (w >= 99u && w <= 105u) {
-            *out_fossil_mask |= (uint8_t)(1u << (w - 99u));
+        } else if (w == OP_CHECK_FLAG && off + 6u <= end) {
+            uint16_t flag = rd16_le(buf + off + 2u);
+            uint16_t var = rd16_le(buf + off + 4u);
+            if (flag == FLAG_GAME_CLEAR && var >= 0x4000u && var <= 0x801Fu) {
+                r->gameclear = 1;
+            }
+        } else if (w == OP_GET_RANDOM && off + 6u <= end) {
+            uint16_t var = rd16_le(buf + off + 2u);
+            uint16_t lim = rd16_le(buf + off + 4u);
+            if (var >= 0x4000u && var <= 0x801Fu && lim == 7u) {
+                r->rand7 = 1;
+            }
+        } else if ((w == OP_ADD_WORK || w == OP_LOAD_WORK_CONST || w == OP_LOAD_WORK_VAL) &&
+                   off + 6u <= end) {
+            uint16_t var = rd16_le(buf + off + 2u);
+            uint16_t val = rd16_le(buf + off + 4u);
+            if (var >= 0x4000u && var <= 0x801Fu && val >= 99u && val <= 105u) {
+                r->fossilMask |= (uint8_t)(1u << (val - 99u));
+            }
+        } else if ((w == OP_ADD_ITEM || w == OP_CAN_ADD_ITEM) && off + 8u <= end) {
+            uint16_t val = rd16_le(buf + off + 2u);
+            if (val >= 99u && val <= 105u) {
+                r->fossilMask |= (uint8_t)(1u << (val - 99u));
+                r->additem = 1;
+            }
+        } else if (w >= 99u && w <= 105u && (off % 2u) == (start % 2u)) {
+            r->fossilMask |= (uint8_t)(1u << (w - 99u));
         }
     }
+}
+
+static uint32_t next_entry_boundary(const uint8_t *buf, uint32_t sz, uint32_t after_off)
+{
+    uint32_t best = sz;
+    uint32_t p;
+
+    for (p = 0u; p + 4u <= sz && p < 512u; p += 4u) {
+        uint16_t tag = rd16_le(buf + p);
+        uint32_t rel, start;
+        if (tag == 0xFD13u) {
+            break;
+        }
+        rel = rd32_le(buf + p);
+        if (rel >= sz) {
+            break;
+        }
+        start = p + 4u + rel;
+        if (start > after_off && start < best) {
+            best = start;
+        }
+    }
+    return best;
+}
+
+static int addr_in_list(uint32_t addr, const uint32_t *arr, int count)
+{
+    int i;
+    for (i = 0; i < count; i++) {
+        if (arr[i] == addr) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void push_cfg_block(
+    int64_t targetOff, uint32_t sz,
+    uint32_t queue[48], int *qtail,
+    const uint32_t visited[64], int vcount)
+{
+    uint32_t addr;
+    if (targetOff < 0 || (uint64_t)targetOff + 2u > (uint64_t)sz || *qtail >= 48) {
+        return;
+    }
+    addr = (uint32_t)targetOff;
+    if (addr_in_list(addr, visited, vcount) || addr_in_list(addr, queue, *qtail)) {
+        return;
+    }
+    queue[(*qtail)++] = addr;
 }
 
 static int count_bits_u8(uint8_t m)
@@ -651,12 +787,10 @@ static int is_twist_mountain_fossil_worker_script(uint16_t zoneId, uint16_t scri
 
     uint16_t fileId = 0u, txtBank = 0u, txtMsg = 0u;
     uint16_t entryIdx;
-    uint32_t sz, hdrOff, rel, entryStart, entryEnd, hdrLimit;
+    uint32_t sz, hdrOff, rel, entryStart;
     uint8_t *buf;
-    int natdex = 0, match = 0;
-    uint8_t fossilMask = 0u;
-    uint32_t scanEnd, p;
-    int subVisits = 0;
+    struct PokebwFossilScanResult res;
+    int match = 0;
 
     if (scriptId < 1u || scriptId >= 3000u || ov010_SCRIPT_SYS_IsZoneScriptId == NULL ||
         ov010_SCRIPT_SYS_IsZoneScriptId(scriptId) == 0 ||
@@ -688,62 +822,95 @@ static int is_twist_mountain_fossil_worker_script(uint16_t zoneId, uint16_t scri
         return 0;
     }
 
+    memset(&res, 0, sizeof(res));
     rel = rd32_le(buf + hdrOff);
     entryStart = hdrOff + 4u + rel;
     if (entryStart + 2u <= sz && rel < sz) {
-        entryEnd = sz;
-        hdrLimit = entryStart;
-        if (hdrLimit > 512u) {
-            hdrLimit = 512u;
-        }
-        for (p = 0u; p + 4u <= hdrLimit; p += 4u) {
-            uint16_t tag = rd16_le(buf + p);
-            uint32_t candRel, candStart;
-            if (tag == 0xFD13u) {
-                break;
-            }
-            candRel = rd32_le(buf + p);
-            if (candRel >= sz) {
-                break;
-            }
-            candStart = p + 4u + candRel;
-            if (candStart > entryStart && candStart < entryEnd) {
-                entryEnd = candStart;
-            }
-        }
-        scanEnd = entryEnd;
-        if (scanEnd > entryStart + 2048u) {
-            scanEnd = entryStart + 2048u;
-        }
-        scan_script_region_for_fossil_worker(
-            buf, sz, entryStart, scanEnd, &natdex, &fossilMask);
+        uint32_t queue[48], visited[64];
+        int qhead = 0, qtail = 0, vcount = 0;
 
-        /* Follow direct Call (0x0004) / Jump (0x001E) targets in case worker calls a helper */
-        for (p = entryStart; p + 6u <= scanEnd && subVisits < 8; p += 2u) {
-            uint16_t op = rd16_le(buf + p);
-            if ((op == 0x0004u || op == 0x001Eu) && p + 6u <= sz) {
-                int32_t jmpRel = (int32_t)rd32_le(buf + p + 2u);
-                int64_t targetOff = (int64_t)p + 6 + (int64_t)jmpRel;
-                if (targetOff >= 0 && (uint64_t)targetOff + 4u <= (uint64_t)sz) {
-                    uint32_t ts = (uint32_t)targetOff;
-                    uint32_t te = ts + 512u;
-                    if (te > sz) te = sz;
-                    scan_script_region_for_fossil_worker(
-                        buf, sz, ts, te, &natdex, &fossilMask);
-                    subVisits++;
+        queue[qtail++] = entryStart;
+        while (qhead < qtail && vcount < 64 && res.insns < 600) {
+            uint32_t pc = queue[qhead++];
+            int steps;
+
+            if (addr_in_list(pc, visited, vcount)) {
+                continue;
+            }
+            visited[vcount++] = pc;
+
+            for (steps = 0; steps < 256 && pc + 2u <= sz && res.insns < 600; steps++) {
+                uint16_t op;
+                uint32_t w;
+
+                if (steps > 0 && addr_in_list(pc, visited, vcount)) {
+                    break;
                 }
+                op = rd16_le(buf + pc);
+                res.insns++;
+                w = fossil_script_op_width(op);
+                if (w == BW_SCRIPT_WIDTH_NONE || pc + 2u + w > sz) {
+                    uint32_t bound = next_entry_boundary(buf, sz, pc);
+                    uint32_t span = (bound > pc) ? (bound - pc) : 0u;
+                    if (span > 256u) span = 256u;
+                    scan_bytes_fallback(buf, sz, pc, span, &res);
+                    break;
+                }
+
+                if (op == OP_GET_NATDEX) {
+                    res.natdex = 1;
+                } else if (op == OP_CHECK_FLAG && w == 4u) {
+                    if (rd16_le(buf + pc + 2u) == FLAG_GAME_CLEAR) {
+                        res.gameclear = 1;
+                    }
+                } else if (op == OP_GET_RANDOM && w == 4u) {
+                    if (rd16_le(buf + pc + 4u) == 7u) {
+                        res.rand7 = 1;
+                    }
+                } else if ((op == OP_ADD_WORK || op == OP_LOAD_WORK_CONST || op == OP_LOAD_WORK_VAL) &&
+                           w == 4u) {
+                    uint16_t v = rd16_le(buf + pc + 4u);
+                    if (v >= 99u && v <= 105u) {
+                        res.fossilMask |= (uint8_t)(1u << (v - 99u));
+                    }
+                } else if ((op == OP_ADD_ITEM || op == OP_CAN_ADD_ITEM) && w == 6u) {
+                    uint16_t v = rd16_le(buf + pc + 2u);
+                    res.additem = 1;
+                    if (v >= 99u && v <= 105u) {
+                        res.fossilMask |= (uint8_t)(1u << (v - 99u));
+                    }
+                } else if (op == OP_CALL && w == 4u) {
+                    int32_t jmpRel = (int32_t)rd32_le(buf + pc + 2u);
+                    push_cfg_block((int64_t)pc + 6 + (int64_t)jmpRel, sz, queue, &qtail, visited, vcount);
+                } else if (op == OP_JUMP && w == 4u) {
+                    int32_t jmpRel = (int32_t)rd32_le(buf + pc + 2u);
+                    push_cfg_block((int64_t)pc + 6 + (int64_t)jmpRel, sz, queue, &qtail, visited, vcount);
+                    break;
+                } else if ((op == OP_IF_JUMP || op == OP_IF_CALL) && w == 5u) {
+                    int32_t jmpRel = (int32_t)rd32_le(buf + pc + 3u);
+                    push_cfg_block((int64_t)pc + 7 + (int64_t)jmpRel, sz, queue, &qtail, visited, vcount);
+                } else if (op == OP_END || op == OP_RET || op == OP_CMD_END) {
+                    break;
+                }
+
+                pc += 2u + w;
             }
         }
-        match = (natdex != 0 || count_bits_u8(fossilMask) >= 3) ? 1 : 0;
+
+        match = (res.natdex != 0 ||
+                 count_bits_u8(res.fossilMask) >= 3 ||
+                 (res.rand7 != 0 && (res.fossilMask != 0u || res.gameclear != 0 || res.additem != 0)) ||
+                 (res.gameclear != 0 && res.fossilMask != 0u)) ? 1 : 0;
     }
 
     GFL_HEAP_Free(buf);
 
     if (s_last_zone != zoneId || s_last_script != scriptId) {
         fprintf(stderr,
-                "eidos: events: Twist Mt zone=%u script=%u file=%u entry=%u natdex=%d fmask=0x%02X -> %s\n",
+                "eidos: events: Twist Mt zone=%u script=%u file=%u entry=%u insns=%d natdex=%d gc=%d rand7=%d additem=%d fmask=0x%02X -> %s\n",
                 (unsigned)zoneId, (unsigned)scriptId, (unsigned)fileId, (unsigned)entryIdx,
-                natdex, (unsigned)fossilMask, match ? "FOSSIL_WORKER" : "normal");
+                res.insns, res.natdex, res.gameclear, res.rand7, res.additem,
+                (unsigned)res.fossilMask, match ? "FOSSIL_WORKER" : "normal");
     }
     s_last_zone = zoneId;
     s_last_script = scriptId;
@@ -1108,8 +1275,8 @@ void *pokebw_events_try_fossil_worker(
 
     (void)reserved;
     if (fieldSys == NULL || target == NULL ||
-        bw_pokebw_setting(POKEBW_SET_CATCH_EM_ALL) == 0 ||
-        !fossil_ui_api_ready()) {
+        GAMESYSTEM_GetGameData == NULL || GAMESYSTEM_GetFieldMap == NULL ||
+        ov021_FIELDMAP_GetZoneId == NULL) {
         return NULL;
     }
 
@@ -1119,21 +1286,35 @@ void *pokebw_events_try_fossil_worker(
         return NULL;
     }
 
-    /* National Dex must be unlocked before the worker offers the Unova counterpart fossil */
-    if (compute_postgame(gd) == 0) {
+    zoneId = ov021_FIELDMAP_GetZoneId(fm);
+    if (!is_twist_mountain_zone(zoneId)) {
+        return NULL;
+    }
+    if (!fossil_ui_api_ready()) {
+        fprintf(stderr, "eidos: events: Twist Mt zone=%u script=%u blocked: fossil_ui_api_ready=0\n",
+                (unsigned)zoneId, (unsigned)scriptId);
         return NULL;
     }
 
-    zoneId = ov021_FIELDMAP_GetZoneId(fm);
-    if (!is_twist_mountain_zone(zoneId) ||
-        !is_twist_mountain_fossil_worker_script(zoneId, scriptId)) {
+    /* National Dex must be unlocked before the worker offers the Unova counterpart fossil */
+    if (compute_postgame(gd) == 0) {
+        fprintf(stderr, "eidos: events: Twist Mt zone=%u script=%u blocked: National Dex not unlocked\n",
+                (unsigned)zoneId, (unsigned)scriptId);
+        return NULL;
+    }
+
+    if (!is_twist_mountain_fossil_worker_script(zoneId, scriptId)) {
         return NULL;
     }
 
     heapId = ov021_FIELDMAP_GetHeapId(fm);
     if (!pick_missing_unova_fossil(gd, heapId, &fossilItem, &partySpecies)) {
+        fprintf(stderr, "eidos: events: Twist Mt fossil worker matched (zone=%u script=%u) but no missing Unova fossil eligible\n",
+                (unsigned)zoneId, (unsigned)scriptId);
         return NULL;
     }
+    fprintf(stderr, "eidos: events: Twist Mt fossil worker offering item=%u for partySpecies=%u (zone=%u script=%u)\n",
+            (unsigned)fossilItem, (unsigned)partySpecies, (unsigned)zoneId, (unsigned)scriptId);
 
     ev = GAME_EVENT_Create(
         fieldSys, NULL, fossil_worker_event_main,

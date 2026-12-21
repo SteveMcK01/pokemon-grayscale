@@ -133,7 +133,7 @@ Upstream `eidos` brings *Pokémon Black* and *Pokémon White* to native platform
   - **"Use Another Repel?" Prompt:** Automatically offers your remaining Repel stock right when an active Repel wears off.
   - **No Random Encounters** toggle, **Always-Bite Fishing** toggle, **Season Override** (`Auto` / `Spring` / `Summer` / `Autumn` / `Winter`), and **Clock Override** (lock time of day).
 - **Gotta Catch 'Em All! (Gen 5 Only) & Native Unova Events (`sdk/pokebw_catch_em_all.c`, `sdk/pokebw_events.c`):**
-  - Strictly scoped to Gen 5 Unova Pokémon (`#494–#649`), merging Black/White version exclusives, offering the missing Unova fossil (`Cover`/`Plume`) via the **Twist Mountain Worker** post-National-Dex (when you bring `Carracosta` or `Archeops`), unlocking Eastern Unova starters & opposite Dragonspiral cover dragon after the Elite Four, and restoring authentic in-game/Deliveryman events for **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect**.
+  - Strictly scoped to Gen 5 Unova Pokémon (`#494–#649`), merging Black/White version exclusives, offering the missing Unova fossil (`Cover`/`Plume`) via the **Twist Mountain Worker** post-National-Dex (always active when you bring `Carracosta` or `Archeops`, even if `Gotta Catch 'Em All!` is off), unlocking Eastern Unova starters & opposite Dragonspiral cover dragon after the Elite Four, and restoring authentic in-game/Deliveryman events for **Victini**, **Zorua**, **Zoroark**, **Tornadus/Thundurus → Landorus**, **Keldeo**, **Meloetta**, and **Genesect**.
 
 ### Gen 5 Battle HUD Enhancements
 
